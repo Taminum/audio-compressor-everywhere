@@ -67,8 +67,14 @@ try {
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source });
+  // ловушка неперехваченных ошибок монтирования
+  await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `window.addEventListener('error', e => { (window.__errs = window.__errs || []).push(String(e.message) + ' @' + (e.filename || '') + ':' + (e.lineno || '?')); });`,
+  });
   await send('Page.reload');
   await sleep(2500);
+  // маркер живости документа: если страница перезагрузилась — маркер исчезнет
+  await send('Runtime.evaluate', { expression: `window.__alive = 'yes'; 1` });
 
   await send('Runtime.evaluate', { expression: `window.__acTogglePanel()` });
   await send('Runtime.evaluate', {
@@ -95,6 +101,7 @@ try {
   const readMeter = async () => {
     const r = await send('Runtime.evaluate', {
       expression: `JSON.stringify({
+        alive: window.__alive || 'GONE',
         gr: (${SH}).querySelector('#grVal').textContent,
         in: (${SH}).querySelector('#inVal').textContent,
         out: (${SH}).querySelector('#outVal').textContent,
@@ -103,6 +110,7 @@ try {
       returnByValue: true,
     });
     const m = JSON.parse(r.result.value);
+    if (m.alive === 'GONE') throw new Error('страница перезагрузилась посреди теста');
     const num = t => (t.includes('∞') ? -61 : parseFloat(t));
     return { gr: num(m.gr), in: num(m.in), out: num(m.out), clip: m.clip };
   };
@@ -118,6 +126,18 @@ try {
 
   console.log('--- метринг IN/OUT ---');
   const samples = await collect(2200);
+  const stProbe = await send('Runtime.evaluate', {
+    expression: `JSON.stringify({
+      status: (${SH}).querySelector('#statusText').textContent,
+      masterOn: (${SH}).querySelector('#master').getAttribute('aria-checked'),
+      siteOn: (${SH}).querySelector('#siteOn').getAttribute('aria-checked'),
+      mark: document.querySelector('audio').dataset.acCompressor || '(нет)',
+      host: location.hostname,
+      errs: window.__errs || null,
+    })`,
+    returnByValue: true,
+  }).then(r => JSON.parse(r.result.value));
+  console.log('  зонд:', JSON.stringify(stProbe));
   const ins = samples.map(x => x.in).filter(Number.isFinite);
   const outs = samples.map(x => x.out).filter(Number.isFinite);
   check('метр-сэмплов достаточно', samples.length > 10, String(samples.length));
@@ -215,6 +235,120 @@ try {
     returnByValue: true,
   }).then(r => JSON.parse(r.result.value));
   check('профиль сброшен', afterReset.label === 'Профиль: Глобальный' && Object.keys(afterReset.prof).length === 0);
+
+  console.log('--- мои пресеты ---');
+  // ставим порог -6 реальным кликом, сохраняем как «Тест1», возвращаем ffz,
+  // потом применяем «Тест1» — порог должен вернуться в -6
+  const th90 = await send('Runtime.evaluate', {
+    expression: `(() => {
+      const r = (${SH}).querySelector('#p-threshold').getBoundingClientRect();
+      return JSON.stringify({ x: r.x + r.width * 0.9, y: r.y + r.height / 2 });
+    })()`,
+    returnByValue: true,
+  }).then(r => JSON.parse(r.result.value));
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: th90.x, y: th90.y, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: th90.x, y: th90.y, button: 'left', clickCount: 1 });
+  await sleep(250);
+  await send('Runtime.evaluate', {
+    expression: `(() => {
+      const r = (${SH});
+      r.querySelector('#upName').value = 'Тест1';
+      r.querySelector('#upSave').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+      return 1;
+    })()`,
+  });
+  await sleep(200);
+  const savedUp = await send('Runtime.evaluate', {
+    expression: `JSON.stringify({
+      up: JSON.parse(localStorage.getItem('__acSettings') || '{}').userPresets,
+      sel: (${SH}).querySelector('#preset').value,
+      th: (${SH}).querySelector('#p-threshold').value,
+    })`,
+    returnByValue: true,
+  }).then(r => JSON.parse(r.result.value));
+  check('пресет «Тест1» сохранён и выбран', !!savedUp.up && !!savedUp.up['Тест1'] && savedUp.sel === 'user:Тест1' && savedUp.th === '-6',
+    `sel=${savedUp.sel}, threshold=${savedUp.th}`);
+  // применяем ffz (порог -50), затем мой пресет — порог должен вернуться в -6
+  await send('Runtime.evaluate', {
+    expression: `(() => {
+      const sel = (${SH}).querySelector('#preset');
+      sel.value = 'ffz';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return 1;
+    })()`,
+  });
+  await sleep(200);
+  const thAfterFfz = await send('Runtime.evaluate', {
+    expression: `(${SH}).querySelector('#p-threshold').value`,
+    returnByValue: true,
+  }).then(r => r.result.value);
+  check('после ffz порог -50', thAfterFfz === '-50', thAfterFfz);
+  await send('Runtime.evaluate', {
+    expression: `(() => {
+      const sel = (${SH}).querySelector('#preset');
+      sel.value = 'user:Тест1';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return 1;
+    })()`,
+  });
+  await sleep(200);
+  const thAfterUp = await send('Runtime.evaluate', {
+    expression: `(${SH}).querySelector('#p-threshold').value`,
+    returnByValue: true,
+  }).then(r => r.result.value);
+  check('мой пресет вернул порог -6', thAfterUp === '-6', thAfterUp);
+  // удаляем мой пресет
+  await send('Runtime.evaluate', {
+    expression: `(() => {
+      const del = (${SH}).querySelector('#upList .profitem .del');
+      del.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+      return 1;
+    })()`,
+  });
+  await sleep(200);
+  const afterDel = await send('Runtime.evaluate', {
+    expression: `JSON.stringify({
+      up: JSON.parse(localStorage.getItem('__acSettings') || '{}').userPresets,
+      sel: (${SH}).querySelector('#preset').value,
+    })`,
+    returnByValue: true,
+  }).then(r => JSON.parse(r.result.value));
+  check('пресет удалён', (!afterDel.up || !afterDel.up['Тест1']) && afterDel.sel === 'custom',
+    `sel=${afterDel.sel}`);
+
+  console.log('--- A/B и горячие клавиши ---');
+  await send('Runtime.evaluate', {
+    expression: `(${SH}).querySelector('#abBtn').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true })); 1`,
+  });
+  await sleep(1200); // даём хвосту release спасть
+  const abMeter = await readMeter();
+  check('A/B: B — обход (GR ~0)', abMeter.gr <= 0.3, `gr=${abMeter.gr}`);
+  const abLabel = await send('Runtime.evaluate', {
+    expression: `(${SH}).querySelector('#abBtn').textContent`,
+    returnByValue: true,
+  }).then(r => r.result.value);
+  check('A/B: подпись B', abLabel === 'B · обход', abLabel);
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: 9, code: 'KeyC', windowsVirtualKeyCode: 67, key: 'C' });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 9, code: 'KeyC', windowsVirtualKeyCode: 67, key: 'C' });
+  await sleep(300);
+  const stHot = await send('Runtime.evaluate', {
+    expression: `(${SH}).querySelector('#statusText').textContent`,
+    returnByValue: true,
+  }).then(r => r.result.value);
+  check('горячая клавиша выключила компрессор', stHot === 'Выключен', stHot);
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: 9, code: 'KeyC', windowsVirtualKeyCode: 67, key: 'C' });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 9, code: 'KeyC', windowsVirtualKeyCode: 67, key: 'C' });
+  await sleep(300);
+  // A/B обратно в A
+  await send('Runtime.evaluate', {
+    expression: `(${SH}).querySelector('#abBtn').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true })); 1`,
+  });
+  await sleep(300);
+  const abBack = await send('Runtime.evaluate', {
+    expression: `(${SH}).querySelector('#abBtn').textContent`,
+    returnByValue: true,
+  }).then(r => r.result.value);
+  check('A/B вернулся в A', abBack === 'A · с эффектом', abBack);
 
   console.log(failures === 0 ? 'FEATURES OK' : `FEATURES: ${failures} провал(ов)`);
   process.exitCode = failures === 0 ? 0 : 2;

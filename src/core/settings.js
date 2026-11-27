@@ -7,6 +7,9 @@
 // текущие настройки; адаптер заполняет через acSetSettings()
 let s = null;
 
+// версия подставляется сборщиком из src/version.json
+const AC_VERSION = '__AC_VERSION__';
+
 const AC_DEFAULTS = {
   schemaVersion: 2,
   enabled: true,
@@ -22,6 +25,11 @@ const AC_DEFAULTS = {
   limiter: { enabled: false, ceiling: -1 },
   // v1.2: переопределения по hostname (P1), по умолчанию пусто
   profiles: {},
+  // v1.2: пользовательские пресеты { имя: {threshold,...} } (ТЗ §3 P1)
+  userPresets: {},
+  // v1.2: сайты из встроенного DRM-списка, где владелец явно попросил
+  // попробовать компрессию (автоматически не обходятся, ТЗ §3 P2)
+  forceSites: [],
   // позиция плавающей кнопки userscript
   uiPos: null,
 };
@@ -97,6 +105,13 @@ function acNormalizeSettings(raw) {
   if (src.profiles && typeof src.profiles === 'object' && !Array.isArray(src.profiles)) {
     // профили валидируются при применении; миграция сохраняет их без сброса
     s.profiles = src.profiles;
+  }
+  if (src.userPresets && typeof src.userPresets === 'object' && !Array.isArray(src.userPresets)) {
+    // пользовательские пресеты валидируются при применении (acApplyProfileOver)
+    s.userPresets = src.userPresets;
+  }
+  if (Array.isArray(src.forceSites)) {
+    s.forceSites = src.forceSites.filter(x => typeof x === 'string' && x).map(x => x.toLowerCase());
   }
   s.schemaVersion = 2;
   return s;

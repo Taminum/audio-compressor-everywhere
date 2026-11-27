@@ -184,9 +184,22 @@ if (isTop) {
         padding: 4px 8px; background: #1a1f2c; border-radius: 7px; margin-bottom: 5px; font-size: 12px;
       }
       .profitem .pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .profitem .del { cursor: pointer; color: #8d95a8; flex: none; }
-      .profitem .del:hover { color: #e05555; }
+      .profitem .ren, .profitem .del { cursor: pointer; color: #8d95a8; flex: none; padding: 0 2px; }
+      .profitem .ren:hover, .profitem .del:hover { color: #e05555; }
       .hint { font-size: 11px; color: #8d95a8; padding-top: 4px; }
+      .txt {
+        flex: 1; min-width: 0;
+        background: #202736; color: #e8ecf4;
+        border: 1px solid #2a3245; border-radius: 7px;
+        padding: 4px 8px; font: 12px/1.2 system-ui, sans-serif; outline: none;
+      }
+      .txt:focus { border-color: #569cff; }
+      .ieprev, .diag {
+        font-size: 11px; color: #8d95a8; background: #1a1f2c;
+        padding: 6px 8px; border-radius: 7px; margin-bottom: 6px;
+        white-space: pre-wrap; word-break: break-word;
+        font-variant-numeric: tabular-nums;
+      }
       .disabled { opacity: .45; pointer-events: none; }
     `;
 
@@ -208,7 +221,14 @@ if (isTop) {
           <span class="switch" id="master" role="switch" aria-checked="true" tabindex="0" title="Включить везде"></span>
           <span class="close" id="close">×</span>
         </header>
-        <div class="status" id="status"><span class="dot"></span><span id="statusText">…</span></div>
+        <div class="status" id="status">
+          <span class="dot"></span><span id="statusText">…</span>
+          <button class="mini" id="forceBtn" hidden title="Добавит сайт в исключения и попробует подключить компрессор">Попробовать всё равно</button>
+        </div>
+        <div class="row" id="abRow">
+          <span class="prof-label">A/B сравнение</span>
+          <button class="mini" id="abBtn" title="B — прозрачный обход всех эффектов, A — с эффектами">A · с эффектом</button>
+        </div>
         <div class="row" id="siteRow">
           <span class="host" id="siteHost">—</span>
           <span class="switch" id="siteOn" role="switch" aria-checked="true" tabindex="0" title="Компрессор на этом сайте"></span>
@@ -246,6 +266,27 @@ if (isTop) {
           </div>
           <div class="lbl" id="profListTitle" hidden>Профили сайтов</div>
           <div id="profList"></div>
+          <div class="lbl" style="margin-top:8px">Мои пресеты</div>
+          <div class="row" style="margin-bottom:5px">
+            <input id="upName" class="txt" placeholder="Имя пресета">
+            <button class="mini" id="upSave" title="Сохранить текущие значения под этим именем">Сохранить</button>
+          </div>
+          <div id="upList"></div>
+          <div class="lbl" style="margin-top:8px">Настройки</div>
+          <div class="row" style="margin-bottom:5px">
+            <button class="mini" id="ieExport">Экспорт JSON</button>
+            <button class="mini" id="ieImportBtn">Импорт JSON</button>
+            <input type="file" id="ieFile" accept="application/json,.json" hidden>
+          </div>
+          <label class="lbl" style="margin:0 0 6px 2px"><input type="checkbox" id="ieProfiles" checked> включить профили сайтов в экспорт</label>
+          <div id="iePreview" class="ieprev" hidden></div>
+          <div class="row" id="ieActions" hidden>
+            <button class="mini" id="ieReplace" title="Полностью заменить настройки импортируемыми (текущие сохраняются в резервную копию)">Заменить</button>
+            <button class="mini" id="ieMerge" title="Влить импортируемое поверх текущего">Объединить</button>
+          </div>
+          <div class="lbl" style="margin-top:8px">Диагностика</div>
+          <div id="diag" class="diag"></div>
+          <button class="mini" id="diagCopy" title="Обезличенная сводка без URL">Копировать сводку</button>
         </details>
         <div class="hint">Жмёт MSE/blob, same-origin и CORS-медиа. DRM и чужие домены без CORS пропускает.</div>
       </div>
@@ -294,6 +335,22 @@ if (isTop) {
     const slidersBox = $('sliders');
     const statusBox = $('status');
     const statusText = $('statusText');
+    const forceBtn = $('forceBtn');
+    const abBtn = $('abBtn');
+    const upName = $('upName');
+    const upSave = $('upSave');
+    const upList = $('upList');
+    const ieExport = $('ieExport');
+    const ieImportBtn = $('ieImportBtn');
+    const ieFile = $('ieFile');
+    const ieProfiles = $('ieProfiles');
+    const iePreview = $('iePreview');
+    const ieActions = $('ieActions');
+    const ieReplace = $('ieReplace');
+    const ieMerge = $('ieMerge');
+    const diagBox = $('diag');
+    const diagCopy = $('diagCopy');
+    const more = $('more');
     const grBar = $('grBar');
     const grVal = $('grVal');
     const inBar = $('inBar');
@@ -379,6 +436,7 @@ if (isTop) {
 
     function renderControls() {
       renderMaster();
+      refreshPresetSelect();
       presetSel.value = s.preset;
       siteHost.textContent = AC_HOST || '—';
       siteRow.hidden = !AC_HOST;
@@ -407,6 +465,7 @@ if (isTop) {
       else if (st) {
         const d = st.stats || {};
         if (st.reason === 'block') [text, cls] = ['Сайт в списке исключений (DRM)', 'off'];
+        else if (st.reason === 'ab') [text, cls] = ['A/B: обход эффектов (звук без обработки)', 'warn'];
         else if (st.reason === 'site') [text, cls] = ['Выключен на этом сайте', 'off'];
         else if (st.reason === 'off') [text, cls] = ['Выключен', 'off'];
         else if (d.conflicts) [text, cls] = ['Плеер уже занят сайтом или другим расширением', 'warn'];
@@ -417,7 +476,17 @@ if (isTop) {
       }
       statusText.textContent = text;
       statusBox.className = 'status ' + cls;
+      forceBtn.hidden = !(st && st.reason === 'block');
     }
+
+    forceBtn.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      s.forceSites = s.forceSites || [];
+      if (!s.forceSites.includes(AC_HOST)) s.forceSites.push(AC_HOST);
+      saveSettings();
+      acApplySettings();
+    });
 
     /* --- профиль сайта: переопределение и возврат — отдельные действия --- */
 
@@ -541,6 +610,176 @@ if (isTop) {
       });
     }
 
+    /* --- импорт/экспорт JSON (ТЗ §3 P1) --- */
+
+    let ieIncoming = null;
+
+    ieExport.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const data = {
+        app: 'audio-compressor-everywhere',
+        schemaVersion: 2,
+        exportedAt: new Date().toISOString(),
+        settings: {
+          enabled: s.enabled,
+          preset: s.preset,
+          threshold: s.threshold,
+          knee: s.knee,
+          ratio: s.ratio,
+          attack: s.attack,
+          release: s.release,
+          makeupGain: s.makeupGain,
+          limiter: s.limiter,
+          disabledSites: s.disabledSites,
+          forceSites: s.forceSites,
+          userPresets: s.userPresets,
+          profiles: ieProfiles.checked ? s.profiles : {},
+        },
+      };
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `audio-compressor-settings-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    });
+
+    ieImportBtn.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      ieFile.click();
+    });
+
+    ieFile.addEventListener('change', async () => {
+      const f = ieFile.files && ieFile.files[0];
+      if (!f) return;
+      let obj = null;
+      try {
+        obj = JSON.parse(await f.text());
+      } catch {
+        obj = null;
+      }
+      if (!obj || obj.schemaVersion !== 2 || !obj.settings || typeof obj.settings !== 'object') {
+        ieIncoming = null;
+        iePreview.hidden = false;
+        iePreview.textContent = 'Неподдерживаемый формат: нужен JSON с schemaVersion 2 (наш экспорт).';
+        ieActions.hidden = true;
+        ieFile.value = '';
+        return;
+      }
+      // данные файла недоверенные: полная нормализация и клампинг в ядре
+      ieIncoming = acNormalizeSettings(obj.settings);
+      const d = ieIncoming;
+      iePreview.hidden = false;
+      iePreview.textContent =
+        `Входящие настройки:\n` +
+        `Включён: ${d.enabled ? 'да' : 'нет'} · пресет: ${d.preset}\n` +
+        `порог ${d.threshold} дБ · колено ${d.knee} · ratio ${d.ratio}:1 · атака ${d.attack} с · восст. ${d.release} с · громкость +${d.makeupGain} дБ\n` +
+        `Лимитер: ${d.limiter.enabled ? `вкл, потолок ${d.limiter.ceiling} дБ` : 'выкл'}\n` +
+        `Профилей сайтов: ${Object.keys(d.profiles).length} · моих пресетов: ${Object.keys(d.userPresets).length}\n` +
+        `Перед заменой текущие настройки уйдут в резервную копию.`;
+      ieActions.hidden = false;
+      ieFile.value = '';
+    });
+
+    const ieBackup = () => {
+      try {
+        const raw = JSON.stringify(s);
+        if (HAS_GM) GM_setValue('settingsBackup', raw);
+        else localStorage.setItem('__acBackup', raw);
+      } catch {}
+    };
+
+    const ieApply = merge => {
+      if (!ieIncoming) return;
+      ieBackup();
+      let merged;
+      if (merge) {
+        merged = acNormalizeSettings({
+          ...s,
+          enabled: ieIncoming.enabled,
+          preset: ieIncoming.preset,
+          threshold: ieIncoming.threshold,
+          knee: ieIncoming.knee,
+          ratio: ieIncoming.ratio,
+          attack: ieIncoming.attack,
+          release: ieIncoming.release,
+          makeupGain: ieIncoming.makeupGain,
+          limiter: ieIncoming.limiter,
+          disabledSites: [...new Set([...s.disabledSites, ...ieIncoming.disabledSites])],
+          forceSites: [...new Set([...s.forceSites, ...ieIncoming.forceSites])],
+          profiles: { ...s.profiles, ...ieIncoming.profiles },
+          userPresets: { ...s.userPresets, ...ieIncoming.userPresets },
+          uiPos: s.uiPos,
+        });
+      } else {
+        merged = acNormalizeSettings({ ...ieIncoming, uiPos: s.uiPos });
+      }
+      acSetSettings(merged);
+      saveSettings();
+      ieIncoming = null;
+      iePreview.hidden = true;
+      ieActions.hidden = true;
+      refreshPresetSelect();
+      renderControls();
+    };
+
+    ieReplace.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      ieApply(false);
+    });
+    ieMerge.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      ieApply(true);
+    });
+
+    /* --- диагностика (ТЗ §3 P2): обезличенная сводка без URL --- */
+
+    const renderDiag = () => {
+      const e = acEffectiveSettings();
+      const inBl = AC_BLOCKLIST.some(h => AC_HOST === h || AC_HOST.endsWith('.' + h));
+      const rows = [
+        `Версия: ${AC_VERSION}`,
+        `Сайт: ${AC_HOST}`,
+        `Движок: ${acCtx ? acCtx.state : 'нет'}`,
+        `A/B: ${acAbBypass ? 'B (обход)' : 'A (эффект)'}`,
+        `Профиль: ${profActive() ? 'Свой' : 'Глобальный'}`,
+        `Лимитер: ${e.limiter && e.limiter.enabled ? `вкл, потолок ${(+e.limiter.ceiling).toFixed(1)} дБ` : 'выкл'}`,
+        `Медиа найдено: ${acStats.total}`,
+        `Подключено: ${acStats.hooked}`,
+        `Пропущено (CORS): ${acStats.corsSkipped}`,
+        `Занято другим графом: ${acStats.conflicts}`,
+        `Смена src на несовместимый: ${acStats.lateCors}`,
+        `DRM-список: ${inBl ? (acSiteBlocked() ? 'сайт пропущен' : 'обойдён владельцем') : 'не применим'}`,
+      ];
+      diagBox.textContent = rows.join('\n');
+    };
+
+    diagCopy.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const text = diagBox.textContent;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {});
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+        } catch {}
+        ta.remove();
+      }
+      diagCopy.textContent = 'Скопировано';
+      setTimeout(() => {
+        diagCopy.textContent = 'Копировать сводку';
+      }, 1200);
+    });
+
     /* --- позиция кнопки --- */
 
     const gLeft = () => parseFloat(gear.style.left) || 0;
@@ -635,8 +874,26 @@ if (isTop) {
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape' && !panel.hidden) panel.hidden = true;
     });
+    more.addEventListener('toggle', () => {
+      if (more.open) renderDiag();
+    });
 
     W.__acTogglePanel = togglePanel;
+
+    /* --- A/B сравнение (ТЗ §3 P2): сессионный обход эффектов --- */
+
+    let abBypass = false;
+    const renderAb = () => {
+      abBtn.textContent = abBypass ? 'B · обход' : 'A · с эффектом';
+    };
+    abBtn.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      abBypass = !abBypass;
+      acSetAb(abBypass);
+      renderAb();
+    });
+    renderAb();
 
     /* --- контролы ---
      * Тумблеры — свои элементы (role=switch) на pointerdown: нативных
@@ -686,14 +943,138 @@ if (isTop) {
       renderSite();
     });
 
-    /* пресет меняет глобальный слой; профиль сайта перекрывает его значения */
+    /* пресеты: встроенные + «Мои» (ТЗ §3 P1); меняют глобальный слой,
+     * профиль сайта перекрывает их значения */
+    const refreshPresetSelect = () => {
+      const cur = presetSel.value;
+      presetSel.innerHTML = `
+        <option value="ffz">Стандартный · −50 дБ · 12:1</option>
+        <option value="soft">Мягкий</option>
+        <option value="hard">Крепкий</option>
+        <option value="custom">Своя</option>`;
+      const names = s.userPresets ? Object.keys(s.userPresets) : [];
+      if (names.length) {
+        const g = document.createElement('optgroup');
+        g.label = 'Мои';
+        for (const n of names) {
+          const o = document.createElement('option');
+          o.value = 'user:' + n;
+          o.textContent = n;
+          g.appendChild(o);
+        }
+        presetSel.appendChild(g);
+      }
+      presetSel.value = s.preset;
+      if (presetSel.value !== s.preset) presetSel.value = cur;
+    };
+
     presetSel.addEventListener('change', () => {
       const v = presetSel.value;
-      if (v !== 'custom') Object.assign(s, AC_PRESETS[v]);
-      s.preset = v;
+      if (v.startsWith('user:')) {
+        const name = v.slice(5);
+        const p = s.userPresets && s.userPresets[name];
+        if (p) {
+          for (const k of Object.keys(AC_RANGES)) {
+            if (p[k] !== undefined) s[k] = acClamp(p[k], AC_RANGES[k][0], AC_RANGES[k][1]);
+          }
+          s.preset = v;
+        } else {
+          s.preset = 'custom';
+        }
+      } else if (v !== 'custom') {
+        Object.assign(s, AC_PRESETS[v]);
+        s.preset = v;
+      } else {
+        s.preset = 'custom';
+      }
       saveSettings();
       acApplySettings();
       renderControls();
+    });
+
+    /* --- мои пресеты: сохранение, переименование, удаление --- */
+
+    const renderUpList = () => {
+      upList.innerHTML = '';
+      const names = s.userPresets ? Object.keys(s.userPresets) : [];
+      for (const n of names) {
+        const row = document.createElement('div');
+        row.className = 'profitem';
+        const pname = document.createElement('span');
+        pname.className = 'pname';
+        pname.textContent = n;
+        const ren = document.createElement('span');
+        ren.className = 'ren';
+        ren.textContent = '✎';
+        ren.title = 'Переименовать';
+        ren.addEventListener('pointerdown', e => {
+          e.preventDefault();
+          e.stopPropagation();
+          const inp = document.createElement('input');
+          inp.className = 'txt';
+          inp.value = n;
+          pname.replaceWith(inp);
+          inp.focus();
+          inp.select();
+          const commit = () => {
+            const nn = inp.value.trim();
+            if (nn && nn !== n) {
+              s.userPresets[nn] = s.userPresets[n];
+              delete s.userPresets[n];
+              if (s.preset === 'user:' + n) s.preset = 'user:' + nn;
+              saveSettings();
+              refreshPresetSelect();
+            }
+            renderUpList();
+          };
+          inp.addEventListener('keydown', ev => {
+            if (ev.key === 'Enter') commit();
+            if (ev.key === 'Escape') renderUpList();
+          });
+          inp.addEventListener('blur', commit);
+        });
+        const del = document.createElement('span');
+        del.className = 'del';
+        del.textContent = '×';
+        del.title = 'Удалить пресет';
+        del.addEventListener('pointerdown', e => {
+          e.preventDefault();
+          e.stopPropagation();
+          delete s.userPresets[n];
+          if (s.preset === 'user:' + n) s.preset = 'custom';
+          saveSettings();
+          refreshPresetSelect();
+          renderUpList();
+        });
+        row.append(pname, ren, del);
+        upList.appendChild(row);
+      }
+    };
+
+    upSave.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const name = upName.value.trim();
+      if (!name) {
+        upName.focus();
+        return;
+      }
+      s.userPresets = s.userPresets || {};
+      s.userPresets[name] = {
+        threshold: s.threshold,
+        knee: s.knee,
+        ratio: s.ratio,
+        attack: s.attack,
+        release: s.release,
+        makeupGain: s.makeupGain,
+      };
+      s.preset = 'user:' + name;
+      upName.value = '';
+      saveSettings();
+      acApplySettings();
+      refreshPresetSelect();
+      renderControls();
+      renderUpList();
     });
 
     /* --- живые данные от двигателя --- */
@@ -701,6 +1082,7 @@ if (isTop) {
     acOnStatus = st => {
       if (!panel.hidden) renderStatus(st);
       gear.classList.toggle('off', !s.enabled);
+      if (more.open) renderDiag();
     };
 
     acOnMeter = m => {
@@ -716,6 +1098,10 @@ if (isTop) {
       clipEl.hidden = !m.clip;
     };
 
+    // экспортируем рендеры для горячих клавиш (после объявления const-функций)
+    W.__acRenderControls = renderControls;
+    W.__acRenderMaster = renderMaster;
+
     renderControls();
   };
 
@@ -724,4 +1110,33 @@ if (isTop) {
   } else {
     document.addEventListener('DOMContentLoaded', mountUi, { once: true });
   }
+
+  /* Горячие клавиши (ТЗ §3 P2): опциональные локальные сочетания, без
+   * перехвата ввода текста и системных клавиш; только в верхнем окне. */
+  document.addEventListener(
+    'keydown',
+    e => {
+      if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return;
+      const t = e.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;
+      if (e.code === 'KeyC') {
+        e.preventDefault();
+        s.enabled = !s.enabled;
+        saveSettings();
+        acApplySettings();
+        if (typeof W.__acRenderControls === 'function') W.__acRenderControls();
+      } else if (e.code === 'KeyP') {
+        e.preventDefault();
+        const names = ['ffz', 'soft', 'hard'];
+        const i = names.indexOf(s.preset);
+        const next = names[(i + 1 + names.length) % names.length] || 'ffz';
+        Object.assign(s, AC_PRESETS[next]);
+        s.preset = next;
+        saveSettings();
+        acApplySettings();
+        if (typeof W.__acRenderControls === 'function') W.__acRenderControls();
+      }
+    },
+    true,
+  );
 }

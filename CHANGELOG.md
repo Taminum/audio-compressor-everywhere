@@ -11,6 +11,26 @@ All notable changes to this project are documented here. The format follows
   engine and settings schema (`src/core/`)
 - Settings schema v2 with validation/clamping of all untrusted input and
   lossless migration from v1.x (values and floating-button position are kept)
+- Site profiles: optional per-hostname overrides with explicit make-own /
+  reset-to-global actions; profile list with delete (panel)
+- Output limiter (off by default): soft saturation after the make-up gain with
+  an adjustable ceiling (default −1 dBFS); honestly labeled as soft, not brickwall
+- Metering: IN and OUT levels in dBFS with peak hold, a CLIP indicator, and the
+  existing gain-reduction meter; silence shown as −∞ (distinct from zero)
+- User presets: save/rename/delete your own presets (built-ins stay immutable);
+  they appear in the preset selector under "Мои"
+- Settings import/export as JSON with schemaVersion, validation, a preview and
+  merge/replace modes; a backup copy is written before replace
+- A/B button: instantly compare processed vs transparent bypass (session-only,
+  never touches profiles or site exceptions)
+- Keyboard shortcuts: Alt+Shift+C toggles the compressor, Alt+Shift+P cycles
+  built-in presets (extension: commands API; userscript: local, ignores text
+  input fields)
+- Diagnostics panel section: engine version, media/hooked/skipped/conflict
+  counts, AudioContext state, limiter and profile status, one-click
+  de-personalized summary copy (no URLs)
+- Per-site override of the built-in DRM skip list ("Try anyway" button;
+  built-in entries are never bypassed automatically)
 - Late-CORS detection: a hooked element switching to a non-hookable source is
   reported in the panel with a reload suggestion
 - Players removed from the DOM release their audio graph and reconnect when

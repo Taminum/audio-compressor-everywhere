@@ -99,6 +99,10 @@
       popupUntil = Date.now() + 2500;
       ensureForwarding();
       sendResponse({ ok: true });
+    } else if (msg && msg.type === 'ac-ab') {
+      // A/B из попапа → движок этого фрейма
+      toEngine({ type: 'ab', value: !!msg.value });
+      sendResponse({ ok: true });
     }
   });
 

@@ -19,10 +19,14 @@ acOnMeter = m => post({ type: 'meter', ...m });
 
 window.addEventListener('message', e => {
   const d = e.data;
-  if (!d || d.__acIn !== true || d.type !== 'settings') return;
-  settingsReady = true;
-  clearTimeout(settingsFallback);
-  acSetSettings(d.settings);
+  if (!d || d.__acIn !== true) return;
+  if (d.type === 'settings') {
+    settingsReady = true;
+    clearTimeout(settingsFallback);
+    acSetSettings(d.settings);
+  } else if (d.type === 'ab') {
+    acSetAb(d.value); // A/B из попапа (ТЗ §3 P2)
+  }
 });
 
 // страховка: если релей не пришёл (отладка и т.п.) — через 2 с работаем на дефолтах

@@ -59,5 +59,19 @@
       "all_frames": true,
       "match_about_blank": true
     }
-  ]
+  ],
+  "commands": {
+    "toggle-enabled": {
+      "suggested_key": {
+        "default": "Alt+Shift+C"
+      },
+      "description": "Включить/выключить компрессор"
+    },
+    "cycle-preset": {
+      "suggested_key": {
+        "default": "Alt+Shift+P"
+      },
+      "description": "Следующий встроенный пресет"
+    }
+  }
 }

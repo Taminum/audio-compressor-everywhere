@@ -15,8 +15,14 @@
   </header>
 
   <div class="status" id="status">
-    <span class="dot" id="statusDot"></span>
+    <span class="dot"></span>
     <span id="statusText">…</span>
+    <button class="mini" id="forceBtn" hidden title="Добавит сайт в исключения и попробует подключить компрессор">Попробовать всё равно</button>
+  </div>
+
+  <div class="row" id="abRow" hidden>
+    <span class="prof-label">A/B сравнение</span>
+    <button class="mini" id="abBtn" title="B — прозрачный обход всех эффектов, A — с эффектами">A · с эффектом</button>
   </div>
 
   <div class="row" id="siteRow" hidden>

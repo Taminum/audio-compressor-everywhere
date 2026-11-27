@@ -25,12 +25,13 @@ def read(p):
 
 
 def engine_bundle(guard, adapter):
-    return OPEN + guard + '\n'.join(read(p) for p in CORE) + '\n' + read(adapter) + CLOSE
+    b = OPEN + guard + '\n'.join(read(p) for p in CORE) + '\n' + read(adapter) + CLOSE
+    return b.replace('__AC_VERSION__', VERSION)
 
 
 def userscript_bundle():
     header = read('src/userscript/header.js').replace('__AC_VERSION__', VERSION)
-    return (
+    b = (
         header
         + '\n'
         + OPEN
@@ -40,6 +41,7 @@ def userscript_bundle():
         + read('src/userscript/adapter.js')
         + CLOSE
     )
+    return b.replace('__AC_VERSION__', VERSION)
 
 
 def write_manifest(dst, src_name):

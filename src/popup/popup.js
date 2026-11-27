@@ -51,6 +51,9 @@
     profRow: $('#profRow'),
     profLabel: $('#profLabel'),
     profBtn: $('#profBtn'),
+    abRow: $('#abRow'),
+    abBtn: $('#abBtn'),
+    forceBtn: $('#forceBtn'),
     preset: $('#preset'),
     sliders: $('#sliders'),
     status: $('#status'),
@@ -131,16 +134,19 @@
 
   function renderControls() {
     renderMaster();
+    refreshPresetSelect();
     els.preset.value = settings.preset;
 
     if (host) {
       els.siteRow.hidden = false;
       els.profRow.hidden = false;
+      els.abRow.hidden = false;
       els.siteHost.textContent = host;
       els.siteOn.checked = !settings.disabledSites.includes(host);
     } else {
       els.siteRow.hidden = true;
       els.profRow.hidden = true;
+      els.abRow.hidden = true;
     }
     renderProf();
     renderLimiter();
@@ -155,6 +161,7 @@
     const off = !settings.enabled;
     els.siteRow.classList.toggle('disabled', off);
     els.profRow.classList.toggle('disabled', off);
+    els.abRow.classList.toggle('disabled', off);
     els.preset.closest('.section').classList.toggle('disabled', off);
     els.sliders.classList.toggle('disabled', off);
     renderStatus();
@@ -200,6 +207,7 @@
         else if (st.reason === 'off') [text, cls] = ['Выключен', 'off'];
         else if (s.conflicts) [text, cls] = ['Плеер уже занят сайтом или другим расширением', 'warn'];
         else if (s.lateCors) [text, cls] = ['Источник сменился на несовместимый — перезагрузи страницу', 'warn'];
+        else if (st.reason === 'ab') [text, cls] = ['A/B: обход эффектов (звук без обработки)', 'warn'];
         else if (s.hooked && s.corsSkipped) [text, cls] = [`Работает: ${s.hooked} плеер(ов); ${s.corsSkipped} пропущено без CORS`, 'warn'];
         else if (s.hooked) [text, cls] = [`Работает: ${s.hooked} плеер(ов)`, 'on'];
         else if (s.corsSkipped) [text, cls] = ['Здесь не получится: медиа с чужого домена без CORS', 'warn'];
@@ -208,6 +216,7 @@
     }
     els.statusText.textContent = text;
     els.status.className = `status ${cls}`;
+    els.forceBtn.hidden = !(st && st.reason === 'block');
   }
 
   function renderMeter() {
@@ -268,7 +277,50 @@
     renderStatus();
   });
 
-  /* профиль сайта: переопределение и возврат — отдельные явные действия */
+  /* --- A/B, исключения DRM, пресеты «Мои» --- */
+
+  let abBypass = false;
+  const renderAb = () => {
+    els.abBtn.textContent = abBypass ? 'B · обход' : 'A · с эффектом';
+  };
+  els.abBtn.addEventListener('click', () => {
+    abBypass = !abBypass;
+    api.tabs.sendMessage(tab.id, { type: 'ac-ab', value: abBypass }).catch(() => {});
+    renderAb();
+  });
+
+  els.forceBtn.addEventListener('click', () => {
+    if (!host) return;
+    settings.forceSites = settings.forceSites || [];
+    if (!settings.forceSites.includes(host)) settings.forceSites.push(host);
+    save({ forceSites: settings.forceSites });
+    renderStatus();
+  });
+
+  const refreshPresetSelect = () => {
+    const cur = els.preset.value;
+    els.preset.innerHTML = `
+      <option value="ffz">Стандартный · −50 дБ · 12:1</option>
+      <option value="soft">Мягкий</option>
+      <option value="hard">Крепкий</option>
+      <option value="custom">Своя</option>`;
+    const names = settings.userPresets ? Object.keys(settings.userPresets) : [];
+    if (names.length) {
+      const g = document.createElement('optgroup');
+      g.label = 'Мои';
+      for (const n of names) {
+        const o = document.createElement('option');
+        o.value = 'user:' + n;
+        o.textContent = n;
+        g.appendChild(o);
+      }
+      els.preset.appendChild(g);
+    }
+    els.preset.value = settings.preset;
+    if (els.preset.value !== settings.preset) els.preset.value = cur;
+  };
+
+  /* --- профиль сайта: переопределение и возврат — отдельные явные действия --- */
   els.profBtn.addEventListener('click', () => {
     if (!host) return;
     if (profActive()) {
@@ -324,6 +376,22 @@
 
   els.preset.addEventListener('change', () => {
     const v = els.preset.value;
+    if (v.startsWith('user:')) {
+      const name = v.slice(5);
+      const p = settings.userPresets && settings.userPresets[name];
+      if (p) {
+        for (const k of Object.keys(RANGES)) {
+          if (p[k] !== undefined) settings[k] = clamp(p[k], RANGES[k][0], RANGES[k][1]);
+        }
+        settings.preset = v;
+        save({ preset: v, threshold: settings.threshold, knee: settings.knee, ratio: settings.ratio, attack: settings.attack, release: settings.release, makeupGain: settings.makeupGain });
+      } else {
+        settings.preset = 'custom';
+        save({ preset: 'custom' });
+      }
+      renderControls();
+      return;
+    }
     if (v === 'custom') {
       save({ preset: 'custom' });
       return;

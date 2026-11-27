@@ -16,10 +16,18 @@
  */
 
 const AC_HOST = location.hostname;
-const acSiteBlocked = AC_BLOCKLIST.some(h => AC_HOST === h || AC_HOST.endsWith('.' + h));
+
+/* Сайты из встроенного DRM-списка пропускаются, ЕСЛИ владелец явно не
+ * добавил их в forceSites («Попробовать всё равно») — автоматически
+ * встроенные исключения не обходятся (ТЗ §3 P2). */
+function acSiteBlocked() {
+  if (!AC_BLOCKLIST.some(h => AC_HOST === h || AC_HOST.endsWith('.' + h))) return false;
+  return !(s && Array.isArray(s.forceSites) && s.forceSites.includes(AC_HOST));
+}
+
 const acSiteDisabled = () =>
   !!s && Array.isArray(s.disabledSites) && s.disabledSites.includes(AC_HOST);
-const acActiveHere = () => !!s && s.enabled && !acSiteDisabled() && !acSiteBlocked;
+const acActiveHere = () => !!s && s.enabled && !acSiteDisabled() && !acSiteBlocked();
 
 const acStates = new Set(); // { el, ctx, src, comp, gain, shaper, inAn, outAn, released, limiterKey }
 const acSkipped = new WeakSet();
@@ -91,9 +99,19 @@ function acApplyLimiter(st, e) {
   st.shaper.curve = on ? acLimiterCurve(ceiling) : AC_LINEAR_CURVE;
 }
 
+/* A/B (ТЗ §3 P2): сессионный обход всех эффектов (компрессия + makeup +
+ * лимитер). Не сохраняется, не меняет профили и исключения. */
+let acAbBypass = false;
+
+function acSetAb(bypass) {
+  acAbBypass = !!bypass;
+  acApplyAll();
+  acPushStatus();
+}
+
 function acApplyTo(st) {
   const e = acEffectiveSettings();
-  if (acActiveHere()) {
+  if (acActiveHere() && !acAbBypass) {
     st.comp.threshold.value = e.threshold;
     st.comp.knee.value = e.knee;
     st.comp.ratio.value = e.ratio;
@@ -130,11 +148,13 @@ function acPushStatus() {
       ? 'off'
       : acSiteDisabled()
         ? 'site'
-        : acSiteBlocked
+        : acSiteBlocked()
           ? 'block'
-          : 'ok';
+          : acAbBypass
+            ? 'ab'
+            : 'ok';
   const st = {
-    active: reason === 'ok' && acStats.hooked > 0,
+    active: (reason === 'ok' || reason === 'ab') && acStats.hooked > 0,
     reason,
     stats: { ...acStats },
   };
