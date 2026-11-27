@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Враждебная страница — тест панели</title>
+  <style>
+    body { background: #201a12; color: #e8e0d4; font: 16px/1.6 system-ui, sans-serif; padding: 40px; }
+  </style>
+</head>
+<body>
+  <h1>Враждебная страница</h1>
+  <p>Глушит нативное поведение ввода глобально — как многие приложения делают
+     для защиты от выделения текста и перетаскивания. Панель компрессора на этой
+     странице обязана работать: собственный drag слайдеров и ручное переключение
+     тумблеров не зависят от нативных default-действий браузера.</p>
+
+  <script>
+    for (const t of ['pointerdown', 'mousedown', 'click']) {
+      document.addEventListener(t, e => e.preventDefault(), true);
+    }
+  </script>
+</body>
+</html>

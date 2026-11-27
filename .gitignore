@@ -1,0 +1,8 @@
+dist/
+test/test.wav
+tools/*.png
+*.env
+*.zip
+*.xpi
+node_modules/
+.web-ext/

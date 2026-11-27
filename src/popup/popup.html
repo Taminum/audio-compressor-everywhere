@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="../icons/icon32.png" alt="">
+    <div class="title">Audio Compressor</div>
+    <label class="switch big" title="Включить везде">
+      <input type="checkbox" id="master">
+      <span></span>
+    </label>
+  </header>
+
+  <div class="status" id="status">
+    <span class="dot" id="statusDot"></span>
+    <span id="statusText">…</span>
+  </div>
+
+  <div class="row" id="siteRow" hidden>
+    <span class="host" id="siteHost">—</span>
+    <label class="switch" title="Компрессор на этом сайте">
+      <input type="checkbox" id="siteOn">
+      <span></span>
+    </label>
+  </div>
+
+  <div class="section">
+    <label class="lbl" for="preset">Пресет</label>
+    <select id="preset">
+      <option value="ffz">FFZ · −50 дБ · 12:1</option>
+      <option value="soft">Мягкая</option>
+      <option value="hard">Крепкая</option>
+      <option value="custom">Своя</option>
+    </select>
+  </div>
+
+  <div class="sliders" id="sliders">
+    <div class="param">
+      <label for="p-threshold">Порог</label>
+      <input type="range" id="p-threshold" data-key="threshold" min="-60" max="0" step="1">
+      <output id="o-threshold"></output>
+    </div>
+    <div class="param">
+      <label for="p-knee">Колено</label>
+      <input type="range" id="p-knee" data-key="knee" min="0" max="40" step="1">
+      <output id="o-knee"></output>
+    </div>
+    <div class="param">
+      <label for="p-ratio">Ratio</label>
+      <input type="range" id="p-ratio" data-key="ratio" min="1" max="20" step="0.5">
+      <output id="o-ratio"></output>
+    </div>
+    <div class="param">
+      <label for="p-attack">Атака</label>
+      <input type="range" id="p-attack" data-key="attack" min="0" max="1" step="0.005">
+      <output id="o-attack"></output>
+    </div>
+    <div class="param">
+      <label for="p-release">Восстановл.</label>
+      <input type="range" id="p-release" data-key="release" min="0.05" max="1" step="0.05">
+      <output id="o-release"></output>
+    </div>
+    <div class="param">
+      <label for="p-makeupGain">Громкость +</label>
+      <input type="range" id="p-makeupGain" data-key="makeupGain" min="0" max="24" step="1">
+      <output id="o-makeupGain"></output>
+    </div>
+  </div>
+
+  <div class="meter">
+    <div class="meter-head">
+      <span>Компрессия</span>
+      <output id="grVal">0.0 дБ</output>
+    </div>
+    <div class="meter-track"><div id="grBar"></div></div>
+  </div>
+
+  <div class="hint">
+    Жмёт MSE/blob-потоки (YouTube, Twitch…), same-origin медиа и CORS-файлы.
+    DRM-сервисы и чужие домены без CORS пропускает, чтобы не глушить звук.
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

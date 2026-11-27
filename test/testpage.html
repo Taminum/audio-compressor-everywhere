@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Audio Compressor — тестовая страница</title>
+  <style>
+    body { background: #12161f; color: #e8ecf4; font: 14px/1.5 system-ui, sans-serif; max-width: 760px; margin: 30px auto; padding: 0 16px; }
+    h1 { font-size: 18px; }
+    .case { background: #1a1f2c; border-radius: 10px; padding: 14px; margin: 14px 0; }
+    .case h2 { font-size: 14px; margin: 0 0 8px; }
+    .case code { color: #569cff; }
+    .expected { color: #8d95a8; font-size: 12px; margin-top: 6px; }
+    audio, video { width: 100%; margin-top: 8px; }
+    pre { background: #10131b; border-radius: 8px; padding: 10px; font-size: 12px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h1>Тестовая страница Audio Compressor Everywhere</h1>
+  <p>Открыть через <code>python -m http.server</code> (см. README). Страница сама слушает события движка и показывает, что он решил про каждый источник.</p>
+
+  <div class="case">
+    <h2>1. Same-origin аудио — <code>test.wav</code></h2>
+    <audio controls src="test.wav"></audio>
+    <div class="expected">Ожидание: компрессор включается.</div>
+  </div>
+
+  <div class="case">
+    <h2>2. Чужой домен без CORS — SoundHelix mp3</h2>
+    <audio controls src="https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3"></audio>
+    <div class="expected">Ожидание: пропуск (cors). Звук остаётся живым — это главное.</div>
+  </div>
+
+  <div class="case">
+    <h2>3. Чужой домен без CORS — видео Big Buck Bunny</h2>
+    <video controls src="https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"></video>
+    <div class="expected">Ожидание: пропуск (cors). Звук остаётся живым.</div>
+  </div>
+
+  <h2>Статус движка (live)</h2>
+  <pre id="log">—</pre>
+
+  <script>
+    // Движок живёт в том же MAIN-мире и шлёт статус через window.postMessage.
+    const log = [];
+    window.addEventListener('message', e => {
+      const d = e.data;
+      if (!d || d.__acOut !== true || d.type !== 'status') return;
+      log.unshift(`[status] reason=${d.reason} hooked=${d.stats.hooked}/${d.stats.total} corsSkipped=${d.stats.corsSkipped} conflicts=${d.stats.conflicts}`);
+      log.length = Math.min(log.length, 12);
+      document.getElementById('log').textContent = log.join('\n');
+    });
+  </script>
+</body>
+</html>
