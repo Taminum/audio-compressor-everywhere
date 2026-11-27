@@ -168,7 +168,7 @@ function acHook(el) {
     gain.connect(ac.destination);
     st = { el, ctx: ac, src, comp, gain, released: false };
   } catch {
-    // элемент уже прицеплен к чужому графу (сайт / FFZ / другой вариант продукта):
+      // элемент уже прицеплен к чужому графу (сайт / другое расширение):
     // второй createMediaElementSource бросает ошибку — чужой звук не ломаем
     acStats.conflicts++;
     acConflicted.add(el);

@@ -1,118 +1,87 @@
 # Audio Compressor Everywhere
 
-Динамический компрессор звука для всех сайтов — как Audio Compressor в
-[FrankerFaceZ](https://github.com/FrankerFaceZ/FrankerFaceZ), только не только
-на Twitch. Громкие звуки (взрывы, музыка) приглушаются, тихие (голос) остаются
-на слышном уровне.
+A dynamic audio compressor for the web: quiet voices stay intelligible while explosions, music and effects get tamed. Works on most sites — video players, audio players, embeds.
 
-Два варианта:
+Available as a browser extension (Chrome/Edge, Firefox) and as a userscript (Violentmonkey, Tampermonkey).
 
-| | Расширение (`dist/…`) | Userscript (`userscript/audio-compressor.user.js`) |
-|---|---|---|
-| Установка | Chrome/Edge (MV3), Firefox 128+ (MV2) | Violentmonkey, Tampermonkey и т.п. |
-| Настройки | storage.sync (синхронизация аккаунта) | GM-хранилище менеджера (локально) |
-| Пульт | попап кнопки расширения | плавающая кнопка 🎛 на странице → панель |
-| Метр/статус | в попапе + badge на иконке | на странице, в панели |
+<p align="center">
+  <img src="docs/screenshots/panel.png" width="292" alt="Control panel with live gain-reduction meter">
+  &nbsp;
+  <img src="docs/screenshots/gear.png" width="72" alt="Floating button">
+</p>
 
-Граф: `MediaElementAudioSourceNode → DynamicsCompressorNode → GainNode → выход`.
-Пресет **FFZ** повторяет дефолты FFZ: threshold −50 дБ, knee 40, ratio 12:1,
-attack 0, release 0.25 с.
+## Why
 
-## Установка (userscript)
+Many streams mix loud effects with quiet speech. A compressor narrows the dynamic range: loud moments are pulled down and make-up gain lifts the quiet ones, so voices stay readable without riding the volume slider.
 
-1. Поставить [Violentmonkey](https://violentmonkey.github.io/) (или Tampermonkey).
-2. Иконка менеджера → **Создать новую версию скрипта** → вставить содержимое
-   `userscript/audio-compressor.user.js` → сохранить. Либо перетащить файл на
-   страницу настроек менеджера.
-3. На страницах появляется кнопка 🎛 справа внизу: клик — панель
-   (мастер-выключатель, вкл/выкл на сайте, пресеты, все ручки, метр),
-   потянуть — переносится, позиция запоминается. Меню менеджера:
-   «Панель компрессора» и «Вкл/выкл компрессор». Esc закрывает панель.
-4. Панель живёт в shadow DOM — стили страницы её не ломают. В iframe-плеерах
-   (встроенные видео) двигатель работает молча, панель — только в верхнем окне.
-5. Контролы панели не зависят от нативных действий браузера (собственные
-   переключатели и drag слайдеров на pointer-событиях) — работают даже на
-   страницах, которые глобально глушат mousedown/click. Исключение: выпадающий
-   список пресетов на таких страницах открывается клавиатурой (Tab → стрелки).
+## Features
 
-## Установка (расширение)
+- Automatic compression of every `<video>`/`<audio>` element on the page, including players created dynamically (SPA) and inside iframes
+- Built-in presets — **Standard** (−50 dB threshold, 40 knee, 12:1 ratio, 0 attack, 0.25 s release), **Soft**, **Firm** — plus a fully manual mode
+- Every knob adjustable: threshold (−60…0 dB), knee (0…40), ratio (1…20:1), attack (0…1 s), release (0.05…1 s)
+- Make-up gain (0…+24 dB) applied after the compressor to lift quiet voices
+- Live gain-reduction meter
+- Safe by design: only compatible sources are hooked (MSE/`blob:` streams like YouTube, same-origin media, CORS-enabled files). DRM services and cross-origin files without CORS are detected and skipped — the site's audio is never muted
+- Global settings with per-site exceptions; the extension syncs settings via your browser account, the userscript stores them locally
+- Conflict-safe: if a player is already owned by the site's own Web Audio graph, it is reported, never broken
 
-## Установка
+## Install
 
-### Chrome / Edge (MV3)
+### Chrome / Edge (extension)
 
-1. `python build.py` → появится `dist/chrome`
-2. Открыть `chrome://extensions` → **Режим разработчика** → **Загрузить распакованное** → выбрать папку `dist/chrome`
+1. `python build.py` → produces `dist/chrome`
+2. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, select `dist/chrome`
+3. Click the extension icon — the panel opens
 
-### Firefox 128+ (MV2)
+### Firefox 128+ (extension)
 
-1. `python build.py` → появится `dist/firefox`
-2. Открыть `about:debugging#/runtime/this-firefox` → **Загрузить временное дополнение** → выбрать `dist/firefox/manifest.json`
+1. `python build.py` → produces `dist/firefox`
+2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**, pick `dist/firefox/manifest.json`
 
-## Как пользоваться
+### Userscript (Violentmonkey, Tampermonkey)
 
-- Кнопка расширения → попап: мастер-переключатель, вкл/выкл на текущем сайте,
-  пресеты («FFZ», «Мягкая», «Крепкая») и все ручки вручную
-  (порог, колено, ratio, атака, восстановление, усиление громкости после компрессора).
-- Полоса «Компрессия» — живое подавление (gain reduction) в дБ.
-- Настройки — глобальные, синхронизируются (storage.sync); исключения — по сайтам.
+1. Install [Violentmonkey](https://violentmonkey.github.io/) or Tampermonkey
+2. Create a new userscript, paste the contents of `dist/userscript/audio-compressor.user.js`, save
+3. A floating 🎛 button appears on pages — click it to open the panel, drag it anywhere (the position is remembered). The manager menu has quick commands; Esc closes the panel
 
-## Что сжимается, а что нет
+## How it works
 
-Хукать MediaElementSource к медиа с чужого домена без CORS нельзя — браузер
-заменит звук тишиной, и отменить это нельзя до перезагрузки страницы (именно
-поэтому FFZ включает компрессор только на `blob:`-потоках Twitch). Расширение
-перед хуком проверяет источник и **безопасно пропускает**:
+A Web Audio graph is attached per media element:
+`MediaElementAudioSourceNode → DynamicsCompressorNode → GainNode → destination`.
 
-| Источник | Что будет |
+Whether an element can be hooked depends on its source:
+
+| Source | Result |
 |---|---|
-| MSE/`blob:` (YouTube, Twitch, Netflix-плеер, hls.js…) | сжимается |
-| same-origin (`http://…/test.wav`) | сжимается |
-| MediaStream (`srcObject`) | сжимается |
-| чужой домен **с** атрибутом `crossOrigin` и ACAO | сжимается |
-| чужой домен без CORS (прямые mp4/mp3-ссылки) | пропуск, звук не трогаем |
-| DRM (Netflix и т.п. — блок-лист) | пропуск |
+| MSE/`blob:` streams (YouTube, Twitch, hls.js…) | compressed |
+| same-origin media | compressed |
+| `MediaStream` (`srcObject`) | compressed |
+| cross-origin with `crossOrigin` attribute + CORS headers | compressed |
+| cross-origin without CORS (direct mp4/mp3 links) | skipped safely, audio untouched |
+| DRM services (Netflix etc.) | skipped |
 
-DRM-плееры часто собирают звук через MSE, но EME-контент Web Audio тоже
-молчит, поэтому известные сервисы в блок-листе (правится в `src/engine.js`).
+Hooking is one-way (a Web Audio API limitation): disabling the compressor applies transparent parameters instead of unhooking. If a hooked element later switches to a non-hookable source, the panel reports it and suggests a page reload.
 
-Если плеер сайта (или сам FFZ на Twitch) уже прицепил элемент к своему
-Web Audio-графу, расширение не станет ломать чужой звук: статус в попапе —
-«плеер уже занят».
+## Privacy
 
-### Известное ограничение
+No telemetry, no network requests, no accounts, no remote code. Settings are stored locally (the extension may sync them through your browser's own account sync). The extension requests `<all_urls>` content-script access because its purpose is to work everywhere.
 
-Хукнутый элемент нельзя «отвязать» (ограничение Web Audio API). Выключение =
-прозрачные параметры компрессора (ratio 1, threshold 0, gain 1). Если хукнутый
-элемент сменит источник на чужой домен без CORS, его звук замолчит до
-перезагрузки страницы — редкий случай, для обычных плееров не встречается.
-
-## Тест
+## Build from source
 
 ```bash
-python tools/make_test_media.py   # test/test.wav: громкие и тихие куски
-python build.py
-cd test && python -m http.server 8000
+python build.py   # builds dist/chrome, dist/firefox and dist/userscript from src/
 ```
 
-Открыть [http://localhost:8000/testpage.html](http://localhost:8000/testpage.html):
-same-origin аудио должно сжиматься, два cross-origin — пропускаться, и страница
-показывает live-статус движка. Слышно ушами: громкие куски `test.wav` при
-включённом компрессоре становятся ровнее, тихие поднимаются «Громкостью +».
+The audio engine, settings schema and presets live in `src/core/`; browser adapters and UI live next to them. A single version number in `src/version.json` feeds all build targets and is checked at build time.
 
-## Структура
+Tests use real browser input over the DevTools protocol (`tools/*.mjs`) against `test/testpage.html` and `test/hostile.html` (a page that globally calls `preventDefault()` — the panel must survive it).
 
-```
-src/engine.js          движок (MAIN world): поиск медиа, CORS-проверка, Web Audio-граф
-src/relay.js           релей (ISOLATED): chrome.storage ↔ движок ↔ popup/background
-src/background.js      badge на иконке
-src/popup/             полный пульт: пресеты, слайдеры, метр
-userscript/            один файл userscript: двигатель + плавающая панель (GM storage)
-manifests/             manifest.chrome.json (MV3), manifest.firefox.json (MV2)
-tools/make_icons.py    генератор иконок (Pillow)
-tools/make_test_media.py  генератор test/test.wav
-tools/cdp_smoke.mjs    авто-тест расширения (Edge + CDP, читает решение движка и метр)
-tools/userscript_smoke.mjs  авто-тест userscript (инъекция через CDP, проверка панели)
-build.py               сборка dist/chrome и dist/firefox
-test/testpage.html     тестовая страница
-```
+## Known limitations
+
+- DRM-protected services and direct cross-origin files without CORS cannot be compressed (a Web Audio API restriction); they are detected and skipped
+- A hooked element cannot be fully unhooked; disabling applies transparent parameters
+- A site player that already owns its Web Audio graph is reported as taken, not broken
+
+## License
+
+[MIT](LICENSE)

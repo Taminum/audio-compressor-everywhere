@@ -190,7 +190,7 @@ if (isTop) {
         <div class="section">
           <label class="lbl" for="preset">Пресет</label>
           <select id="preset">
-            <option value="ffz">FFZ · −50 дБ · 12:1</option>
+            <option value="ffz">Стандартный · −50 дБ · 12:1</option>
             <option value="soft">Мягкая</option>
             <option value="hard">Крепкая</option>
             <option value="custom">Своя</option>
