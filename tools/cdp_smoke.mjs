@@ -145,6 +145,7 @@ try {
         n: (window.__acMeterLog||[]).length,
         maxReduction: Math.max(0, ...(window.__acMeterLog||[]).map(x => Math.abs(x.r))),
         anyActive: (window.__acMeterLog||[]).some(x => x.a),
+        bad: (window.__acMeterLog||[]).filter(x => !Number.isFinite(x.r)).slice(0, 3),
         currentTime: document.querySelector('audio').currentTime,
       })`,
       returnByValue: true,
@@ -153,8 +154,9 @@ try {
     meterMax = m.maxReduction;
     meterActive = m.anyActive;
     console.log('=== фаза 2: граф под нагрузкой ===');
-    console.log(`  метр-постов: ${m.n}, currentTime=${m.currentTime.toFixed(2)} с`);
-    console.log(`  активных: ${m.anyActive}, макс. подавление: ${meterMax.toFixed(1)} дБ`);
+    console.log(`  метр-постов: ${m.n}, currentTime=${Number(m.currentTime).toFixed(2)} с`);
+    console.log(`  активных: ${m.anyActive}, макс. подавление: ${Number(meterMax).toFixed(1)} дБ`);
+    if ((m.bad || []).length) console.log('  плохие записи:', JSON.stringify(m.bad));
   }
 
   const okAll = ok && meterActive && meterMax > 1;

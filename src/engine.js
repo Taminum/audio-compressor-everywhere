@@ -15,7 +15,7 @@ let settingsFallback = 0;
 const post = detail => window.postMessage({ __acOut: true, ...detail }, '*');
 
 acOnStatus = st => post({ type: 'status', ...st });
-acOnMeter = (reduction, active) => post({ type: 'meter', reduction, active });
+acOnMeter = m => post({ type: 'meter', ...m });
 
 window.addEventListener('message', e => {
   const d = e.data;
