@@ -119,6 +119,7 @@
         else if (st.reason === 'site') [text, cls] = ['Выключен на этом сайте', 'off'];
         else if (st.reason === 'off') [text, cls] = ['Выключен', 'off'];
         else if (s.conflicts) [text, cls] = ['Плеер уже занят сайтом или другим расширением', 'warn'];
+        else if (s.lateCors) [text, cls] = ['Источник сменился на несовместимый — перезагрузи страницу', 'warn'];
         else if (s.hooked && s.corsSkipped) [text, cls] = [`Работает: ${s.hooked} плеер(ов); ${s.corsSkipped} пропущено без CORS`, 'warn'];
         else if (s.hooked) [text, cls] = [`Работает: ${s.hooked} плеер(ов)`, 'on'];
         else if (s.corsSkipped) [text, cls] = ['Здесь не получится: медиа с чужого домена без CORS', 'warn'];

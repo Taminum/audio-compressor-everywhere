@@ -1,0 +1,122 @@
+/* ===== CORE: настройки, пресеты, валидация, миграция =====
+ * Фрагмент без своей IIFE: собирается сборщиком внутрь адаптера
+ * (расширение или userscript). Префикс ac* — чтобы не конфликтовать
+ * с кодом адаптера в общей области видимости.
+ */
+
+// текущие настройки; адаптер заполняет через acSetSettings()
+let s = null;
+
+const AC_DEFAULTS = {
+  schemaVersion: 2,
+  enabled: true,
+  disabledSites: [],
+  preset: 'ffz',
+  threshold: -50,
+  knee: 40,
+  ratio: 12,
+  attack: 0,
+  release: 0.25,
+  makeupGain: 0,
+  // v1.2: выходной лимитер, по умолчанию выключен (звук FFZ не меняется)
+  limiter: { enabled: false, ceiling: -1 },
+  // v1.2: переопределения по hostname (P1), по умолчанию пусто
+  profiles: {},
+  // позиция плавающей кнопки userscript
+  uiPos: null,
+};
+
+// встроенные пресеты неизменяемы (ТЗ §3 P1)
+const AC_PRESETS = {
+  ffz: { threshold: -50, knee: 40, ratio: 12, attack: 0, release: 0.25 },
+  soft: { threshold: -35, knee: 30, ratio: 4, attack: 0.005, release: 0.3 },
+  hard: { threshold: -55, knee: 40, ratio: 16, attack: 0, release: 0.15 },
+};
+
+// сайты с DRM/EME-плеерами: Web Audio на них молчит — не трогаем вообще.
+// Пользовательские исключения добавляются поверх этого списка (ТЗ §3 P2).
+const AC_BLOCKLIST = [
+  'netflix.com',
+  'primevideo.com',
+  'disneyplus.com',
+  'hulu.com',
+  'max.com',
+  'peacocktv.com',
+  'hotstar.com',
+  'crunchyroll.com',
+];
+
+const AC_RANGES = {
+  threshold: [-60, 0],
+  knee: [0, 40],
+  ratio: [1, 20],
+  attack: [0, 1],
+  release: [0.05, 1],
+  makeupGain: [0, 24],
+};
+
+function acClamp(v, min, max) {
+  v = Number(v);
+  if (!Number.isFinite(v)) return min;
+  return Math.min(max, Math.max(min, v));
+}
+
+const acDbToGain = db => Math.pow(10, db / 20);
+
+/* Нормализация и миграция: принимает настройки любой прошлой версии
+ * (v1 — плоский объект без schemaVersion, v2 — с лимитером/профилями),
+ * возвращает объект со всеми известными ключами в допустимых диапазонах.
+ * Данные от страницы/хранилища считаем недоверенными: всё клампится. */
+function acNormalizeSettings(raw) {
+  const s = { ...AC_DEFAULTS, limiter: { ...AC_DEFAULTS.limiter } };
+  const src = raw && typeof raw === 'object' ? raw : {};
+
+  s.enabled = src.enabled !== false;
+  if (Array.isArray(src.disabledSites)) {
+    s.disabledSites = src.disabledSites
+      .filter(x => typeof x === 'string' && x)
+      .map(x => x.toLowerCase());
+  }
+  if (typeof src.preset === 'string' && (src.preset in AC_PRESETS || src.preset === 'custom')) {
+    s.preset = src.preset;
+  }
+  for (const [k, [min, max]] of Object.entries(AC_RANGES)) {
+    if (src[k] !== undefined) s[k] = acClamp(src[k], min, max);
+  }
+  if (src.uiPos && typeof src.uiPos === 'object' && Number.isFinite(src.uiPos.left) && Number.isFinite(src.uiPos.top)) {
+    s.uiPos = { left: src.uiPos.left, top: src.uiPos.top };
+  }
+  if (src.limiter && typeof src.limiter === 'object') {
+    s.limiter = {
+      enabled: src.limiter.enabled === true,
+      ceiling: typeof src.limiter.ceiling === 'number'
+        ? Math.min(-0.1, Math.max(-24, src.limiter.ceiling))
+        : AC_DEFAULTS.limiter.ceiling,
+    };
+  }
+  if (src.profiles && typeof src.profiles === 'object' && !Array.isArray(src.profiles)) {
+    // профили валидируются при применении; миграция сохраняет их без сброса
+    s.profiles = src.profiles;
+  }
+  s.schemaVersion = 2;
+  return s;
+}
+
+// применение настроек профиля поверх базовых (P1 «профили сайтов»):
+// профиль может переопределять только часть полей
+function acApplyProfileOver(base, profile) {
+  const out = { ...base };
+  if (!profile || typeof profile !== 'object') return out;
+  for (const k of Object.keys(AC_RANGES)) {
+    if (profile[k] !== undefined) out[k] = acClamp(profile[k], AC_RANGES[k][0], AC_RANGES[k][1]);
+  }
+  if (profile.limiter && typeof profile.limiter === 'object') {
+    out.limiter = {
+      enabled: profile.limiter.enabled === true,
+      ceiling: typeof profile.limiter.ceiling === 'number'
+        ? Math.min(-0.1, Math.max(-24, profile.limiter.ceiling))
+        : out.limiter.ceiling,
+    };
+  }
+  return out;
+}

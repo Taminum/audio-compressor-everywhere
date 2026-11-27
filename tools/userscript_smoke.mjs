@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SCRIPT = path.join(ROOT, 'userscript', 'audio-compressor.user.js');
+const SCRIPT = path.join(ROOT, 'dist', 'userscript', 'audio-compressor.user.js');
 const PAGE = process.argv[3] || 'http://localhost:8000/testpage.html';
 const PORT = 9224;
 
