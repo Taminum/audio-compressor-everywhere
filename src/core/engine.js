@@ -4,7 +4,9 @@
  * и подписывается через acOnStatus / acOnMeter.
  *
  * Граф на каждый медиа-элемент:
- *   MediaElementAudioSourceNode → DynamicsCompressorNode → GainNode → destination
+ *   MediaElementAudioSourceNode → DynamicsCompressorNode → GainNode
+ *     → WaveShaperNode (опциональный лимитер) → destination
+ *   параллельные отводы: src → IN-анализатор, shaper → OUT-анализатор (метринг)
  *
  * Безопасность источников: хукаем blob:/MSE, data:, same-origin, srcObject
  * и cross-origin С атрибутом crossOrigin. Чужой домен без CORS не трогаем:
@@ -19,7 +21,7 @@ const acSiteDisabled = () =>
   !!s && Array.isArray(s.disabledSites) && s.disabledSites.includes(AC_HOST);
 const acActiveHere = () => !!s && s.enabled && !acSiteDisabled() && !acSiteBlocked;
 
-const acStates = new Set(); // { el, ctx, src, comp, gain, released }
+const acStates = new Set(); // { el, ctx, src, comp, gain, shaper, inAn, outAn, released, limiterKey }
 const acSkipped = new WeakSet();
 const acConflicted = new WeakSet();
 let acCtx = null;
@@ -58,22 +60,56 @@ function acCanHook(el) {
   }
 }
 
+/* Лимитер: мягкое ограничение через WaveShaper. Наклон 1 у нуля (тихий звук
+ * не меняется), выше потолка — плавная сатурация, |выход| ≤ потолок.
+ * Это НЕ brickwall/true-peak лимитер (ТЗ §3): без look-ahead короткие
+ * транзиенты смягчаются сатурацией, а не отсекаются. Честно подписано в UI. */
+const AC_LINEAR_CURVE = (() => {
+  const n = 4096;
+  const c = new Float32Array(n);
+  for (let i = 0; i < n; i++) c[i] = (i / (n - 1)) * 2 - 1;
+  return c;
+})();
+
+function acLimiterCurve(ceilingDb) {
+  const n = 4096;
+  const curve = new Float32Array(n);
+  const l = Math.pow(10, ceilingDb / 20); // потолок в линейной шкале (−1 дБ ≈ 0.891)
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    curve[i] = l * Math.tanh(x / l);
+  }
+  return curve;
+}
+
+function acApplyLimiter(st, e) {
+  const on = !!(e && e.limiter && e.limiter.enabled);
+  const ceiling = e && e.limiter ? e.limiter.ceiling : -1;
+  const key = on ? `on:${ceiling}` : 'off';
+  if (st.limiterKey === key) return;
+  st.limiterKey = key;
+  st.shaper.curve = on ? acLimiterCurve(ceiling) : AC_LINEAR_CURVE;
+}
+
 function acApplyTo(st) {
+  const e = acEffectiveSettings();
   if (acActiveHere()) {
-    st.comp.threshold.value = s.threshold;
-    st.comp.knee.value = s.knee;
-    st.comp.ratio.value = s.ratio;
-    st.comp.attack.value = s.attack;
-    st.comp.release.value = s.release;
-    st.gain.gain.value = acDbToGain(s.makeupGain || 0);
+    st.comp.threshold.value = e.threshold;
+    st.comp.knee.value = e.knee;
+    st.comp.ratio.value = e.ratio;
+    st.comp.attack.value = e.attack;
+    st.comp.release.value = e.release;
+    st.gain.gain.value = acDbToGain(e.makeupGain || 0);
+    acApplyLimiter(st, e);
   } else {
-    // bypass: прозрачные параметры, ничего не жмём и не усиливаем
+    // bypass: прозрачные параметры, ничего не жмём, не усиливаем, не ограничиваем
     st.comp.threshold.value = 0;
     st.comp.knee.value = 0;
     st.comp.ratio.value = 1;
     st.comp.attack.value = 0.003;
     st.comp.release.value = 0.25;
     st.gain.gain.value = 1;
+    acApplyLimiter(st, null);
   }
 }
 
@@ -115,8 +151,12 @@ function acReconnect(st) {
     if (!c) return;
     st.src.connect(st.comp);
     st.comp.connect(st.gain);
-    st.gain.connect(c.destination);
+    st.gain.connect(st.shaper);
+    st.shaper.connect(c.destination);
+    st.src.connect(st.inAn);
+    st.shaper.connect(st.outAn);
     st.released = false;
+    st.limiterKey = null; // принудительно перевыставить кривую лимитера
   } catch {}
 }
 
@@ -126,6 +166,9 @@ function acRelease(st) {
     st.src.disconnect();
     st.comp.disconnect();
     st.gain.disconnect();
+    st.shaper.disconnect();
+    st.inAn.disconnect();
+    st.outAn.disconnect();
   } catch {}
   st.released = true;
 }
@@ -163,12 +206,21 @@ function acHook(el) {
     }
     const comp = ac.createDynamicsCompressor();
     const gain = ac.createGain();
+    const shaper = ac.createWaveShaper();
+    shaper.curve = AC_LINEAR_CURVE;
+    const inAn = ac.createAnalyser();
+    inAn.fftSize = 1024;
+    const outAn = ac.createAnalyser();
+    outAn.fftSize = 1024;
     src.connect(comp);
     comp.connect(gain);
-    gain.connect(ac.destination);
-    st = { el, ctx: ac, src, comp, gain, released: false };
+    gain.connect(shaper);
+    shaper.connect(ac.destination);
+    src.connect(inAn); // отвод IN: до компрессора
+    shaper.connect(outAn); // отвод OUT: после всего
+    st = { el, ctx: ac, src, comp, gain, shaper, inAn, outAn, released: false, limiterKey: null };
   } catch {
-      // элемент уже прицеплен к чужому графу (сайт / другое расширение):
+    // элемент уже прицеплен к чужому графу (сайт / другое расширение):
     // второй createMediaElementSource бросает ошибку — чужой звук не ломаем
     acStats.conflicts++;
     acConflicted.add(el);
@@ -284,19 +336,58 @@ new MutationObserver(muts => {
   }
 }).observe(document.documentElement || document, { childList: true, subtree: true });
 
+/* ---- метринг: IN / gain reduction / OUT, клип, удержание пика (ТЗ §3 P1) ---- */
+
+const acMeterBuf = new Float32Array(1024);
+const AC_METER_FLOOR = -60;
+let acClipUntil = 0;
+let acHoldIn = 0;
+let acHoldOut = 0;
+
+function acPeak(buf) {
+  let p = 0;
+  for (let i = 0; i < buf.length; i++) {
+    const a = Math.abs(buf[i]);
+    if (a > p) p = a;
+  }
+  return p;
+}
+
+function acToDb(v) {
+  if (v <= 0) return AC_METER_FLOOR;
+  return Math.max(AC_METER_FLOOR, Math.min(0, 20 * Math.log10(v)));
+}
+
 function acDispatchMeter() {
   let reduction = 0;
   let active = false;
+  let inDb = AC_METER_FLOOR;
+  let outDb = AC_METER_FLOOR;
+  const now = performance.now();
   if (acLastActive && acLastActive.isConnected && acActiveHere()) {
     for (const st of acStates) {
       if (st.el === acLastActive) {
-        reduction = st.comp.reduction || 0;
         active = !st.released;
+        reduction = st.comp.reduction || 0;
+        if (!st.released) {
+          st.inAn.getFloatTimeDomainData(acMeterBuf);
+          const pin = acPeak(acMeterBuf);
+          st.outAn.getFloatTimeDomainData(acMeterBuf);
+          const pout = acPeak(acMeterBuf);
+          // удержание пика: максимум держится и плавно спадает
+          acHoldIn = Math.max(pin, acHoldIn * 0.92);
+          acHoldOut = Math.max(pout, acHoldOut * 0.92);
+          inDb = acToDb(acHoldIn);
+          outDb = acToDb(acHoldOut);
+          // клип: выход упёрся в полный масштаб — держим индикацию ~1.2 с
+          if (pout >= 0.999) acClipUntil = now + 1200;
+        }
         break;
       }
     }
   }
-  if (acOnMeter) acOnMeter(reduction, active);
+  const clip = now < acClipUntil;
+  if (acOnMeter) acOnMeter({ reduction, active, in: inDb, out: outDb, clip });
 }
 
 setInterval(acDispatchMeter, 100);

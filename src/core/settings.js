@@ -105,7 +105,7 @@ function acNormalizeSettings(raw) {
 // применение настроек профиля поверх базовых (P1 «профили сайтов»):
 // профиль может переопределять только часть полей
 function acApplyProfileOver(base, profile) {
-  const out = { ...base };
+  const out = { ...base, limiter: { ...base.limiter } };
   if (!profile || typeof profile !== 'object') return out;
   for (const k of Object.keys(AC_RANGES)) {
     if (profile[k] !== undefined) out[k] = acClamp(profile[k], AC_RANGES[k][0], AC_RANGES[k][1]);
@@ -119,4 +119,15 @@ function acApplyProfileOver(base, profile) {
     };
   }
   return out;
+}
+
+/* Эффективные настройки для текущего фрейма: глобальные значения +
+ * переопределение профиля hostname, если он заведён. Приоритет (ТЗ §3):
+ * глобальное выключение > исключение сайта > профиль > глобальные значения. */
+function acEffectiveSettings() {
+  if (s && s.profiles) {
+    const p = s.profiles[AC_HOST];
+    if (p) return acApplyProfileOver(s, p);
+  }
+  return s;
 }

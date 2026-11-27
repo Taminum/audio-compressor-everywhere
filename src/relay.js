@@ -59,7 +59,13 @@
     const d = e.data;
     if (!d || d.__acOut !== true) return;
     if (d.type === 'meter') {
-      lastMeter = { reduction: d.reduction, active: d.active };
+      lastMeter = {
+        reduction: d.reduction,
+        active: d.active,
+        in: d.in,
+        out: d.out,
+        clip: d.clip,
+      };
       return;
     }
     if (d.type === 'status') {

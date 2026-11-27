@@ -20,6 +20,9 @@
     attack: 0,
     release: 0.25,
     makeupGain: 0,
+    limiter: { enabled: false, ceiling: -1 },
+    profiles: {},
+    uiPos: null,
   };
 
   const PRESETS = {
@@ -28,18 +31,41 @@
     hard: { threshold: -55, knee: 40, ratio: 16, attack: 0, release: 0.15 },
   };
 
+  const RANGES = {
+    threshold: [-60, 0],
+    knee: [0, 40],
+    ratio: [1, 20],
+    attack: [0, 1],
+    release: [0.05, 1],
+    makeupGain: [0, 24],
+  };
+
+  const clamp = (v, mn, mx) => Math.min(mx, Math.max(mn, Number(v)));
+
   const $ = sel => document.querySelector(sel);
   const els = {
     master: $('#master'),
     siteRow: $('#siteRow'),
     siteHost: $('#siteHost'),
     siteOn: $('#siteOn'),
+    profRow: $('#profRow'),
+    profLabel: $('#profLabel'),
+    profBtn: $('#profBtn'),
     preset: $('#preset'),
     sliders: $('#sliders'),
     status: $('#status'),
     statusText: $('#statusText'),
     grBar: $('#grBar'),
     grVal: $('#grVal'),
+    inBar: $('#inBar'),
+    inVal: $('#inVal'),
+    outBar: $('#outBar'),
+    outVal: $('#outVal'),
+    clipEl: $('#clip'),
+    limSw: $('#limSw'),
+    limCeilRow: $('#limCeilRow'),
+    limCeilInput: $('#p-ceiling'),
+    limCeilOut: $('#o-ceiling'),
   };
 
   let tab = null;
@@ -60,28 +86,75 @@
 
   const save = patch => api.storage.sync.set(patch);
 
+  /* --- слои настроек: глобальный или профиль сайта (ТЗ §3 P1) --- */
+
+  const profActive = () => !!(settings.profiles && settings.profiles[host]);
+  const layer = () => (profActive() ? settings.profiles[host] : settings);
+
+  // возвращает объект для storage.set с учётом активного слоя
+  function layerPatch(fields) {
+    return profActive() ? { profiles: settings.profiles } : fields;
+  }
+
+  // локальная нормализация того, что пришло из storage (ядро делает то же на странице)
+  function normalizeLocal(v) {
+    settings = { ...DEFAULTS, ...(v && typeof v === 'object' ? v : {}) };
+    settings.limiter =
+      settings.limiter && typeof settings.limiter === 'object'
+        ? { enabled: settings.limiter.enabled === true, ceiling: clamp(settings.limiter.ceiling ?? -1, -24, -0.1) }
+        : { enabled: false, ceiling: -1 };
+    settings.profiles =
+      settings.profiles && typeof settings.profiles === 'object' && !Array.isArray(settings.profiles)
+        ? settings.profiles
+        : {};
+  }
+
+  const effective = () => {
+    if (settings.profiles && settings.profiles[host]) {
+      const p = settings.profiles[host];
+      const out = { ...settings, limiter: { ...(settings.limiter || { enabled: false, ceiling: -1 }) } };
+      for (const [k, [mn, mx]] of Object.entries(RANGES)) {
+        if (p[k] !== undefined) out[k] = clamp(p[k], mn, mx);
+      }
+      if (p.limiter) {
+        out.limiter = {
+          enabled: p.limiter.enabled === true,
+          ceiling: typeof p.limiter.ceiling === 'number' ? p.limiter.ceiling : out.limiter.ceiling,
+        };
+      }
+      return out;
+    }
+    return settings;
+  };
+
   /* --- рендер --- */
 
   function renderControls() {
-    els.master.checked = settings.enabled;
+    renderMaster();
     els.preset.value = settings.preset;
 
     if (host) {
       els.siteRow.hidden = false;
+      els.profRow.hidden = false;
       els.siteHost.textContent = host;
       els.siteOn.checked = !settings.disabledSites.includes(host);
     } else {
       els.siteRow.hidden = true;
+      els.profRow.hidden = true;
     }
+    renderProf();
+    renderLimiter();
 
+    const e = effective();
     for (const input of els.sliders.querySelectorAll('input')) {
       const key = input.dataset.key;
-      input.value = settings[key];
-      $(`#o-${key}`).textContent = fmt[key](settings[key]);
+      input.value = e[key];
+      $(`#o-${key}`).textContent = fmt[key](e[key]);
     }
 
     const off = !settings.enabled;
     els.siteRow.classList.toggle('disabled', off);
+    els.profRow.classList.toggle('disabled', off);
     els.preset.closest('.section').classList.toggle('disabled', off);
     els.sliders.classList.toggle('disabled', off);
     renderStatus();
@@ -95,9 +168,16 @@
     for (const f of frames.values()) {
       if (!f.status) continue;
       const s = f.status.stats || {};
-      const r = f.status.reason === 'ok'
-        ? s.hooked > 0 ? 4 : s.conflicts ? 3 : s.corsSkipped ? 2 : 1
-        : 0;
+      const r =
+        f.status.reason === 'ok'
+          ? s.hooked > 0
+            ? 4
+            : s.conflicts
+              ? 3
+              : s.corsSkipped
+                ? 2
+                : 1
+          : 0;
       if (r > rank) {
         rank = r;
         best = f.status;
@@ -131,15 +211,29 @@
   }
 
   function renderMeter() {
-    let db = 0;
+    let gr = 0;
+    let inDb = -60;
+    let outDb = -60;
+    let clip = false;
     for (const f of frames.values()) {
-      if (f.meter && f.meter.active) {
-        db = Math.min(db, f.meter.reduction || 0); // сильнейшее подавление
+      const m = f.meter;
+      if (!m) continue;
+      if (m.active) {
+        gr = Math.min(gr, m.reduction || 0);
+        inDb = Math.max(inDb, m.in === undefined ? -60 : m.in);
+        outDb = Math.max(outDb, m.out === undefined ? -60 : m.out);
       }
+      clip = clip || !!m.clip;
     }
-    db = Math.max(-40, db);
-    els.grBar.style.width = `${(Math.abs(db) / 40) * 100}%`;
-    els.grVal.textContent = `${Math.abs(db).toFixed(1)} дБ`;
+    const g = Math.max(-40, Math.min(0, gr));
+    els.grBar.style.width = `${(Math.abs(g) / 40) * 100}%`;
+    els.grVal.textContent = `${Math.abs(g).toFixed(1)} дБ`;
+    for (const [bar, val, dbv] of [[els.inBar, els.inVal, inDb], [els.outBar, els.outVal, outDb]]) {
+      const d = Math.max(-60, Math.min(0, dbv));
+      bar.style.width = `${((d + 60) / 60) * 100}%`;
+      val.textContent = d <= -59.5 ? '−∞' : d.toFixed(1);
+    }
+    els.clipEl.hidden = !clip;
   }
 
   /* --- живые данные --- */
@@ -159,8 +253,8 @@
   /* --- события контролов --- */
 
   els.master.addEventListener('change', () => {
-    save({ enabled: els.master.checked });
     settings.enabled = els.master.checked;
+    save({ enabled: settings.enabled });
     renderControls();
   });
 
@@ -172,6 +266,60 @@
     settings.disabledSites = [...set];
     save({ disabledSites: settings.disabledSites });
     renderStatus();
+  });
+
+  /* профиль сайта: переопределение и возврат — отдельные явные действия */
+  els.profBtn.addEventListener('click', () => {
+    if (!host) return;
+    if (profActive()) {
+      delete settings.profiles[host];
+    } else {
+      const e = effective();
+      settings.profiles = settings.profiles || {};
+      settings.profiles[host] = {
+        threshold: e.threshold,
+        knee: e.knee,
+        ratio: e.ratio,
+        attack: e.attack,
+        release: e.release,
+        makeupGain: e.makeupGain,
+        limiter: { enabled: !!(e.limiter && e.limiter.enabled), ceiling: e.limiter ? e.limiter.ceiling : -1 },
+      };
+    }
+    save({ profiles: settings.profiles });
+    renderControls();
+  });
+
+  const renderProf = () => {
+    const on = profActive();
+    els.profLabel.textContent = on ? 'Профиль: Свой' : 'Профиль: Глобальный';
+    els.profBtn.textContent = on ? 'Вернуть глобальный' : 'Сделать свой';
+    els.profRow.classList.toggle('disabled', !settings.enabled);
+  };
+
+  const renderLimiter = () => {
+    const e = effective();
+    const on = !!(e.limiter && e.limiter.enabled);
+    els.limSw.checked = on;
+    els.limCeilRow.classList.toggle('disabled', !on);
+    els.limCeilInput.value = e.limiter ? e.limiter.ceiling : -1;
+    els.limCeilOut.textContent = `${(+els.limCeilInput.value).toFixed(1)} дБ`;
+  };
+
+  els.limSw.addEventListener('change', () => {
+    const e = effective();
+    const L = layer();
+    L.limiter = { enabled: els.limSw.checked, ceiling: e.limiter ? e.limiter.ceiling : -1 };
+    save(layerPatch({ limiter: settings.limiter }));
+    renderLimiter();
+  });
+
+  els.limCeilInput.addEventListener('input', () => {
+    const value = clamp(parseFloat(els.limCeilInput.value), -24, -0.1);
+    els.limCeilOut.textContent = `${value.toFixed(1)} дБ`;
+    const L = layer();
+    L.limiter = { enabled: els.limSw.checked, ceiling: value };
+    save(layerPatch({ limiter: settings.limiter }));
   });
 
   els.preset.addEventListener('change', () => {
@@ -188,24 +336,40 @@
   for (const input of els.sliders.querySelectorAll('input')) {
     input.addEventListener('input', () => {
       const key = input.dataset.key;
-      const value = parseFloat(input.value);
+      const value = clamp(parseFloat(input.value), RANGES[key][0], RANGES[key][1]);
       $(`#o-${key}`).textContent = fmt[key](value);
       if (els.preset.value !== 'custom') els.preset.value = 'custom';
+      const L = layer();
+      L[key] = value;
+      if (!profActive()) settings.preset = 'custom';
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => {
-        settings[key] = value;
-        settings.preset = 'custom';
-        save({ [key]: value, preset: 'custom' });
-      }, 120);
+      saveTimer = setTimeout(() => save(layerPatch({ [key]: value, preset: settings.preset })), 120);
     });
     input.addEventListener('change', () => {
       // финальное значение при отпускании — сразу, без дебаунса
       clearTimeout(saveTimer);
-      const value = parseFloat(input.value);
-      settings[input.dataset.key] = value;
-      settings.preset = 'custom';
-      save({ [input.dataset.key]: value, preset: 'custom' });
+      const key = input.dataset.key;
+      const value = clamp(parseFloat(input.value), RANGES[key][0], RANGES[key][1]);
+      const L = layer();
+      L[key] = value;
+      if (!profActive()) settings.preset = 'custom';
+      save(layerPatch({ [key]: value, preset: settings.preset }));
     });
+  }
+
+  function setDisabledUi(disabled) {
+    els.siteRow.classList.toggle('disabled', disabled);
+    els.profRow.classList.toggle('disabled', disabled);
+    els.preset.closest('.section').classList.toggle('disabled', disabled);
+    els.sliders.classList.toggle('disabled', disabled);
+  }
+
+  /* --- метр --- */
+
+  function startMeter() {
+    setInterval(ping, 800);
+    ping();
+    setInterval(renderMeter, 150);
   }
 
   /* --- старт --- */
@@ -220,11 +384,10 @@
     }
 
     settings = await api.storage.sync.get(DEFAULTS);
+    normalizeLocal(settings);
     renderControls();
 
-    setInterval(ping, 800);
-    ping();
-    setInterval(renderMeter, 150);
+    startMeter();
   }
 
   init();

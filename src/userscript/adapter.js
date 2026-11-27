@@ -124,6 +124,15 @@ if (isTop) {
         padding: 5px 9px; background: #1a1f2c; border-radius: 8px; margin-bottom: 7px;
       }
       .host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .prof-label { font-size: 12px; color: #8d95a8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .mini {
+        background: #202736; color: #e8ecf4;
+        border: 1px solid #2a3245; border-radius: 7px;
+        padding: 4px 9px; font: 12px/1.2 system-ui, sans-serif;
+        cursor: pointer; outline: none; flex: none;
+      }
+      .mini:hover { border-color: #569cff; }
+      .mini:focus-visible { box-shadow: 0 0 0 2px rgba(86, 156, 255, .4); }
       .lbl { display: block; font-size: 11px; color: #8d95a8; margin: 0 0 4px 2px; }
       select {
         width: 100%; padding: 6px 8px; background: #1a1f2c; color: #e8ecf4;
@@ -160,6 +169,23 @@ if (isTop) {
         background: linear-gradient(90deg, #35d07f, #e5b055, #e05555);
         transition: width .1s linear; border-radius: 5px;
       }
+      .meterrow { display: grid; grid-template-columns: 30px 1fr 40px; align-items: center; gap: 7px; margin-bottom: 5px; }
+      .mlbl { color: #8d95a8; font-size: 11px; }
+      .lvl { height: 5px; background: #1a1f2c; border-radius: 3px; overflow: hidden; }
+      .lvlbar { height: 100%; width: 0; background: #569cff; border-radius: 3px; }
+      .meterrow output { font-variant-numeric: tabular-nums; font-size: 11px; color: #8d95a8; text-align: right; }
+      .clip { color: #e05555; font-size: 11px; font-weight: 700; }
+      .more { margin: 4px 0 8px; border-top: 1px solid #202736; padding-top: 6px; }
+      .more summary { cursor: pointer; color: #8d95a8; font-size: 12px; outline: none; }
+      .more[open] summary { margin-bottom: 8px; }
+      .sub { color: #66707f; font-size: 11px; }
+      .profitem {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 4px 8px; background: #1a1f2c; border-radius: 7px; margin-bottom: 5px; font-size: 12px;
+      }
+      .profitem .pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .profitem .del { cursor: pointer; color: #8d95a8; flex: none; }
+      .profitem .del:hover { color: #e05555; }
       .hint { font-size: 11px; color: #8d95a8; padding-top: 4px; }
       .disabled { opacity: .45; pointer-events: none; }
     `;
@@ -187,12 +213,16 @@ if (isTop) {
           <span class="host" id="siteHost">—</span>
           <span class="switch" id="siteOn" role="switch" aria-checked="true" tabindex="0" title="Компрессор на этом сайте"></span>
         </div>
+        <div class="row" id="profRow">
+          <span class="prof-label" id="profLabel">Профиль: Глобальный</span>
+          <button class="mini" id="profBtn" title="Копирует текущие значения в профиль этого сайта">Сделать свой</button>
+        </div>
         <div class="section">
           <label class="lbl" for="preset">Пресет</label>
           <select id="preset">
             <option value="ffz">Стандартный · −50 дБ · 12:1</option>
-            <option value="soft">Мягкая</option>
-            <option value="hard">Крепкая</option>
+            <option value="soft">Мягкий</option>
+            <option value="hard">Крепкий</option>
             <option value="custom">Своя</option>
           </select>
         </div>
@@ -201,6 +231,22 @@ if (isTop) {
           <div class="meter-head"><span>Компрессия</span><output id="grVal">0.0 дБ</output></div>
           <div class="meter-track"><div class="grbar" id="grBar"></div></div>
         </div>
+        <div class="meterrow"><span class="mlbl">IN</span><div class="lvl"><div class="lvlbar" id="inBar"></div></div><output id="inVal">−∞</output></div>
+        <div class="meterrow"><span class="mlbl">OUT</span><div class="lvl"><div class="lvlbar" id="outBar"></div></div><output id="outVal">−∞</output><span class="clip" id="clip" hidden>CLIP</span></div>
+        <details class="more" id="more">
+          <summary>Ещё</summary>
+          <div class="row">
+            <span>Лимитер <span class="sub">(мягкий, не brickwall)</span></span>
+            <span class="switch" id="limSw" role="switch" aria-checked="false" tabindex="0" title="Ограничение выхода"></span>
+          </div>
+          <div class="param" id="limCeilRow">
+            <label for="p-ceiling">Потолок</label>
+            <input type="range" id="p-ceiling" min="-24" max="-0.1" step="0.1">
+            <output id="o-ceiling">−1.0 дБ</output>
+          </div>
+          <div class="lbl" id="profListTitle" hidden>Профили сайтов</div>
+          <div id="profList"></div>
+        </details>
         <div class="hint">Жмёт MSE/blob, same-origin и CORS-медиа. DRM и чужие домены без CORS пропускает.</div>
       </div>
     `;
@@ -221,6 +267,7 @@ if (isTop) {
       attack: v => `${Math.round(v * 1000)} мс`,
       release: v => `${Math.round(v * 1000)} мс`,
       makeupGain: v => `+${Math.round(v)} дБ`,
+      ceiling: v => `${(+v).toFixed(1)} дБ`,
     };
 
     const uiHost = document.createElement('div');
@@ -249,26 +296,43 @@ if (isTop) {
     const statusText = $('statusText');
     const grBar = $('grBar');
     const grVal = $('grVal');
+    const inBar = $('inBar');
+    const inVal = $('inVal');
+    const outBar = $('outBar');
+    const outVal = $('outVal');
+    const clipEl = $('clip');
     const master = $('master');
     const siteRow = $('siteRow');
     const siteHost = $('siteHost');
     const siteOn = $('siteOn');
+    const profRow = $('profRow');
+    const profLabel = $('profLabel');
+    const profBtn = $('profBtn');
     const presetSel = $('preset');
+    const limSw = $('limSw');
+    const limCeilRow = $('limCeilRow');
+    const limCeilInput = $('p-ceiling');
+    const limCeilOut = $('o-ceiling');
+    const profListTitle = $('profListTitle');
+    const profList = $('profList');
 
-    /* слайдеры: собственный drag на pointer-событиях — нативному
-     * перетаскиванию верить нельзя: страницы с preventDefault() на
-     * mousedown его глушат */
+    /* --- слои настроек: глобальный или профиль сайта (ТЗ §3 P1) --- */
+
+    const profActive = () => !!(s.profiles && s.profiles[AC_HOST]);
+    const layer = () => (profActive() ? s.profiles[AC_HOST] : s);
+
+    /* --- слайдеры: собственный drag на pointer-событиях --- */
     const sliderEls = {};
 
     function setSlider(key, value) {
+      const L = layer();
+      L[key] = value;
+      if (!profActive() && s.preset !== 'custom') s.preset = 'custom';
+      saveSettings();
+      acApplySettings();
       const { input, out } = sliderEls[key];
       input.value = value;
       out.textContent = fmt[key](value);
-      if (presetSel.value !== 'custom') presetSel.value = 'custom';
-      s[key] = value;
-      s.preset = 'custom';
-      saveSettings();
-      acApplySettings();
     }
 
     for (const [key, label, min, max, step] of PARAMS) {
@@ -318,14 +382,20 @@ if (isTop) {
       presetSel.value = s.preset;
       siteHost.textContent = AC_HOST || '—';
       siteRow.hidden = !AC_HOST;
+      profRow.hidden = !AC_HOST;
       renderSite();
+      renderProf();
+      renderLimiter();
+      // слайдеры показывают ЭФФЕКТИВНЫЕ значения (что слышно с учётом профиля)
+      const e = acEffectiveSettings();
       for (const [key] of PARAMS) {
-        sliderEls[key].input.value = s[key];
-        sliderEls[key].out.textContent = fmt[key](s[key]);
+        sliderEls[key].input.value = e[key];
+        sliderEls[key].out.textContent = fmt[key](e[key]);
       }
       gear.classList.toggle('off', !s.enabled);
       const off = !s.enabled;
       siteRow.classList.toggle('disabled', off);
+      profRow.classList.toggle('disabled', off);
       presetSel.closest('.section').classList.toggle('disabled', off);
       slidersBox.classList.toggle('disabled', off);
       renderStatus();
@@ -347,6 +417,128 @@ if (isTop) {
       }
       statusText.textContent = text;
       statusBox.className = 'status ' + cls;
+    }
+
+    /* --- профиль сайта: переопределение и возврат — отдельные действия --- */
+
+    const renderProf = () => {
+      const on = profActive();
+      profLabel.textContent = on ? 'Профиль: Свой' : 'Профиль: Глобальный';
+      profBtn.textContent = on ? 'Вернуть глобальный' : 'Сделать свой';
+      profRow.classList.toggle('disabled', !s.enabled);
+      renderProfList();
+    };
+
+    const renderProfList = () => {
+      profList.innerHTML = '';
+      const hosts = s.profiles ? Object.keys(s.profiles) : [];
+      profListTitle.hidden = hosts.length === 0;
+      for (const h of hosts) {
+        const row = document.createElement('div');
+        row.className = 'profitem';
+        const pname = document.createElement('span');
+        pname.className = 'pname';
+        pname.textContent = h;
+        const del = document.createElement('span');
+        del.className = 'del';
+        del.textContent = '×';
+        del.title = 'Удалить профиль';
+        del.addEventListener('pointerdown', e => {
+          e.preventDefault();
+          e.stopPropagation();
+          delete s.profiles[h];
+          saveSettings();
+          acApplySettings();
+          renderProf();
+        });
+        row.append(pname, del);
+        profList.appendChild(row);
+      }
+    };
+
+    profBtn.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (profActive()) {
+        delete s.profiles[AC_HOST];
+      } else {
+        s.profiles = s.profiles || {};
+        const eff = acEffectiveSettings();
+        s.profiles[AC_HOST] = {
+          threshold: eff.threshold,
+          knee: eff.knee,
+          ratio: eff.ratio,
+          attack: eff.attack,
+          release: eff.release,
+          makeupGain: eff.makeupGain,
+          limiter: { enabled: !!(eff.limiter && eff.limiter.enabled), ceiling: eff.limiter ? eff.limiter.ceiling : -1 },
+        };
+      }
+      saveSettings();
+      acApplySettings();
+      renderProf();
+      renderControls();
+    });
+
+    /* --- лимитер: тумблер и потолок, значение живёт в активном слое --- */
+
+    const renderLimiter = () => {
+      const e = acEffectiveSettings();
+      const on = !!(e.limiter && e.limiter.enabled);
+      limSw.classList.toggle('on', on);
+      limSw.setAttribute('aria-checked', String(on));
+      limCeilRow.classList.toggle('disabled', !on);
+      limCeilInput.value = e.limiter ? e.limiter.ceiling : -1;
+      limCeilOut.textContent = fmt.ceiling(e.limiter ? e.limiter.ceiling : -1);
+    };
+
+    bindSwitchCompat(limSw, () => {
+      const L = layer();
+      const cur = (acEffectiveSettings().limiter) || { enabled: false, ceiling: -1 };
+      L.limiter = { enabled: !cur.enabled, ceiling: cur.ceiling };
+      saveSettings();
+      acApplySettings();
+      renderLimiter();
+    });
+
+    function setCeiling(value) {
+      const L = layer();
+      const cur = acEffectiveSettings().limiter || { enabled: false, ceiling: -1 };
+      L.limiter = { enabled: cur.enabled, ceiling: value };
+      saveSettings();
+      acApplySettings();
+      limCeilInput.value = value;
+      limCeilOut.textContent = fmt.ceiling(value);
+    }
+
+    {
+      const fromX = clientX => {
+        const r = limCeilInput.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+        const raw = -24 + frac * 23.9;
+        return parseFloat((Math.round(raw * 10) / 10).toFixed(1));
+      };
+      let dragging = false;
+      limCeilInput.addEventListener('pointerdown', e => {
+        dragging = true;
+        try {
+          limCeilInput.setPointerCapture(e.pointerId);
+        } catch {}
+        e.preventDefault();
+        setCeiling(fromX(e.clientX));
+      });
+      limCeilInput.addEventListener('pointermove', e => {
+        if (dragging) setCeiling(fromX(e.clientX));
+      });
+      const stop = () => {
+        dragging = false;
+      };
+      limCeilInput.addEventListener('pointerup', stop);
+      limCeilInput.addEventListener('lostpointercapture', stop);
+      limCeilInput.addEventListener('input', () => {
+        if (dragging) return;
+        setCeiling(parseFloat(limCeilInput.value));
+      });
     }
 
     /* --- позиция кнопки --- */
@@ -460,7 +652,7 @@ if (isTop) {
       siteOn.setAttribute('aria-checked', String(on));
     };
 
-    function bindSwitch(el, flip) {
+    function bindSwitchCompat(el, flip) {
       el.addEventListener('pointerdown', e => {
         e.preventDefault();
         e.stopPropagation();
@@ -475,14 +667,15 @@ if (isTop) {
       });
     }
 
-    bindSwitch(master, () => {
+    bindSwitchCompat(master, () => {
       s.enabled = !s.enabled;
       saveSettings();
       acApplySettings();
       renderMaster();
+      renderProf();
     });
 
-    bindSwitch(siteOn, () => {
+    bindSwitchCompat(siteOn, () => {
       const turnOff = !acSiteDisabled(); // был включён — выключаем
       const set = new Set(s.disabledSites);
       if (turnOff) set.add(AC_HOST);
@@ -493,6 +686,7 @@ if (isTop) {
       renderSite();
     });
 
+    /* пресет меняет глобальный слой; профиль сайта перекрывает его значения */
     presetSel.addEventListener('change', () => {
       const v = presetSel.value;
       if (v !== 'custom') Object.assign(s, AC_PRESETS[v]);
@@ -509,11 +703,17 @@ if (isTop) {
       gear.classList.toggle('off', !s.enabled);
     };
 
-    acOnMeter = (reduction, active) => {
+    acOnMeter = m => {
       if (panel.hidden) return;
-      const db = Math.max(-40, Math.min(0, reduction || 0));
+      const db = Math.max(-40, Math.min(0, m.reduction || 0));
       grBar.style.width = `${(Math.abs(db) / 40) * 100}%`;
-      grVal.textContent = `${Math.abs(db).toFixed(1)} дБ${active ? '' : ' · пауза'}`;
+      grVal.textContent = `${Math.abs(db).toFixed(1)} дБ${m.active ? '' : ' · пауза'}`;
+      for (const [bar, val, dbv] of [[inBar, inVal, m.in], [outBar, outVal, m.out]]) {
+        const d = Math.max(-60, Math.min(0, dbv === undefined ? -60 : dbv));
+        bar.style.width = `${((d + 60) / 60) * 100}%`;
+        val.textContent = d <= -59.5 ? '−∞' : d.toFixed(1);
+      }
+      clipEl.hidden = !m.clip;
     };
 
     renderControls();
