@@ -73,7 +73,13 @@ try {
   });
   await send('Page.reload');
   await sleep(2500);
-  // маркер живости документа: если страница перезагрузилась — маркер исчезнет
+  // фиксированный язык (RU) для текстовых проверок
+  await send('Runtime.evaluate', {
+    expression: `localStorage.setItem('__acSettings', '{"lang":"ru"}'); 1`,
+  });
+  await send('Page.reload');
+  await sleep(2500);
+  // маркер живости — строго ПОСЛЕ перезагрузки
   await send('Runtime.evaluate', { expression: `window.__alive = 'yes'; 1` });
 
   await send('Runtime.evaluate', { expression: `window.__acTogglePanel()` });

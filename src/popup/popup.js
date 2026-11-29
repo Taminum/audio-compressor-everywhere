@@ -3,7 +3,9 @@
  *
  * Настройки — прямо из storage.sync (значит, работают на любой странице).
  * Живые данные (статус/метр) — от релеев всех фреймов вкладки: попап пингует
- * вкладку, релеи начинают форвардить 'ac-live', попап агрегирует по фреймам.
+ * вкладку, релеи начинают форвардить 'ac-live', попап их агрегирует по фреймам.
+ * i18n и темы — тот же словарь ядра (i18n.js собирается из src/core/i18n.js).
+ * ?tabId=N — тестовый режим: управлять конкретной вкладкой (для скриншотов).
  */
 (() => {
   'use strict';
@@ -22,6 +24,10 @@
     makeupGain: 0,
     limiter: { enabled: false, ceiling: -1 },
     profiles: {},
+    userPresets: {},
+    forceSites: [],
+    lang: 'auto',
+    theme: 'dark',
     uiPos: null,
   };
 
@@ -69,6 +75,8 @@
     limCeilRow: $('#limCeilRow'),
     limCeilInput: $('#p-ceiling'),
     limCeilOut: $('#o-ceiling'),
+    langSel: $('#langSel'),
+    themeSel: $('#themeSel'),
   };
 
   let tab = null;
@@ -78,13 +86,33 @@
   const frames = new Map();
   let saveTimer = 0;
 
+  /* --- i18n и тема --- */
+
+  function applyTheme() {
+    let t = settings.theme || 'dark';
+    if (t === 'system')
+      t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
+        ? 'light'
+        : 'dark';
+    document.body.dataset.theme = t;
+  }
+
+  function applyStaticI18n() {
+    for (const el of document.querySelectorAll('[data-i18n]')) {
+      el.textContent = acT(el.dataset.i18n);
+    }
+    for (const el of document.querySelectorAll('[data-i18n-title]')) {
+      el.title = acT(el.dataset.i18nTitle);
+    }
+  }
+
   const fmt = {
-    threshold: v => `${Math.round(v)} дБ`,
+    threshold: v => `${Math.round(v)} ${acT('uDb')}`,
     knee: v => `${Math.round(v)}`,
     ratio: v => `${(+v).toFixed(1)}:1`,
-    attack: v => `${Math.round(v * 1000)} мс`,
-    release: v => `${Math.round(v * 1000)} мс`,
-    makeupGain: v => `+${Math.round(v)} дБ`,
+    attack: v => `${Math.round(v * 1000)} ${acT('uMs')}`,
+    release: v => `${Math.round(v * 1000)} ${acT('uMs')}`,
+    makeupGain: v => `+${Math.round(v)} ${acT('uDb')}`,
   };
 
   const save = patch => api.storage.sync.set(patch);
@@ -110,6 +138,12 @@
       settings.profiles && typeof settings.profiles === 'object' && !Array.isArray(settings.profiles)
         ? settings.profiles
         : {};
+    settings.userPresets =
+      settings.userPresets && typeof settings.userPresets === 'object' && !Array.isArray(settings.userPresets)
+        ? settings.userPresets
+        : {};
+    settings.disabledSites = Array.isArray(settings.disabledSites) ? settings.disabledSites : [];
+    settings.forceSites = Array.isArray(settings.forceSites) ? settings.forceSites : [];
   }
 
   const effective = () => {
@@ -195,27 +229,33 @@
 
   function renderStatus() {
     if (!settings) return;
-    let [text, cls] = ['Нет данных (перезагрузи страницу после установки)', 'off'];
+    let [key, cls] = ['noData', 'off'];
     if (!settings.enabled) {
-      [text, cls] = ['Выключен глобально', 'off'];
+      [key, cls] = ['offGlobal', 'off'];
     } else {
       const st = bestFrame();
       if (st) {
         const s = st.stats || {};
-        if (st.reason === 'block') [text, cls] = ['Сайт в списке исключений (DRM-плееры не жмутся)', 'off'];
-        else if (st.reason === 'site') [text, cls] = ['Выключен на этом сайте', 'off'];
-        else if (st.reason === 'off') [text, cls] = ['Выключен', 'off'];
-        else if (s.conflicts) [text, cls] = ['Плеер уже занят сайтом или другим расширением', 'warn'];
-        else if (s.lateCors) [text, cls] = ['Источник сменился на несовместимый — перезагрузи страницу', 'warn'];
-        else if (st.reason === 'ab') [text, cls] = ['A/B: обход эффектов (звук без обработки)', 'warn'];
-        else if (s.hooked && s.corsSkipped) [text, cls] = [`Работает: ${s.hooked} плеер(ов); ${s.corsSkipped} пропущено без CORS`, 'warn'];
-        else if (s.hooked) [text, cls] = [`Работает: ${s.hooked} плеер(ов)`, 'on'];
-        else if (s.corsSkipped) [text, cls] = ['Здесь не получится: медиа с чужого домена без CORS', 'warn'];
-        else if (st.reason === 'ok') [text, cls] = ['На странице нет медиа', 'off'];
+        if (st.reason === 'block') [key, cls] = ['drmSkip', 'off'];
+        else if (st.reason === 'ab') [key, cls] = ['abStatus', 'warn'];
+        else if (st.reason === 'site') [key, cls] = ['offSite', 'off'];
+        else if (st.reason === 'off') [key, cls] = ['off', 'off'];
+        else if (s.conflicts) [key, cls] = ['conflict', 'warn'];
+        else if (s.lateCors) [key, cls] = ['lateCors', 'warn'];
+        else if (s.hooked && s.corsSkipped) [key, cls] = ['workingSome', 'warn'];
+        else if (s.hooked) [key, cls] = ['working', 'on'];
+        else if (s.corsSkipped) [key, cls] = ['corsOnly', 'warn'];
+        else if (st.reason === 'ok') [key, cls] = ['noMedia', 'off'];
       }
     }
-    els.statusText.textContent = text;
+    els.statusText.textContent =
+      key === 'workingSome'
+        ? acT('workingSome', { n: bestFrame().stats.hooked, s: bestFrame().stats.corsSkipped })
+        : key === 'working'
+          ? acT('working', { n: bestFrame().stats.hooked })
+          : acT(key);
     els.status.className = `status ${cls}`;
+    const st = bestFrame();
     els.forceBtn.hidden = !(st && st.reason === 'block');
   }
 
@@ -236,7 +276,7 @@
     }
     const g = Math.max(-40, Math.min(0, gr));
     els.grBar.style.width = `${(Math.abs(g) / 40) * 100}%`;
-    els.grVal.textContent = `${Math.abs(g).toFixed(1)} дБ`;
+    els.grVal.textContent = `${Math.abs(g).toFixed(1)} ${acT('uDb')}`;
     for (const [bar, val, dbv] of [[els.inBar, els.inVal, inDb], [els.outBar, els.outVal, outDb]]) {
       const d = Math.max(-60, Math.min(0, dbv));
       bar.style.width = `${((d + 60) / 60) * 100}%`;
@@ -277,11 +317,10 @@
     renderStatus();
   });
 
-  /* --- A/B, исключения DRM, пресеты «Мои» --- */
-
+  /* A/B: сессионный обход эффектов во всех фреймах вкладки */
   let abBypass = false;
   const renderAb = () => {
-    els.abBtn.textContent = abBypass ? 'B · обход' : 'A · с эффектом';
+    els.abBtn.textContent = abBypass ? acT('abB') : acT('abA');
   };
   els.abBtn.addEventListener('click', () => {
     abBypass = !abBypass;
@@ -297,30 +336,7 @@
     renderStatus();
   });
 
-  const refreshPresetSelect = () => {
-    const cur = els.preset.value;
-    els.preset.innerHTML = `
-      <option value="ffz">Стандартный · −50 дБ · 12:1</option>
-      <option value="soft">Мягкий</option>
-      <option value="hard">Крепкий</option>
-      <option value="custom">Своя</option>`;
-    const names = settings.userPresets ? Object.keys(settings.userPresets) : [];
-    if (names.length) {
-      const g = document.createElement('optgroup');
-      g.label = 'Мои';
-      for (const n of names) {
-        const o = document.createElement('option');
-        o.value = 'user:' + n;
-        o.textContent = n;
-        g.appendChild(o);
-      }
-      els.preset.appendChild(g);
-    }
-    els.preset.value = settings.preset;
-    if (els.preset.value !== settings.preset) els.preset.value = cur;
-  };
-
-  /* --- профиль сайта: переопределение и возврат — отдельные явные действия --- */
+  /* профиль сайта: переопределение и возврат — отдельные явные действия */
   els.profBtn.addEventListener('click', () => {
     if (!host) return;
     if (profActive()) {
@@ -344,8 +360,8 @@
 
   const renderProf = () => {
     const on = profActive();
-    els.profLabel.textContent = on ? 'Профиль: Свой' : 'Профиль: Глобальный';
-    els.profBtn.textContent = on ? 'Вернуть глобальный' : 'Сделать свой';
+    els.profLabel.textContent = on ? acT('profileOwn') : acT('profileGlobal');
+    els.profBtn.textContent = on ? acT('profReset') : acT('profMake');
     els.profRow.classList.toggle('disabled', !settings.enabled);
   };
 
@@ -355,7 +371,7 @@
     els.limSw.checked = on;
     els.limCeilRow.classList.toggle('disabled', !on);
     els.limCeilInput.value = e.limiter ? e.limiter.ceiling : -1;
-    els.limCeilOut.textContent = `${(+els.limCeilInput.value).toFixed(1)} дБ`;
+    els.limCeilOut.textContent = `${(+els.limCeilInput.value).toFixed(1)} ${acT('uDb')}`;
   };
 
   els.limSw.addEventListener('change', () => {
@@ -368,11 +384,34 @@
 
   els.limCeilInput.addEventListener('input', () => {
     const value = clamp(parseFloat(els.limCeilInput.value), -24, -0.1);
-    els.limCeilOut.textContent = `${value.toFixed(1)} дБ`;
+    els.limCeilOut.textContent = `${value.toFixed(1)} ${acT('uDb')}`;
     const L = layer();
     L.limiter = { enabled: els.limSw.checked, ceiling: value };
     save(layerPatch({ limiter: settings.limiter }));
   });
+
+  const refreshPresetSelect = () => {
+    const cur = els.preset.value;
+    els.preset.innerHTML = `
+      <option value="ffz">${acT('presetStandard')}</option>
+      <option value="soft">${acT('presetSoft')}</option>
+      <option value="hard">${acT('presetFirm')}</option>
+      <option value="custom">${acT('presetCustom')}</option>`;
+    const names = settings.userPresets ? Object.keys(settings.userPresets) : [];
+    if (names.length) {
+      const g = document.createElement('optgroup');
+      g.label = acT('presetGroupMine');
+      for (const n of names) {
+        const o = document.createElement('option');
+        o.value = 'user:' + n;
+        o.textContent = n;
+        g.appendChild(o);
+      }
+      els.preset.appendChild(g);
+    }
+    els.preset.value = settings.preset;
+    if (els.preset.value !== settings.preset) els.preset.value = cur;
+  };
 
   els.preset.addEventListener('change', () => {
     const v = els.preset.value;
@@ -399,6 +438,21 @@
     settings = { ...settings, preset: v, ...PRESETS[v] };
     save({ preset: v, ...PRESETS[v] });
     renderControls();
+  });
+
+  /* язык и тема */
+  els.langSel.addEventListener('change', () => {
+    settings.lang = els.langSel.value;
+    acSetLang(settings.lang);
+    save({ lang: settings.lang });
+    applyStaticI18n();
+    renderAb();
+    renderControls();
+  });
+  els.themeSel.addEventListener('change', () => {
+    settings.theme = els.themeSel.value;
+    save({ theme: settings.theme });
+    applyTheme();
   });
 
   for (const input of els.sliders.querySelectorAll('input')) {
@@ -443,18 +497,38 @@
   /* --- старт --- */
 
   async function init() {
-    const tabs = await api.tabs.query({ active: true, currentWindow: true });
-    tab = tabs[0];
-    try {
-      host = new URL(tab.url).hostname;
-    } catch {
-      host = null;
-    }
-
     settings = await api.storage.sync.get(DEFAULTS);
     normalizeLocal(settings);
-    renderControls();
+    acSetLang(settings.lang);
+    applyStaticI18n();
+    applyTheme();
+    els.langSel.value = settings.lang || 'auto';
+    els.themeSel.value = settings.theme || 'dark';
 
+    const qp = new URLSearchParams(location.search);
+    const tabId = qp.get('tabId') !== null ? Number(qp.get('tabId')) : null;
+
+    if (tabId != null && Number.isFinite(tabId)) {
+      // тестовый режим: управлять указанной вкладкой (скриншоты/отладка)
+      try {
+        const t = await api.tabs.get(tabId);
+        tab = { id: t.id };
+        host = new URL(t.url).hostname;
+      } catch {
+        tab = { id: -1 };
+        host = null;
+      }
+    } else {
+      const tabs = await api.tabs.query({ active: true, currentWindow: true });
+      tab = tabs[0];
+      try {
+        host = new URL(tab.url).hostname;
+      } catch {
+        host = null;
+      }
+    }
+
+    renderControls();
     startMeter();
   }
 

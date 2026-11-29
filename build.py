@@ -8,7 +8,7 @@ import shutil
 ROOT = pathlib.Path(__file__).parent
 VERSION = json.loads((ROOT / 'src' / 'version.json').read_text(encoding='utf-8'))['version']
 
-CORE = ['src/core/settings.js', 'src/core/engine.js']
+CORE = ['src/core/settings.js', 'src/core/i18n.js', 'src/core/engine.js']
 
 OPEN = "(() => {\n'use strict';\n"
 CLOSE = "\n})();"
@@ -59,6 +59,8 @@ def main():
         if d.exists():
             shutil.rmtree(d)
         shutil.copytree(ROOT / 'src' / 'popup', d / 'popup')
+        # i18n-словарь для попапа — тот же фрагмент ядра
+        (d / 'popup' / 'i18n.js').write_text(read('src/core/i18n.js'), encoding='utf-8')
         shutil.copytree(ROOT / 'icons', d / 'icons')
         shutil.copy(ROOT / 'src' / 'relay.js', d / 'relay.js')
         shutil.copy(ROOT / 'src' / 'background.js', d / 'background.js')

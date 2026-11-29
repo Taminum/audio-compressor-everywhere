@@ -109,8 +109,8 @@ try {
   state.marks.forEach((m, i) => console.log(`  #${i + 1}: ${m || '(пусто)'}`));
   console.log('=== UI в DOM ===', state.ui);
 
-  // чистые настройки для детерминизма
-  await send('Runtime.evaluate', { expression: `localStorage.removeItem('__acSettings'); 1` });
+  // чистые настройки + фиксированный язык интерфейса (RU) для детерминизма
+  await send('Runtime.evaluate', { expression: `localStorage.setItem('__acSettings', '{"lang":"ru"}'); 1` });
   await send('Page.reload');
   await sleep(2000);
 
@@ -172,6 +172,21 @@ try {
       if (await check()) return i + 1;
       await sleep(400);
     }
+    // диагностика промаха: что реально находится в точке клика
+    try {
+      const p = await centerOf(sel);
+      const diag = await send('Runtime.evaluate', {
+        expression: `JSON.stringify({
+          at: (() => { const el = document.elementFromPoint(${p.x}, ${p.y}); return el ? (el.id || el.tagName) : 'null'; })(),
+          rect: (() => { const r = (${SH}).querySelector('${sel}').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]; })(),
+          panelHidden: (${SH}).querySelector('#panel').hidden,
+          scroll: [window.scrollX, window.scrollY],
+          inner: [window.innerWidth, window.innerHeight],
+        })`,
+        returnByValue: true,
+      });
+      console.log(`  [промах ${sel}]`, diag.result.value);
+    } catch {}
     return 0;
   };
   // разогрев ввода: пара циклов открыть/закрыть, чтобы «холодные» потери съелись

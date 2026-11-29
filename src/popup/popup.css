@@ -1,13 +1,34 @@
-:root {
+:root,
+body[data-theme="dark"] {
   --bg: #12161f;
   --panel: #1a1f2c;
   --panel2: #202736;
+  --border: #2a3245;
   --text: #e8ecf4;
   --muted: #8d95a8;
   --accent: #569cff;
   --ok: #2e9e5b;
   --warn: #c98a00;
+  --warn-text: #e5b055;
   --off: #777e8c;
+  --bad: #e05555;
+  --sub: #66707f;
+}
+
+body[data-theme="light"] {
+  --bg: #f3f5f9;
+  --panel: #ffffff;
+  --panel2: #e2e7f0;
+  --border: #c9d2e2;
+  --text: #1d2534;
+  --muted: #5d6879;
+  --accent: #2f6fd6;
+  --ok: #1e8c4e;
+  --warn: #a87400;
+  --warn-text: #8a5d00;
+  --off: #777e8c;
+  --bad: #d64545;
+  --sub: #6b7484;
 }
 
 * { box-sizing: border-box; }
@@ -78,7 +99,7 @@ header img { width: 24px; height: 24px; }
 .status.on .dot { background: var(--ok); }
 .status.warn .dot { background: var(--warn); }
 .status.off .dot { background: var(--off); }
-.status.warn { color: #e5b055; }
+.status.warn { color: var(--warn-text); }
 
 /* --- строки --- */
 .row {
@@ -194,7 +215,7 @@ input[type="range"]::-moz-range-thumb {
 
 .mini {
   background: var(--panel2); color: var(--text);
-  border: 1px solid var(--panel2); border-radius: 7px;
+  border: 1px solid var(--border); border-radius: 7px;
   padding: 4px 9px; font: 12px/1.2 system-ui, sans-serif;
   cursor: pointer; outline: none; flex: none;
 }
@@ -206,11 +227,18 @@ input[type="range"]::-moz-range-thumb {
 .lvl { height: 5px; background: var(--panel); border-radius: 3px; overflow: hidden; }
 .lvlbar { height: 100%; width: 0; background: var(--accent); border-radius: 3px; }
 .meterrow output { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--muted); text-align: right; }
-.clip { color: #e05555; font-size: 11px; font-weight: 700; }
+.clip { color: var(--bad); font-size: 11px; font-weight: 700; }
 
 .more { margin: 4px 0 8px; border-top: 1px solid var(--panel2); padding-top: 6px; }
 .more summary { cursor: pointer; color: var(--muted); font-size: 12px; outline: none; }
 .more[open] summary { margin-bottom: 8px; }
-.sub { color: #66707f; font-size: 11px; }
+.sub { color: var(--sub); font-size: 11px; }
+
+select.half {
+  width: 100%; margin-bottom: 6px;
+  padding: 6px 8px; background: var(--panel); color: var(--text);
+  border: 1px solid var(--panel2); border-radius: 8px; font: inherit; outline: none;
+}
+select.half:focus { border-color: var(--accent); }
 
 #limCeilRow { grid-template-columns: 60px 1fr 58px; }

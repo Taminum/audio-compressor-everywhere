@@ -1,14 +1,14 @@
 <!doctype html>
-<html lang="ru">
+<html>
 <head>
   <meta charset="utf-8">
   <link rel="stylesheet" href="popup.css">
 </head>
-<body>
+<body data-theme="dark">
   <header>
     <img src="../icons/icon32.png" alt="">
     <div class="title">Audio Compressor</div>
-    <label class="switch big" title="Включить везде">
+    <label class="switch big" data-i18n-title="masterTitle">
       <input type="checkbox" id="master">
       <span></span>
     </label>
@@ -17,65 +17,60 @@
   <div class="status" id="status">
     <span class="dot"></span>
     <span id="statusText">…</span>
-    <button class="mini" id="forceBtn" hidden title="Добавит сайт в исключения и попробует подключить компрессор">Попробовать всё равно</button>
+    <button class="mini" id="forceBtn" hidden data-i18n-title="forceTitle" data-i18n="forceBtn"></button>
   </div>
 
   <div class="row" id="abRow" hidden>
-    <span class="prof-label">A/B сравнение</span>
-    <button class="mini" id="abBtn" title="B — прозрачный обход всех эффектов, A — с эффектами">A · с эффектом</button>
+    <span class="prof-label" data-i18n="abLabel"></span>
+    <button class="mini" id="abBtn"></button>
   </div>
 
   <div class="row" id="siteRow" hidden>
     <span class="host" id="siteHost">—</span>
-    <label class="switch" title="Компрессор на этом сайте">
+    <label class="switch" data-i18n-title="siteTitle">
       <input type="checkbox" id="siteOn">
       <span></span>
     </label>
   </div>
 
   <div class="row" id="profRow" hidden>
-    <span class="prof-label" id="profLabel">Профиль: Глобальный</span>
-    <button class="mini" id="profBtn" title="Копирует текущие значения в профиль этого сайта">Сделать свой</button>
+    <span class="prof-label" id="profLabel"></span>
+    <button class="mini" id="profBtn" data-i18n-title="profMakeTip"></button>
   </div>
 
   <div class="section">
-    <label class="lbl" for="preset">Пресет</label>
-    <select id="preset">
-      <option value="ffz">Стандартный · −50 дБ · 12:1</option>
-      <option value="soft">Мягкая</option>
-      <option value="hard">Крепкая</option>
-      <option value="custom">Своя</option>
-    </select>
+    <label class="lbl" for="preset" data-i18n="presetLbl"></label>
+    <select id="preset"></select>
   </div>
 
   <div class="sliders" id="sliders">
     <div class="param">
-      <label for="p-threshold">Порог</label>
+      <label for="p-threshold" data-i18n="pThreshold"></label>
       <input type="range" id="p-threshold" data-key="threshold" min="-60" max="0" step="1">
       <output id="o-threshold"></output>
     </div>
     <div class="param">
-      <label for="p-knee">Колено</label>
+      <label for="p-knee" data-i18n="pKnee"></label>
       <input type="range" id="p-knee" data-key="knee" min="0" max="40" step="1">
       <output id="o-knee"></output>
     </div>
     <div class="param">
-      <label for="p-ratio">Ratio</label>
+      <label for="p-ratio" data-i18n="pRatio"></label>
       <input type="range" id="p-ratio" data-key="ratio" min="1" max="20" step="0.5">
       <output id="o-ratio"></output>
     </div>
     <div class="param">
-      <label for="p-attack">Атака</label>
+      <label for="p-attack" data-i18n="pAttack"></label>
       <input type="range" id="p-attack" data-key="attack" min="0" max="1" step="0.005">
       <output id="o-attack"></output>
     </div>
     <div class="param">
-      <label for="p-release">Восстановл.</label>
+      <label for="p-release" data-i18n="pRelease"></label>
       <input type="range" id="p-release" data-key="release" min="0.05" max="1" step="0.05">
       <output id="o-release"></output>
     </div>
     <div class="param">
-      <label for="p-makeupGain">Громкость +</label>
+      <label for="p-makeupGain" data-i18n="pMakeup"></label>
       <input type="range" id="p-makeupGain" data-key="makeupGain" min="0" max="24" step="1">
       <output id="o-makeupGain"></output>
     </div>
@@ -83,36 +78,46 @@
 
   <div class="meter">
     <div class="meter-head">
-      <span>Компрессия</span>
-      <output id="grVal">0.0 дБ</output>
+      <span data-i18n="meterGr"></span>
+      <output id="grVal"></output>
     </div>
     <div class="meter-track"><div id="grBar"></div></div>
   </div>
 
   <div class="meterrow"><span class="mlbl">IN</span><div class="lvl"><div class="lvlbar" id="inBar"></div></div><output id="inVal">−∞</output></div>
-  <div class="meterrow"><span class="mlbl">OUT</span><div class="lvl"><div class="lvlbar" id="outBar"></div></div><output id="outVal">−∞</output><span class="clip" id="clip" hidden>CLIP</span></div>
+  <div class="meterrow"><span class="mlbl">OUT</span><div class="lvl"><div class="lvlbar" id="outBar"></div></div><output id="outVal">−∞</output><span class="clip" id="clip" hidden data-i18n="clipLabel"></span></div>
 
   <details class="more" id="more">
-    <summary>Ещё</summary>
+    <summary data-i18n="more"></summary>
     <div class="row">
-      <span>Лимитер <span class="sub">(мягкий, не brickwall)</span></span>
-      <label class="switch" title="Ограничение выхода">
+      <span><span data-i18n="limiterLbl"></span> <span class="sub" data-i18n="limiterSub"></span></span>
+      <label class="switch" data-i18n-title="limiterLbl">
         <input type="checkbox" id="limSw">
         <span></span>
       </label>
     </div>
     <div class="param" id="limCeilRow">
-      <label for="p-ceiling">Потолок</label>
+      <label for="p-ceiling" data-i18n="pCeiling"></label>
       <input type="range" id="p-ceiling" min="-24" max="-0.1" step="0.1">
       <output id="o-ceiling"></output>
     </div>
+    <div class="lbl" data-i18n="langLbl"></div>
+    <select id="langSel" class="half">
+      <option value="auto" data-i18n="langAuto"></option>
+      <option value="ru">Русский</option>
+      <option value="en">English</option>
+    </select>
+    <div class="lbl" data-i18n="themeLbl"></div>
+    <select id="themeSel" class="half">
+      <option value="dark" data-i18n="themeDark"></option>
+      <option value="light" data-i18n="themeLight"></option>
+      <option value="system" data-i18n="themeSystem"></option>
+    </select>
   </details>
 
-  <div class="hint">
-    Жмёт MSE/blob-потоки (YouTube, Twitch…), same-origin медиа и CORS-файлы.
-    DRM-сервисы и чужие домены без CORS пропускает, чтобы не глушить звук.
-  </div>
+  <div class="hint" data-i18n="hint"></div>
 
+  <script src="i18n.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

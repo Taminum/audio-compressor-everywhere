@@ -30,6 +30,9 @@ const AC_DEFAULTS = {
   // v1.2: сайты из встроенного DRM-списка, где владелец явно попросил
   // попробовать компрессию (автоматически не обходятся, ТЗ §3 P2)
   forceSites: [],
+  // v1.2: интерфейс (ТЗ §4.1): 'auto'|'ru'|'en' и тема 'dark'|'light'|'system'
+  lang: 'auto',
+  theme: 'dark',
   // позиция плавающей кнопки userscript
   uiPos: null,
 };
@@ -113,6 +116,8 @@ function acNormalizeSettings(raw) {
   if (Array.isArray(src.forceSites)) {
     s.forceSites = src.forceSites.filter(x => typeof x === 'string' && x).map(x => x.toLowerCase());
   }
+  if (src.lang === 'ru' || src.lang === 'en' || src.lang === 'auto') s.lang = src.lang;
+  if (src.theme === 'dark' || src.theme === 'light' || src.theme === 'system') s.theme = src.theme;
   s.schemaVersion = 2;
   return s;
 }

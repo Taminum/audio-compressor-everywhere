@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 ## [1.2.0] — unreleased
 
 ### Added
+- Interface languages: Russian and English (auto-detected from the browser,
+  overridable in "More"); the whole panel, popup and manager-menu commands
+  are localized
+- Themes: dark (default, preserves the familiar look), light and follow-system;
+  choice is stored in settings
 - Unified core: extension builds and the userscript are assembled from the same
   engine and settings schema (`src/core/`)
 - Settings schema v2 with validation/clamping of all untrusted input and
