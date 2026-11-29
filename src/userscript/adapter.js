@@ -88,6 +88,7 @@ const isTop = (() => {
         --warn-text: #8a5d00; --shadow: rgba(20,30,50,.18);
       }
       * { box-sizing: border-box; font: 13px/1.45 system-ui, "Segoe UI", sans-serif; }
+      [hidden] { display: none !important; }
       .gear {
         position: fixed;
         width: 34px; height: 34px;

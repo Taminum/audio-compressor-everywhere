@@ -85,6 +85,18 @@
   /** frameId → { meter, status } */
   const frames = new Map();
   let saveTimer = 0;
+  const initAt = Date.now();
+
+  // встроенный показ ошибок старта: любой сбой виден прямо в попапе
+  function showBootError(msg) {
+    const el = document.querySelector('#statusText');
+    if (el) {
+      el.textContent = '⚠ ' + msg;
+      document.querySelector('#status').className = 'status warn';
+    }
+  }
+  window.addEventListener('error', e => showBootError(String(e.message || 'unknown error')));
+  window.addEventListener('unhandledrejection', e => showBootError(String(e.reason && e.reason.message || e.reason || 'unhandled rejection')));
 
   /* --- i18n и тема --- */
 
@@ -166,8 +178,13 @@
 
   /* --- рендер --- */
 
+  const renderMaster = () => {
+    els.master.checked = settings.enabled;
+  };
+
   function renderControls() {
     renderMaster();
+    renderAb();
     refreshPresetSelect();
     els.preset.value = settings.preset;
 
@@ -246,6 +263,9 @@
         else if (s.hooked) [key, cls] = ['working', 'on'];
         else if (s.corsSkipped) [key, cls] = ['corsOnly', 'warn'];
         else if (st.reason === 'ok') [key, cls] = ['noMedia', 'off'];
+      } else if (host && Date.now() - initAt > 2500) {
+        // ни один фрейм не ответил: чаще всего не выдано разрешение на данные сайтов
+        [key, cls] = ['grantHint', 'warn'];
       }
     }
     els.statusText.textContent =
@@ -532,5 +552,5 @@
     startMeter();
   }
 
-  init();
+  init().catch(e => showBootError(String(e && e.message || e)));
 })();

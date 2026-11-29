@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.2] — 2026-11-29
+
+### Added
+- Startup errors are now displayed inside the popup itself (⚠ + message) —
+  no silent freezes; init failures land in the status line.
+
+## [1.2.1] — 2026-11-29
+
+### Fixed
+- Popup failed to render its controls (empty preset list, missing values,
+  frozen status): `renderMaster` was called but never defined — the whole
+  render crashed on the first line. Now the popup renders fully.
+- Rows marked `hidden` stayed visible: `.row { display: flex }` overrode the
+  UA `[hidden]` rule; a `[hidden] { display: none !important }` guard was added
+  (popup and panel).
+- A/B button had no label on open; it is now rendered on init.
+
+### Added
+- Built-in error surface: if anything fails during popup startup, the error
+  text is shown directly in the popup (warn style) instead of a silent freeze.
+- Firefox permission hint: when no frame responds after a few seconds, the
+  status explains that Firefox site-access permission must be allowed
+  (extension icon → Permissions) and the page reloaded.
+
 ## [1.2.0] — unreleased
 
 ### Added

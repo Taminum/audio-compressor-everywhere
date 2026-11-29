@@ -37,6 +37,13 @@
 
   const toEngine = m => window.postMessage({ __acIn: true, ...m }, '*');
 
+  // отладка в Firefox (BiDi-тесты): базовый URL расширения — виден странице
+  try {
+    if (window.wrappedJSObject && api.runtime && api.runtime.getURL) {
+      window.wrappedJSObject.__acExtBase = api.runtime.getURL('');
+    }
+  } catch {}
+
   function badgeState(d) {
     switch (d.reason) {
       case 'off':
@@ -102,6 +109,9 @@
     } else if (msg && msg.type === 'ac-ab') {
       // A/B из попапа → движок этого фрейма
       toEngine({ type: 'ab', value: !!msg.value });
+      sendResponse({ ok: true });
+    } else if (msg && msg.type === 'ac-tab-id') {
+      // тестовый хелпер (background → вкладка): подтверждаем присутствие релея
       sendResponse({ ok: true });
     }
   });

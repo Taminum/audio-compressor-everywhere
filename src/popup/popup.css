@@ -33,6 +33,9 @@ body[data-theme="light"] {
 
 * { box-sizing: border-box; }
 
+/* display:flex/grid у .row/.param перебивал бы UA-правило [hidden] */
+[hidden] { display: none !important; }
+
 body {
   width: 330px;
   margin: 0;

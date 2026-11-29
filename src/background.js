@@ -27,6 +27,10 @@ const action = api.action || api.browserAction;
 const perTab = new Map();
 
 api.runtime.onMessage.addListener((msg, sender) => {
+  if (msg && msg.type === 'ac-tab-id') {
+    // тестовый хелпер: числовой id вкладки отправителя (для ?tabId= отладки)
+    return Promise.resolve(sender.tab ? sender.tab.id : null);
+  }
   if (!msg || msg.type !== 'badge' || !sender.tab || sender.tab.id == null) return;
   const tabId = sender.tab.id;
   const frameId = sender.frameId ?? 0;
