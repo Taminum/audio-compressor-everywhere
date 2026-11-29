@@ -29,10 +29,13 @@ jobs:
         run: |
           set -e
           TAG="${GITHUB_REF_NAME#v}"
+          BASE="${TAG%%-*}"
+          echo "tag=$TAG base=$BASE"
+          test -n "$BASE"
           python - <<EOF
           import json
           v = json.load(open('src/version.json', encoding='utf-8'))['version']
-          assert v == '$TAG', f'src/version.json ({v}) != tag ($TAG)'
+          assert v == '$BASE', f'src/version.json ({v}) != tag base ($BASE)'
           for name in ('dist/chrome', 'dist/firefox'):
               mf = json.load(open(f'{name}/manifest.json', encoding='utf-8'))
               assert mf['version'] == v
@@ -56,11 +59,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VER="${GITHUB_REF_NAME#v}"
+          TAG="${GITHUB_REF_NAME#v}"
+          BASE="${TAG%%-*}"
+          VER="$BASE"
+          PRERELEASE=""
+          [ "$TAG" != "$BASE" ] && PRERELEASE="--prerelease"
           gh release create "$GITHUB_REF_NAME" \
             --title "Audio Compressor Everywhere ${VER}" \
-            --generate-notes \
-            artifacts/*
+            --generate-notes $PRERELEASE \
+            artifacts/* || gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
 
       # Подпись AMO выполняется отдельно (защищённое окружение с секретами),
       # не в этом workflow: подписанные XPI прикладываются к релизу вручную.
