@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build
+        run: python build.py
+
+      - name: Version consistency gate
+        run: |
+          set -e
+          TAG="${GITHUB_REF_NAME#v}"
+          python - <<EOF
+          import json
+          v = json.load(open('src/version.json', encoding='utf-8'))['version']
+          assert v == '$TAG', f'src/version.json ({v}) != tag ($TAG)'
+          for name in ('dist/chrome', 'dist/firefox'):
+              mf = json.load(open(f'{name}/manifest.json', encoding='utf-8'))
+              assert mf['version'] == v
+          us = open('dist/userscript/audio-compressor.user.js', encoding='utf-8').read()
+          assert f'@version      {v}' in us
+          print('release version consistent:', v)
+          EOF
+
+      - name: Package artifacts (manifest.json at archive root)
+        run: |
+          set -e
+          mkdir -p artifacts
+          VER="${GITHUB_REF_NAME#v}"
+          (cd dist/chrome && zip -qr "../../artifacts/audio-compressor-chrome-${VER}.zip" .)
+          (cd dist/firefox && zip -qr "../../artifacts/audio-compressor-firefox-${VER}.zip" .)
+          cp dist/userscript/audio-compressor.user.js \
+             "artifacts/audio-compressor-${VER}.user.js"
+          (cd artifacts && sha256sum * > SHA256SUMS.txt)
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Audio Compressor Everywhere ${VER}" \
+            --generate-notes \
+            artifacts/*
+
+      # Подпись AMO выполняется отдельно (защищённое окружение с секретами),
+      # не в этом workflow: подписанные XPI прикладываются к релизу вручную.

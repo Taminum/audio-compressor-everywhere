@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build all targets from unified core
+        run: python build.py
+
+      - name: Syntax-check every bundle
+        run: |
+          set -e
+          for f in dist/chrome/engine.js dist/chrome/relay.js dist/chrome/background.js \
+                   dist/chrome/popup/popup.js dist/chrome/popup/i18n.js \
+                   dist/firefox/engine.js dist/firefox/relay.js dist/firefox/background.js \
+                   dist/firefox/popup/popup.js dist/firefox/popup/i18n.js \
+                   dist/userscript/audio-compressor.user.js; do
+            node --check "$f"
+          done
+
+      - name: Validate manifests and version consistency
+        run: |
+          set -e
+          python - <<'EOF'
+          import json
+          v = json.load(open('src/version.json', encoding='utf-8'))['version']
+          for name in ('dist/chrome', 'dist/firefox'):
+              mf = json.load(open(f'{name}/manifest.json', encoding='utf-8'))
+              assert mf['version'] == v, f'{name}: {mf["version"]} != {v}'
+          us = open('dist/userscript/audio-compressor.user.js', encoding='utf-8').read()
+          assert f'@version      {v}' in us, 'userscript version mismatch'
+          print('versions consistent:', v)
+          EOF
+
+      - name: Archive contents (manifest.json at zip root)
+        run: |
+          set -e
+          cd dist/chrome && zip -qr /tmp/chrome.zip . && cd ../..
+          cd dist/firefox && zip -qr /tmp/firefox.zip . && cd ../..
+          python - <<'EOF'
+          import zipfile
+          for z in ('/tmp/chrome.zip', '/tmp/firefox.zip'):
+              names = zipfile.ZipFile(z).namelist()
+              assert 'manifest.json' in names, f'{z}: manifest.json not at root'
+          print('archives ok')
+          EOF
+
+      - name: Verify no secrets or build artifacts committed
+        run: |
+          set -e
+          ! git ls-files | grep -Ei '\.env$|^dist/|\.xpi$|\.zip$'
+          echo 'tree clean'

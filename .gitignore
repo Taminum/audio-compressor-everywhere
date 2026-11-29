@@ -6,3 +6,6 @@ tools/*.png
 *.xpi
 node_modules/
 .web-ext/
+dist-release/
+artifacts-amo/
+web-ext-artifacts/
