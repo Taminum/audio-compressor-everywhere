@@ -4,6 +4,12 @@ A dynamic audio compressor for the web: quiet voices stay intelligible while exp
 
 Available as a browser extension (Chrome/Edge, Firefox) and as a userscript (Violentmonkey, Tampermonkey).
 
+> **Firefox 2.0 (branch `ace-2.0`)** is opt-in per site: nothing runs until you allow the site
+> from the popup. It needs Firefox 149+ and uses the standard `captureStream()` API, so the
+> sound returns to native without a reload when you disable it. Acceptance results, install
+> steps and limitations: `tools/ace2_run.mjs` (`reports/ace2-acceptance.json`).
+> Everything below describes 1.x (the last version for Chrome/Edge and the userscript).
+
 <p align="center">
   <img src="docs/screenshots/panel.png" width="292" alt="Control panel with live gain-reduction meter">
   &nbsp;

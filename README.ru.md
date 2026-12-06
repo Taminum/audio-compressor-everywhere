@@ -4,6 +4,13 @@
 
 Доступен как расширение браузера (Chrome/Edge, Firefox) и как userscript (Violentmonkey, Tampermonkey).
 
+> **Firefox 2.0 (ветка `ace-2.0`)** включается только по разрешению сайта: пока вы не разрешите
+> сайт в попапе, расширение в странице ничего не делает. Нужен Firefox 149+; используется
+> стандартный `captureStream()`, поэтому при отключении звук возвращается нативный без
+> перезагрузки. Результаты приёмки, установка и ограничения:
+> `tools/ace2_run.mjs` (`reports/ace2-acceptance.json`). Далее описана версия 1.x —
+> последняя для Chrome/Edge и userscript.
+
 <p align="center">
   <img src="docs/screenshots/panel.png" width="292" alt="Панель управления с живым метром компрессии">
   &nbsp;

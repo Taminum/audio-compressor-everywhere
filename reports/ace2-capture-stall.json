@@ -1,0 +1,197 @@
+{
+  "date": "2026-12-06T16:35:25.739Z",
+  "cases": [
+    {
+      "name": "v1 foreign no-CORS, no capture",
+      "positionBefore": 1.56,
+      "positionMid": 6.15,
+      "positionAfter": 1.43,
+      "advancedMs": 13509,
+      "played": 8.53,
+      "capturePeak": 0
+    },
+    {
+      "name": "v2 foreign no-CORS + capture",
+      "positionBefore": 1.56,
+      "positionMid": 6.15,
+      "positionAfter": 1.4,
+      "advancedMs": 13509,
+      "played": 8.53,
+      "capturePeak": 0,
+      "info": {
+        "tracks": [
+          "audio"
+        ],
+        "state": 4
+      }
+    },
+    {
+      "name": "v3 foreign no-CORS + capture + stop video",
+      "positionBefore": 1.56,
+      "positionMid": 6.15,
+      "positionAfter": 1.4,
+      "advancedMs": 13509,
+      "played": 8.53,
+      "capturePeak": 0,
+      "info": {
+        "tracks": [
+          "audio"
+        ],
+        "state": 4
+      }
+    },
+    {
+      "name": "v4 foreign CORS + capture + stop video",
+      "positionBefore": 1.57,
+      "positionMid": 6.16,
+      "positionAfter": 1.41,
+      "advancedMs": 13509,
+      "played": 8.53,
+      "capturePeak": 0.5108,
+      "info": {
+        "tracks": [
+          "audio"
+        ],
+        "state": 4
+      }
+    },
+    {
+      "name": "v5 same-origin + capture + stop video",
+      "positionBefore": 1.56,
+      "positionMid": 6.16,
+      "positionAfter": 1.41,
+      "advancedMs": 13509,
+      "played": 8.54,
+      "capturePeak": 0.5108,
+      "info": {
+        "tracks": [
+          "audio"
+        ],
+        "state": 4
+      }
+    },
+    {
+      "name": "v6 same-origin URL → 302 → foreign no-CORS + capture + stop video",
+      "positionBefore": 1.56,
+      "positionMid": 6.16,
+      "positionAfter": 1.41,
+      "advancedMs": 13509,
+      "played": 8.54,
+      "capturePeak": 0,
+      "info": {
+        "tracks": [
+          "audio"
+        ],
+        "state": 4
+      }
+    }
+  ],
+  "isolation": {
+    "ok": true,
+    "fakeInputSeen": true,
+    "fakeOutputSeen": true,
+    "webAudio": "running"
+  },
+  "raw": [
+    {
+      "t": 613,
+      "p": [
+        0.26,
+        0.26,
+        0.26,
+        0.27,
+        0.26,
+        0.26
+      ]
+    },
+    {
+      "t": 2614,
+      "p": [
+        1.56,
+        1.56,
+        1.56,
+        1.57,
+        1.56,
+        1.56
+      ]
+    },
+    {
+      "t": 4617,
+      "p": [
+        2.88,
+        2.87,
+        2.87,
+        2.88,
+        2.88,
+        2.88
+      ]
+    },
+    {
+      "t": 6617,
+      "p": [
+        4.2,
+        4.17,
+        4.17,
+        4.18,
+        4.18,
+        4.18
+      ]
+    },
+    {
+      "t": 8619,
+      "p": [
+        5.49,
+        5.48,
+        5.48,
+        5.49,
+        5.49,
+        5.49
+      ]
+    },
+    {
+      "t": 10620,
+      "p": [
+        6.81,
+        6.81,
+        6.81,
+        6.82,
+        6.82,
+        6.82
+      ]
+    },
+    {
+      "t": 12621,
+      "p": [
+        8.13,
+        8.1,
+        8.1,
+        8.11,
+        8.11,
+        8.11
+      ]
+    },
+    {
+      "t": 14622,
+      "p": [
+        0.43,
+        0.42,
+        0.42,
+        0.43,
+        0.43,
+        0.43
+      ]
+    },
+    {
+      "t": 16623,
+      "p": [
+        1.75,
+        1.71,
+        1.71,
+        1.72,
+        1.72,
+        1.72
+      ]
+    }
+  ],
+  "verdict": "done"
+}

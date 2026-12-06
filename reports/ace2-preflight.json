@@ -1,0 +1,187 @@
+{
+  "date": "2026-12-06T21:35:46.334Z",
+  "steps": [
+    {
+      "name": "stand",
+      "ok": true,
+      "note": "http://127.0.0.1 + http://127.0.0.2"
+    },
+    {
+      "name": "firefox",
+      "ok": true,
+      "note": "headless, временный профиль, BiDi на :9452"
+    },
+    {
+      "name": "isolation",
+      "ok": true,
+      "note": "mock-бэкенд cubeb (Fake Audio Input …), volume_scale=0, Web Audio running — подтверждено из экземпляра",
+      "proof": {
+        "prefs": {
+          "hasServices": true,
+          "mock": true,
+          "mockIsUser": true,
+          "volumeScale": "0.0",
+          "volumeScaleIsUser": true,
+          "prompts": false,
+          "version": "161.0.1"
+        },
+        "devices": [
+          {
+            "kind": "audioinput",
+            "label": "",
+            "id": ""
+          },
+          {
+            "kind": "videoinput",
+            "label": "",
+            "id": ""
+          }
+        ],
+        "devicesAfterGum": [
+          {
+            "kind": "audioinput",
+            "label": "Fake Audio Input 2 (PREFERRED)",
+            "id": "I4CcTML3YdYmsRzTY4NZjC7mubR671Yco6aLZlOIZJA="
+          },
+          {
+            "kind": "audioinput",
+            "label": "Fake Audio Input 1",
+            "id": "rO46fHQ+7sGnYKlXHVG6J/5pHKTcNmSyG6eZ2080qhU="
+          },
+          {
+            "kind": "audioinput",
+            "label": "Fake Audio Input 3",
+            "id": "IiTs59Xz8sJW2RUNIk0Y4UIlH6UX4vKCtp1BhCc69bc="
+          },
+          {
+            "kind": "videoinput",
+            "label": "",
+            "id": ""
+          },
+          {
+            "kind": "audiooutput",
+            "label": "Fake Audio Output 1 (PREFERRED)",
+            "id": "2ZZYaW1Vc5CwfY4w/0QQp8aYcK+J/IWhXPGme0i6wSM="
+          },
+          {
+            "kind": "audiooutput",
+            "label": "Fake Audio Output 2",
+            "id": "NV4B/Nd2zL2osgNH2R6k+ZXKCveSYSGPeJdieJ9dLZM="
+          }
+        ],
+        "gum": "ok 1",
+        "webAudio": "running",
+        "latency": {
+          "base": 0,
+          "out": 0
+        },
+        "fakeInputSeen": true,
+        "fakeOutputSeen": true
+      }
+    },
+    {
+      "name": "install",
+      "ok": true,
+      "note": "audio-compressor-everywhere@taminum.addons"
+    },
+    {
+      "name": "uuid",
+      "ok": true,
+      "note": "{\"uuid\":\"5bb9eef3-6051-4062-9c08-9d71ad7fd85f\",\"version\":\"2.0.0\",\"perms\":[],\"optional\":[\"*://*/*\"]}"
+    },
+    {
+      "name": "tabId",
+      "ok": true,
+      "note": "3"
+    },
+    {
+      "name": "popup",
+      "ok": true,
+      "note": "{\"status\":\"Не разрешён — ACE на этом сайте ничего не делает\",\"site\":\"127.0.0.1\",\"btn\":\"Разрешить на этом сайте\",\"siteRowHidden\":false,\"noticeHidden\":true}"
+    }
+  ],
+  "isolation": {
+    "ok": true,
+    "proof": {
+      "prefs": {
+        "hasServices": true,
+        "mock": true,
+        "mockIsUser": true,
+        "volumeScale": "0.0",
+        "volumeScaleIsUser": true,
+        "prompts": false,
+        "version": "161.0.1"
+      },
+      "devices": [
+        {
+          "kind": "audioinput",
+          "label": "",
+          "id": ""
+        },
+        {
+          "kind": "videoinput",
+          "label": "",
+          "id": ""
+        }
+      ],
+      "devicesAfterGum": [
+        {
+          "kind": "audioinput",
+          "label": "Fake Audio Input 2 (PREFERRED)",
+          "id": "I4CcTML3YdYmsRzTY4NZjC7mubR671Yco6aLZlOIZJA="
+        },
+        {
+          "kind": "audioinput",
+          "label": "Fake Audio Input 1",
+          "id": "rO46fHQ+7sGnYKlXHVG6J/5pHKTcNmSyG6eZ2080qhU="
+        },
+        {
+          "kind": "audioinput",
+          "label": "Fake Audio Input 3",
+          "id": "IiTs59Xz8sJW2RUNIk0Y4UIlH6UX4vKCtp1BhCc69bc="
+        },
+        {
+          "kind": "videoinput",
+          "label": "",
+          "id": ""
+        },
+        {
+          "kind": "audiooutput",
+          "label": "Fake Audio Output 1 (PREFERRED)",
+          "id": "2ZZYaW1Vc5CwfY4w/0QQp8aYcK+J/IWhXPGme0i6wSM="
+        },
+        {
+          "kind": "audiooutput",
+          "label": "Fake Audio Output 2",
+          "id": "NV4B/Nd2zL2osgNH2R6k+ZXKCveSYSGPeJdieJ9dLZM="
+        }
+      ],
+      "gum": "ok 1",
+      "webAudio": "running",
+      "latency": {
+        "base": 0,
+        "out": 0
+      },
+      "fakeInputSeen": true,
+      "fakeOutputSeen": true
+    },
+    "ctx": "88bc9d0f-5d62-49cc-8a2d-c7fd8274d42f",
+    "page": "d7197697-c550-4b93-889a-1ae5d57a237d"
+  },
+  "extensionId": "audio-compressor-everywhere@taminum.addons",
+  "extensionInfo": {
+    "uuid": "5bb9eef3-6051-4062-9c08-9d71ad7fd85f",
+    "version": "2.0.0",
+    "perms": [],
+    "optional": [
+      "*://*/*"
+    ]
+  },
+  "popup": {
+    "status": "Не разрешён — ACE на этом сайте ничего не делает",
+    "site": "127.0.0.1",
+    "btn": "Разрешить на этом сайте",
+    "siteRowHidden": false,
+    "noticeHidden": true
+  }
+}

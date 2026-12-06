@@ -1,0 +1,1831 @@
+{
+  "date": "2026-12-06T21:33:16.989Z",
+  "steps": [
+    {
+      "name": "isolation.proven-before-play",
+      "ok": true,
+      "detail": {
+        "prefs": {
+          "hasServices": true,
+          "mock": true,
+          "mockIsUser": true,
+          "volumeScale": "0.0",
+          "volumeScaleIsUser": true,
+          "prompts": false,
+          "version": "161.0.1"
+        },
+        "devices": [
+          {
+            "kind": "audioinput",
+            "label": "",
+            "id": ""
+          },
+          {
+            "kind": "videoinput",
+            "label": "",
+            "id": ""
+          }
+        ],
+        "devicesAfterGum": [
+          {
+            "kind": "audioinput",
+            "label": "Fake Audio Input 2 (PREFERRED)",
+            "id": "bwMCiFGKWXzKVKOFbqhYtuMqAnD+/jd1PCYAB6XT55g="
+          },
+          {
+            "kind": "audioinput",
+            "label": "Fake Audio Input 1",
+            "id": "moyKxJiX5NfcDMktt0QKqDpd5c/+6dssp763nNu87to="
+          },
+          {
+            "kind": "audioinput",
+            "label": "Fake Audio Input 3",
+            "id": "mvqSfQpmJXrjXsRwt339H81JimcAWYx78akJp9avH80="
+          },
+          {
+            "kind": "videoinput",
+            "label": "",
+            "id": ""
+          },
+          {
+            "kind": "audiooutput",
+            "label": "Fake Audio Output 1 (PREFERRED)",
+            "id": "OaEdGZvCp9tpBvv4NWEyLZcMnTRULjG+LsNYItCu7tw="
+          },
+          {
+            "kind": "audiooutput",
+            "label": "Fake Audio Output 2",
+            "id": "pd+tspMHe3RnrIKuH2chjGKqwrZwVcKMEzMu4Zdfc8k="
+          }
+        ],
+        "gum": "ok 1",
+        "webAudio": "running",
+        "latency": {
+          "base": 0,
+          "out": 0
+        },
+        "fakeInputSeen": true,
+        "fakeOutputSeen": true
+      }
+    },
+    {
+      "name": "install.final-zip",
+      "ok": true,
+      "detail": {
+        "zip": "audio-compressor-everywhere-2.0.0-firefox.zip",
+        "sha256": "65d697feeea7ff2f40d6767327e56c446e66bf17ec5c39a94509f356590905be",
+        "version": "2.0.0",
+        "hostPermissionsAtInstall": [],
+        "optional": [
+          "*://*/*"
+        ]
+      }
+    },
+    {
+      "name": "s1.1 clean profile: no injection on A",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "s1.2 clean profile: no injection on B",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "s1.3 popup: «Не разрешён» + кнопка «Разрешить на этом сайте»",
+      "ok": true,
+      "detail": {
+        "status": "Не разрешён — ACE на этом сайте ничего не делает",
+        "site": "127.0.0.1",
+        "btn": "Разрешить на этом сайте",
+        "siteRowHidden": false,
+        "frameRowHidden": true,
+        "frameLabel": "",
+        "frameBtn": "Разрешить",
+        "abHidden": true,
+        "profHidden": true,
+        "master": true,
+        "noticeHidden": true
+      }
+    },
+    {
+      "name": "s1.4 allow A via popup click → engine injected, active: standard captureStream, element muted natively, DSP audible",
+      "ok": true,
+      "detail": {
+        "status": "active",
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": true,
+          "ownMuted": true,
+          "volume": 1,
+          "t": 3.87,
+          "adv": 3.9,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.1/media/tone.mp4",
+          "rs": 4
+        },
+        "capStd": 1,
+        "capMoz": 0,
+        "outPeak": 0.2553
+      }
+    },
+    {
+      "name": "s1.5 only A host permission granted",
+      "ok": true,
+      "detail": [
+        "http://127.0.0.1/*"
+      ]
+    },
+    {
+      "name": "s1.6 allowing A does not touch B",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "s1.7 popup for B still «Не разрешён»",
+      "ok": true,
+      "detail": "Не разрешён — ACE на этом сайте ничего не делает"
+    },
+    {
+      "name": "s1.8 site Web Audio graph untouched (conflict, element not muted)",
+      "ok": true,
+      "detail": {
+        "status": "conflict",
+        "cap": 0,
+        "vc": 0,
+        "mes": 1,
+        "dest": 1,
+        "sitePeak": 0.5136,
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": false,
+          "ownMuted": false,
+          "volume": 1,
+          "t": 2.09,
+          "adv": 2.1,
+          "err": null,
+          "captured": true,
+          "src": "http://127.0.0.1/media/tone.mp4",
+          "rs": 4
+        }
+      }
+    },
+    {
+      "name": "s1.9 cross-site iframe stays untouched when only parent allowed",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "s1.10 popup offers separate allowance for embedded player",
+      "ok": true,
+      "detail": {
+        "status": "Своего медиа нет; встроенный плеер разрешается отдельно",
+        "site": "127.0.0.1",
+        "btn": "Отключить на этом сайте",
+        "siteRowHidden": false,
+        "frameRowHidden": false,
+        "frameLabel": "Встроенный плеер: 127.0.0.2",
+        "frameBtn": "Разрешить",
+        "abHidden": false,
+        "profHidden": false,
+        "master": true,
+        "noticeHidden": true
+      }
+    },
+    {
+      "name": "s1.11 iframe allowed separately → processed inside iframe",
+      "ok": true,
+      "detail": {
+        "status": "active",
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": true,
+          "ownMuted": true,
+          "volume": 1,
+          "t": 2.72,
+          "adv": 2.7,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.2/media/tone.mp4",
+          "rs": 4
+        }
+      }
+    },
+    {
+      "name": "s1.12 host permission for B granted only by that click",
+      "ok": true,
+      "detail": [
+        "http://127.0.0.1/*",
+        "http://127.0.0.2/*"
+      ]
+    },
+    {
+      "name": "s1.13 disable on site → native restored, context closed, capture released",
+      "ok": true,
+      "detail": {
+        "status": "disallowed",
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": false,
+          "ownMuted": false,
+          "volume": 1,
+          "t": 3.29,
+          "adv": 12.3,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.1/media/tone.mp4",
+          "rs": 4
+        },
+        "ctxStates": [
+          "closed"
+        ],
+        "taps": 2
+      }
+    },
+    {
+      "name": "s1.13b disable on site revokes its host access; other allowed sites keep theirs",
+      "ok": true,
+      "detail": [
+        "http://127.0.0.2/*"
+      ]
+    },
+    {
+      "name": "s1.14 playback keeps running natively after teardown",
+      "ok": true,
+      "detail": {
+        "t0": 3.29,
+        "t1": 4.27
+      }
+    },
+    {
+      "name": "s1.15 popup after disable: «Не разрешён» again",
+      "ok": true,
+      "detail": "Не разрешён — ACE на этом сайте ничего не делает"
+    },
+    {
+      "name": "s1.16 iframe stops when top site is no longer allowed",
+      "ok": true,
+      "detail": {
+        "status": "disallowed",
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": false,
+          "ownMuted": false,
+          "volume": 1,
+          "t": 5.83,
+          "adv": 5.8,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.2/media/tone.mp4",
+          "rs": 4
+        }
+      }
+    },
+    {
+      "name": "s1.17 B tab is processed once B was explicitly allowed",
+      "ok": true
+    },
+    {
+      "name": "s1.18 options lists allowed sites",
+      "ok": true,
+      "detail": [
+        "http127.0.0.2Удалить"
+      ]
+    },
+    {
+      "name": "s1.19 options «Удалить» → consent and host access revoked, native restored",
+      "ok": true,
+      "detail": {
+        "perms": [],
+        "ctxStates": [
+          "closed"
+        ]
+      }
+    },
+    {
+      "name": "s1.20 options list empty after removal",
+      "ok": true,
+      "detail": {
+        "rows": 0,
+        "emptyHidden": false
+      }
+    },
+    {
+      "name": "s1.21 extension removed while active → engine self-terminates, native restored",
+      "ok": true,
+      "detail": {
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": false,
+          "ownMuted": false,
+          "volume": 1,
+          "t": 2.29,
+          "adv": 29.2,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.1/media/tone.mp4",
+          "rs": 4
+        },
+        "ctxStates": [
+          "closed",
+          "closed"
+        ]
+      }
+    },
+    {
+      "name": "s1.22 reinstall → clean state: no host permissions, consent not restored, page still native",
+      "ok": true,
+      "detail": {
+        "perms": [],
+        "status": "disallowed",
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": false,
+          "ownMuted": false,
+          "volume": 1,
+          "t": 3.95,
+          "adv": 30.9,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.1/media/tone.mp4",
+          "rs": 4
+        }
+      }
+    },
+    {
+      "name": "s1.23 reinstall: popup shows «Не разрешён» again — nothing turns on by itself",
+      "ok": true,
+      "detail": "Не разрешён — ACE на этом сайте ничего не делает"
+    },
+    {
+      "name": "s1.24 update from 1.x data → popup shows one-time reload notice",
+      "ok": true,
+      "detail": {
+        "status": "Не разрешён — ACE на этом сайте ничего не делает",
+        "noticeHidden": false,
+        "noticeText": "После обновления с 1.x перезагрузи вкладки, где ACE уже работал: старый аудиограф убирается только перезагрузкой. Сайты нужно разрешить заново.\n    Понятно"
+      }
+    },
+    {
+      "name": "s1.25 notice dismissed once → hidden, flag cleared",
+      "ok": true,
+      "detail": {
+        "hidden": true,
+        "flag": false
+      }
+    },
+    {
+      "name": "s1.26 migration never turns sites on by itself",
+      "ok": true,
+      "detail": {
+        "ace2": true
+      }
+    },
+    {
+      "name": "s2.0 site allowed via popup → active",
+      "ok": true
+    },
+    {
+      "name": "s2.1 dynamic range reduced with default preset (in ≈20 dB → out ≤ 8 dB)",
+      "ok": true,
+      "detail": {
+        "nLoud": 288,
+        "nQuiet": 208,
+        "inLoud": -6.01,
+        "inQuiet": -25.94,
+        "outLoud": -8.92,
+        "outQuiet": -15.75,
+        "inRange": 19.93,
+        "outRange": 6.83
+      }
+    },
+    {
+      "name": "s2.2 no double playback / no dropout / no clipping while active",
+      "ok": true,
+      "detail": {
+        "samples": 636,
+        "doubleSamples": 0,
+        "mutedSilentMaxMs": 0,
+        "clipSamples": 0,
+        "outPeak": 0.3661
+      }
+    },
+    {
+      "name": "s2.2b makeup +24 dB with limiter: no clipping (ceiling −1 dBFS), audible",
+      "ok": true,
+      "detail": {
+        "samples": 440,
+        "doubleSamples": 0,
+        "mutedSilentMaxMs": 0,
+        "clipSamples": 0,
+        "outPeak": 0.7204
+      }
+    },
+    {
+      "name": "s2.3 page mute respected: DSP silent while element reports muted",
+      "ok": true,
+      "detail": {
+        "outPeak": 0,
+        "muted": true
+      }
+    },
+    {
+      "name": "s2.4 page unmute → compression continues",
+      "ok": true,
+      "detail": {
+        "muted": false
+      }
+    },
+    {
+      "name": "s2.5 page volume 0.5 mirrors to output (−6 dB ±1.5)",
+      "ok": true,
+      "detail": {
+        "before": -2.85,
+        "after": -8.87
+      }
+    },
+    {
+      "name": "s2.6 A/B bypass = native path (not a ratio=1 graph)",
+      "ok": true,
+      "detail": {
+        "status": "ab",
+        "outPeak": 0
+      }
+    },
+    {
+      "name": "s2.7 A/B back → active",
+      "ok": true
+    },
+    {
+      "name": "s2.8 master off → native, context closed",
+      "ok": true,
+      "detail": {
+        "status": "off",
+        "ctxStates": [
+          "closed",
+          "closed",
+          "closed",
+          "closed"
+        ]
+      }
+    },
+    {
+      "name": "s2.9 no activity while off (no new captures, output silent)",
+      "ok": true,
+      "detail": {
+        "cap": 1,
+        "capOff": 1
+      }
+    },
+    {
+      "name": "s2.10 master on → active again",
+      "ok": true
+    },
+    {
+      "name": "s2.11b pause: element untouched, virtual muted property removed, context closed",
+      "ok": true,
+      "detail": {
+        "ctxStates": [
+          "closed",
+          "closed",
+          "closed",
+          "closed",
+          "closed"
+        ],
+        "el": {
+          "paused": true,
+          "muted": false,
+          "nativeMuted": false,
+          "ownMuted": false,
+          "volume": 1,
+          "t": 8.97,
+          "adv": 53.8,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.1/media/tone.mp4",
+          "rs": 4
+        }
+      }
+    },
+    {
+      "name": "s2.11 pause → released to native",
+      "ok": true
+    },
+    {
+      "name": "s2.12 resume → same single capture reused (no accumulation), exactly one live DSP path",
+      "ok": true,
+      "detail": {
+        "capStd": 1,
+        "capMoz": 0,
+        "liveOutTaps": 1,
+        "outLive": 1
+      }
+    },
+    {
+      "name": "s2.13 safe → unsafe: no compression, original keeps playing, element untouched",
+      "ok": true,
+      "detail": {
+        "status": "nosignal",
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": false,
+          "ownMuted": false,
+          "volume": 1,
+          "t": 2.07,
+          "adv": 56,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.1/redir/tone.mp4",
+          "rs": 4
+        }
+      }
+    },
+    {
+      "name": "s2.14 back to safe source → active again after fresh probe",
+      "ok": true,
+      "detail": {
+        "status": "active"
+      }
+    },
+    {
+      "name": "s2.15 resources released after teardown (context closed, no new captures, no activity)",
+      "ok": true,
+      "detail": {
+        "ctxStates": [
+          "closed",
+          "closed",
+          "closed",
+          "closed",
+          "closed",
+          "closed"
+        ],
+        "taps": 16,
+        "cap": 1
+      }
+    },
+    {
+      "name": "s3 direct cross-origin MP4, no CORS: honest «no signal», native untouched",
+      "ok": true,
+      "detail": {
+        "status": "nosignal",
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": false,
+          "ownMuted": false,
+          "volume": 1,
+          "t": 3.03,
+          "adv": 3,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.2/media/tone.mp4",
+          "rs": 4
+        },
+        "vc": 0,
+        "cap": 1,
+        "capturePeak": 0
+      }
+    },
+    {
+      "name": "s3 no signal for 30 s → capture released, honest status kept, playback continues",
+      "ok": true,
+      "detail": {
+        "status": "nosignal",
+        "inLive": 0,
+        "outLive": 0,
+        "playedDuringProbe": 17.7,
+        "wallMs": 25465
+      }
+    },
+    {
+      "name": "s3 same-origin URL → 302 → cross-origin, no CORS: honest «no signal», native untouched",
+      "ok": true,
+      "detail": {
+        "status": "nosignal",
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": false,
+          "ownMuted": false,
+          "volume": 1,
+          "t": 2.06,
+          "adv": 2,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.1/redir/tone.mp4",
+          "rs": 4
+        },
+        "vc": 0,
+        "cap": 1,
+        "capturePeak": 0
+      }
+    },
+    {
+      "name": "s3 embedded player: frame origin not allowed yet → untouched",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "s3 popup offers separate allowance for the embedded player",
+      "ok": true,
+      "detail": "Встроенный плеер: 127.0.0.2"
+    },
+    {
+      "name": "s3 embedded player (allowed) with cross-origin media: not compressed, native intact in iframe",
+      "ok": true,
+      "detail": {
+        "status": "nosignal",
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": false,
+          "ownMuted": false,
+          "volume": 1,
+          "t": 4.46,
+          "adv": 4.5,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.1/media/tone.mp4",
+          "rs": 4
+        }
+      }
+    },
+    {
+      "name": "s3 direct cross-origin MP4 + crossorigin=anonymous (ACAO): compressed",
+      "ok": true,
+      "detail": {
+        "status": "active",
+        "capturePeak": 0.5136,
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": true,
+          "ownMuted": true,
+          "volume": 1,
+          "t": 0.9,
+          "adv": 0.9,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.2/cors/tone.mp4",
+          "rs": 4
+        }
+      }
+    },
+    {
+      "name": "s3 direct cross-origin MP4 + crossorigin=anonymous (ACAO): second load (cache) still compressed",
+      "ok": true,
+      "detail": {
+        "status": "active",
+        "resource": null
+      }
+    },
+    {
+      "name": "s3 same-origin URL → 302 (ACAO) → cross-origin + crossorigin: compressed",
+      "ok": true,
+      "detail": {
+        "status": "active",
+        "capturePeak": 0.512,
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": true,
+          "ownMuted": true,
+          "volume": 1,
+          "t": 0.9,
+          "adv": 0.9,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.1/redir-cors/tone.mp4",
+          "rs": 4
+        }
+      }
+    },
+    {
+      "name": "s3 same-origin URL → 302 (ACAO) → cross-origin + crossorigin: second load (cache) still compressed",
+      "ok": true,
+      "detail": {
+        "status": "active",
+        "resource": null
+      }
+    }
+  ],
+  "results": {
+    "s1_whitelist": {
+      "notAllowed": {
+        "A": {
+          "status": null,
+          "stats": null,
+          "ctx": 0,
+          "cap": 0,
+          "mo": 0,
+          "vc": 0,
+          "mes": 0,
+          "dest": 0,
+          "capStd": 0,
+          "capMoz": 0,
+          "inLive": 0,
+          "outLive": 0,
+          "capLive": 0,
+          "ctxStates": [],
+          "ace": false,
+          "el": {
+            "paused": false,
+            "muted": false,
+            "nativeMuted": false,
+            "ownMuted": false,
+            "volume": 1,
+            "t": 1.83,
+            "adv": 1.8,
+            "err": null,
+            "captured": false,
+            "src": "http://127.0.0.1/media/tone.mp4",
+            "rs": 4
+          },
+          "taps": [],
+          "idx": {
+            "in": -1,
+            "outs": []
+          }
+        },
+        "B": {
+          "status": null,
+          "stats": null,
+          "ctx": 0,
+          "cap": 0,
+          "mo": 0,
+          "vc": 0,
+          "mes": 0,
+          "dest": 0,
+          "capStd": 0,
+          "capMoz": 0,
+          "inLive": 0,
+          "outLive": 0,
+          "capLive": 0,
+          "ctxStates": [],
+          "ace": false,
+          "el": {
+            "paused": false,
+            "muted": false,
+            "nativeMuted": false,
+            "ownMuted": false,
+            "volume": 1,
+            "t": 1.7,
+            "adv": 1.7,
+            "err": null,
+            "captured": false,
+            "src": "http://127.0.0.2/media/tone.mp4",
+            "rs": 4
+          },
+          "taps": [],
+          "idx": {
+            "in": -1,
+            "outs": []
+          }
+        }
+      },
+      "popupNotAllowed": {
+        "status": "Не разрешён — ACE на этом сайте ничего не делает",
+        "site": "127.0.0.1",
+        "btn": "Разрешить на этом сайте",
+        "siteRowHidden": false,
+        "frameRowHidden": true,
+        "frameLabel": "",
+        "frameBtn": "Разрешить",
+        "abHidden": true,
+        "profHidden": true,
+        "master": true,
+        "noticeHidden": true
+      },
+      "a1Active": {
+        "status": "active",
+        "stats": {
+          "total": 1,
+          "active": 1,
+          "probing": 0,
+          "noSignal": 0,
+          "conflicts": 0,
+          "unsupported": 0
+        },
+        "ctx": 1,
+        "cap": 1,
+        "mo": 0,
+        "vc": 1,
+        "mes": 0,
+        "dest": 1,
+        "capStd": 1,
+        "capMoz": 0,
+        "inLive": 1,
+        "outLive": 1,
+        "capLive": 1,
+        "ctxStates": [
+          "running"
+        ],
+        "ace": true,
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": true,
+          "ownMuted": true,
+          "volume": 1,
+          "t": 3.87,
+          "adv": 3.9,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.1/media/tone.mp4",
+          "rs": 4
+        },
+        "taps": [
+          {
+            "kind": "in",
+            "type": "MediaStreamAudioSourceNode",
+            "last": 0.5013,
+            "max": 0.5013
+          },
+          {
+            "kind": "out",
+            "type": "GainNode",
+            "last": 0.2553,
+            "max": 0.2553
+          }
+        ],
+        "idx": {
+          "in": 0,
+          "outs": [
+            1
+          ]
+        }
+      },
+      "permsAfterAllowA": [
+        "http://127.0.0.1/*"
+      ],
+      "siteGraph": {
+        "snap": {
+          "status": "conflict",
+          "stats": {
+            "total": 0,
+            "active": 0,
+            "probing": 0,
+            "noSignal": 0,
+            "conflicts": 1,
+            "unsupported": 0
+          },
+          "ctx": 1,
+          "cap": 0,
+          "mo": 0,
+          "vc": 0,
+          "mes": 1,
+          "dest": 1,
+          "capStd": 0,
+          "capMoz": 0,
+          "inLive": 0,
+          "outLive": 0,
+          "capLive": 0,
+          "ctxStates": [
+            "running"
+          ],
+          "ace": true,
+          "el": {
+            "paused": false,
+            "muted": false,
+            "nativeMuted": false,
+            "ownMuted": false,
+            "volume": 1,
+            "t": 2.09,
+            "adv": 2.1,
+            "err": null,
+            "captured": true,
+            "src": "http://127.0.0.1/media/tone.mp4",
+            "rs": 4
+          },
+          "taps": [
+            {
+              "kind": "out",
+              "type": "AnalyserNode",
+              "last": 0.0504,
+              "max": 0.5136
+            }
+          ],
+          "idx": {
+            "in": -1,
+            "outs": []
+          }
+        },
+        "sitePeak": 0.5136
+      },
+      "iframeBefore": {
+        "status": null,
+        "stats": null,
+        "ctx": 0,
+        "cap": 0,
+        "mo": 0,
+        "vc": 0,
+        "mes": 0,
+        "dest": 0,
+        "capStd": 0,
+        "capMoz": 0,
+        "inLive": 0,
+        "outLive": 0,
+        "capLive": 0,
+        "ctxStates": [],
+        "ace": false,
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": false,
+          "ownMuted": false,
+          "volume": 1,
+          "t": 1.69,
+          "adv": 1.7,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.2/media/tone.mp4",
+          "rs": 4
+        },
+        "taps": [],
+        "idx": {
+          "in": -1,
+          "outs": []
+        }
+      },
+      "popupFrames": {
+        "status": "Своего медиа нет; встроенный плеер разрешается отдельно",
+        "site": "127.0.0.1",
+        "btn": "Отключить на этом сайте",
+        "siteRowHidden": false,
+        "frameRowHidden": false,
+        "frameLabel": "Встроенный плеер: 127.0.0.2",
+        "frameBtn": "Разрешить",
+        "abHidden": false,
+        "profHidden": false,
+        "master": true,
+        "noticeHidden": true
+      },
+      "iframeActive": {
+        "status": "active",
+        "stats": {
+          "total": 1,
+          "active": 1,
+          "probing": 0,
+          "noSignal": 0,
+          "conflicts": 0,
+          "unsupported": 0
+        },
+        "ctx": 1,
+        "cap": 1,
+        "mo": 0,
+        "vc": 1,
+        "mes": 0,
+        "dest": 1,
+        "capStd": 1,
+        "capMoz": 0,
+        "inLive": 1,
+        "outLive": 1,
+        "capLive": 1,
+        "ctxStates": [
+          "running"
+        ],
+        "ace": true,
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": true,
+          "ownMuted": true,
+          "volume": 1,
+          "t": 2.72,
+          "adv": 2.7,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.2/media/tone.mp4",
+          "rs": 4
+        },
+        "taps": [
+          {
+            "kind": "in",
+            "type": "MediaStreamAudioSourceNode",
+            "last": 0.0502,
+            "max": 0.0502
+          },
+          {
+            "kind": "out",
+            "type": "GainNode",
+            "last": 0,
+            "max": 0
+          }
+        ],
+        "idx": {
+          "in": 0,
+          "outs": [
+            1
+          ]
+        }
+      },
+      "a1Restored": {
+        "status": "disallowed",
+        "stats": {
+          "total": 1,
+          "active": 0,
+          "probing": 0,
+          "noSignal": 0,
+          "conflicts": 0,
+          "unsupported": 0
+        },
+        "ctx": 1,
+        "cap": 1,
+        "mo": 0,
+        "vc": 2,
+        "mes": 0,
+        "dest": 1,
+        "capStd": 1,
+        "capMoz": 0,
+        "inLive": 0,
+        "outLive": 0,
+        "capLive": 1,
+        "ctxStates": [
+          "closed"
+        ],
+        "ace": true,
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": false,
+          "ownMuted": false,
+          "volume": 1,
+          "t": 3.29,
+          "adv": 12.3,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.1/media/tone.mp4",
+          "rs": 4
+        },
+        "taps": [
+          {
+            "kind": "in",
+            "type": "MediaStreamAudioSourceNode",
+            "last": 0,
+            "max": 0.5136
+          },
+          {
+            "kind": "out",
+            "type": "GainNode",
+            "last": 0,
+            "max": 0.3642
+          }
+        ],
+        "idx": {
+          "in": 0,
+          "outs": [
+            1
+          ]
+        }
+      },
+      "migration": {
+        "status": "Не разрешён — ACE на этом сайте ничего не делает",
+        "noticeHidden": false,
+        "noticeText": "После обновления с 1.x перезагрузи вкладки, где ACE уже работал: старый аудиограф убирается только перезагрузкой. Сайты нужно разрешить заново.\n    Понятно"
+      }
+    },
+    "s2_normal": {
+      "levelsDefault": {
+        "nLoud": 288,
+        "nQuiet": 208,
+        "inLoud": -6.01,
+        "inQuiet": -25.94,
+        "outLoud": -8.92,
+        "outQuiet": -15.75,
+        "inRange": 19.93,
+        "outRange": 6.83
+      },
+      "auditDefault": {
+        "samples": 636,
+        "doubleSamples": 0,
+        "mutedSilentMaxMs": 0,
+        "clipSamples": 0,
+        "outPeak": 0.3661
+      },
+      "levelsLimiter": {
+        "nLoud": 194,
+        "nQuiet": 141,
+        "inLoud": -6.01,
+        "inQuiet": -26.01,
+        "outLoud": -2.85,
+        "outQuiet": -2.85,
+        "inRange": 20,
+        "outRange": 0
+      },
+      "auditLimiter": {
+        "samples": 440,
+        "doubleSamples": 0,
+        "mutedSilentMaxMs": 0,
+        "clipSamples": 0,
+        "outPeak": 0.7204
+      }
+    },
+    "s3_problem": {
+      "direct cross-origin MP4, no CORS": {
+        "snap": {
+          "status": "nosignal",
+          "stats": {
+            "total": 1,
+            "active": 0,
+            "probing": 1,
+            "noSignal": 1,
+            "conflicts": 0,
+            "unsupported": 0
+          },
+          "ctx": 1,
+          "cap": 1,
+          "mo": 0,
+          "vc": 0,
+          "mes": 0,
+          "dest": 1,
+          "capStd": 1,
+          "capMoz": 0,
+          "inLive": 1,
+          "outLive": 1,
+          "capLive": 1,
+          "ctxStates": [
+            "running"
+          ],
+          "ace": true,
+          "el": {
+            "paused": false,
+            "muted": false,
+            "nativeMuted": false,
+            "ownMuted": false,
+            "volume": 1,
+            "t": 3.03,
+            "adv": 3,
+            "err": null,
+            "captured": false,
+            "src": "http://127.0.0.2/media/tone.mp4",
+            "rs": 4
+          },
+          "taps": [
+            {
+              "kind": "in",
+              "type": "MediaStreamAudioSourceNode",
+              "last": 0,
+              "max": 0
+            },
+            {
+              "kind": "out",
+              "type": "GainNode",
+              "last": 0,
+              "max": 0
+            }
+          ],
+          "idx": {
+            "in": 0,
+            "outs": [
+              1
+            ]
+          }
+        },
+        "audit": {
+          "samples": 147,
+          "doubleSamples": 0,
+          "mutedSilentMaxMs": 0,
+          "clipSamples": 0,
+          "outPeak": 0
+        }
+      },
+      "giveUpTrace": [
+        {
+          "wall": 2,
+          "adv": 4,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 512,
+          "adv": 4.4,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 1017,
+          "adv": 4.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 1521,
+          "adv": 5,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 2024,
+          "adv": 5.4,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 2541,
+          "adv": 5.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 3044,
+          "adv": 6,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 3547,
+          "adv": 6.3,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 4063,
+          "adv": 6.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 4566,
+          "adv": 7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 5069,
+          "adv": 7.4,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 5572,
+          "adv": 7.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 6088,
+          "adv": 8,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 6593,
+          "adv": 8.4,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 7096,
+          "adv": 8.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 7611,
+          "adv": 9,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 8126,
+          "adv": 9.3,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 8632,
+          "adv": 9.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 9137,
+          "adv": 10,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 9639,
+          "adv": 10.3,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 10144,
+          "adv": 10.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 10661,
+          "adv": 11,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 11176,
+          "adv": 11.3,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 11680,
+          "adv": 11.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 12195,
+          "adv": 12,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 12697,
+          "adv": 12.4,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 13199,
+          "adv": 12.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 13715,
+          "adv": 13,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 14231,
+          "adv": 13.3,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 14749,
+          "adv": 13.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 15265,
+          "adv": 14,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 15782,
+          "adv": 14.4,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 16297,
+          "adv": 14.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 16800,
+          "adv": 15,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 17303,
+          "adv": 15.4,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 17809,
+          "adv": 15.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 18325,
+          "adv": 16,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 18842,
+          "adv": 16.4,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 19358,
+          "adv": 16.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 19862,
+          "adv": 17.1,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 20369,
+          "adv": 17.4,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 20886,
+          "adv": 17.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 21390,
+          "adv": 18,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 21893,
+          "adv": 18.4,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 22397,
+          "adv": 18.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 22913,
+          "adv": 19,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 23429,
+          "adv": 19.3,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 23932,
+          "adv": 19.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 24448,
+          "adv": 20,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 24962,
+          "adv": 20.4,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 25465,
+          "adv": 20.7,
+          "inLive": 0,
+          "outLive": 0,
+          "status": "nosignal"
+        }
+      ],
+      "same-origin URL → 302 → cross-origin, no CORS": {
+        "snap": {
+          "status": "nosignal",
+          "stats": {
+            "total": 1,
+            "active": 0,
+            "probing": 1,
+            "noSignal": 1,
+            "conflicts": 0,
+            "unsupported": 0
+          },
+          "ctx": 1,
+          "cap": 1,
+          "mo": 0,
+          "vc": 0,
+          "mes": 0,
+          "dest": 1,
+          "capStd": 1,
+          "capMoz": 0,
+          "inLive": 1,
+          "outLive": 1,
+          "capLive": 1,
+          "ctxStates": [
+            "running"
+          ],
+          "ace": true,
+          "el": {
+            "paused": false,
+            "muted": false,
+            "nativeMuted": false,
+            "ownMuted": false,
+            "volume": 1,
+            "t": 2.06,
+            "adv": 2,
+            "err": null,
+            "captured": false,
+            "src": "http://127.0.0.1/redir/tone.mp4",
+            "rs": 4
+          },
+          "taps": [
+            {
+              "kind": "in",
+              "type": "MediaStreamAudioSourceNode",
+              "last": 0,
+              "max": 0
+            },
+            {
+              "kind": "out",
+              "type": "GainNode",
+              "last": 0,
+              "max": 0
+            }
+          ],
+          "idx": {
+            "in": 0,
+            "outs": [
+              1
+            ]
+          }
+        },
+        "audit": {
+          "samples": 146,
+          "doubleSamples": 0,
+          "mutedSilentMaxMs": 0,
+          "clipSamples": 0,
+          "outPeak": 0
+        }
+      },
+      "direct cross-origin MP4 + crossorigin=anonymous (ACAO)": {
+        "status": "active",
+        "stats": {
+          "total": 1,
+          "active": 1,
+          "probing": 0,
+          "noSignal": 0,
+          "conflicts": 0,
+          "unsupported": 0
+        },
+        "ctx": 1,
+        "cap": 1,
+        "mo": 0,
+        "vc": 1,
+        "mes": 0,
+        "dest": 1,
+        "capStd": 1,
+        "capMoz": 0,
+        "inLive": 1,
+        "outLive": 1,
+        "capLive": 1,
+        "ctxStates": [
+          "running"
+        ],
+        "ace": true,
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": true,
+          "ownMuted": true,
+          "volume": 1,
+          "t": 0.9,
+          "adv": 0.9,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.2/cors/tone.mp4",
+          "rs": 4
+        },
+        "taps": [
+          {
+            "kind": "in",
+            "type": "MediaStreamAudioSourceNode",
+            "last": 0.5073,
+            "max": 0.5136
+          },
+          {
+            "kind": "out",
+            "type": "GainNode",
+            "last": 0.7204,
+            "max": 0.7204
+          }
+        ],
+        "idx": {
+          "in": 0,
+          "outs": [
+            1
+          ]
+        }
+      },
+      "same-origin URL → 302 (ACAO) → cross-origin + crossorigin": {
+        "status": "active",
+        "stats": {
+          "total": 1,
+          "active": 1,
+          "probing": 0,
+          "noSignal": 0,
+          "conflicts": 0,
+          "unsupported": 0
+        },
+        "ctx": 1,
+        "cap": 1,
+        "mo": 0,
+        "vc": 1,
+        "mes": 0,
+        "dest": 1,
+        "capStd": 1,
+        "capMoz": 0,
+        "inLive": 1,
+        "outLive": 1,
+        "capLive": 1,
+        "ctxStates": [
+          "running"
+        ],
+        "ace": true,
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": true,
+          "ownMuted": true,
+          "volume": 1,
+          "t": 0.9,
+          "adv": 0.9,
+          "err": null,
+          "captured": false,
+          "src": "http://127.0.0.1/redir-cors/tone.mp4",
+          "rs": 4
+        },
+        "taps": [
+          {
+            "kind": "in",
+            "type": "MediaStreamAudioSourceNode",
+            "last": 0.5073,
+            "max": 0.512
+          },
+          {
+            "kind": "out",
+            "type": "GainNode",
+            "last": 0.7204,
+            "max": 0.7204
+          }
+        ],
+        "idx": {
+          "in": 0,
+          "outs": [
+            1
+          ]
+        }
+      }
+    }
+  },
+  "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:161.0) Gecko/20100101 Firefox/161.0",
+  "isolation": {
+    "ok": true,
+    "proof": {
+      "prefs": {
+        "hasServices": true,
+        "mock": true,
+        "mockIsUser": true,
+        "volumeScale": "0.0",
+        "volumeScaleIsUser": true,
+        "prompts": false,
+        "version": "161.0.1"
+      },
+      "devices": [
+        {
+          "kind": "audioinput",
+          "label": "",
+          "id": ""
+        },
+        {
+          "kind": "videoinput",
+          "label": "",
+          "id": ""
+        }
+      ],
+      "devicesAfterGum": [
+        {
+          "kind": "audioinput",
+          "label": "Fake Audio Input 2 (PREFERRED)",
+          "id": "bwMCiFGKWXzKVKOFbqhYtuMqAnD+/jd1PCYAB6XT55g="
+        },
+        {
+          "kind": "audioinput",
+          "label": "Fake Audio Input 1",
+          "id": "moyKxJiX5NfcDMktt0QKqDpd5c/+6dssp763nNu87to="
+        },
+        {
+          "kind": "audioinput",
+          "label": "Fake Audio Input 3",
+          "id": "mvqSfQpmJXrjXsRwt339H81JimcAWYx78akJp9avH80="
+        },
+        {
+          "kind": "videoinput",
+          "label": "",
+          "id": ""
+        },
+        {
+          "kind": "audiooutput",
+          "label": "Fake Audio Output 1 (PREFERRED)",
+          "id": "OaEdGZvCp9tpBvv4NWEyLZcMnTRULjG+LsNYItCu7tw="
+        },
+        {
+          "kind": "audiooutput",
+          "label": "Fake Audio Output 2",
+          "id": "pd+tspMHe3RnrIKuH2chjGKqwrZwVcKMEzMu4Zdfc8k="
+        }
+      ],
+      "gum": "ok 1",
+      "webAudio": "running",
+      "latency": {
+        "base": 0,
+        "out": 0
+      },
+      "fakeInputSeen": true,
+      "fakeOutputSeen": true
+    },
+    "ctx": "d6d8135a-880b-4ff8-9e34-a90c8aefdbb9",
+    "page": "b4755bff-167c-4821-b2ad-e1ec2bc660fc"
+  },
+  "build": {
+    "zip": "audio-compressor-everywhere-2.0.0-firefox.zip",
+    "sha256": "65d697feeea7ff2f40d6767327e56c446e66bf17ec5c39a94509f356590905be",
+    "version": "2.0.0",
+    "hostPermissionsAtInstall": [],
+    "optional": [
+      "*://*/*"
+    ]
+  },
+  "summary": {
+    "steps": 57,
+    "failed": 0,
+    "verdict": "PASS"
+  }
+}

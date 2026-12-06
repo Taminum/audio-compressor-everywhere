@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] — 2026-12-07 (Firefox, unreleased)
+
+### Changed
+- **Firefox is opt-in per site.** Nothing is processed until the owner allows the
+  site from the popup («Allow on this site») or on the options page. Host access is
+  requested only on that action; on sites that are not allowed the extension does
+  not inject anything. Embedded players from other sites are allowed separately.
+- Firefox engine rebuilt on the standard `HTMLMediaElement.captureStream()`:
+  the element keeps its own audio until the DSP is confirmed audible, and returns
+  to native sound without a reload on pause, source change, A/B, master off,
+  consent revoked or extension removed. No element hook, no
+  `createMediaElementSource`. Minimum Firefox is now 149 (first version with
+  `captureStream()` enabled by default).
+- The consent list has a single writer (the background script): the popup and the
+  options page can no longer overwrite each other's changes. Disabling a site also
+  revokes the host access Firefox granted for it.
+
+### Removed
+- Chrome/Edge build from this branch (1.2.2 remains the last version for them).
+
+### Known limitations
+- Cross-origin media without CORS is not compressed (the browser exposes a silent
+  capture); it keeps playing untouched and the popup says so.
+
 ## [1.2.2] — 2026-11-29
 
 ### Added
