@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ACE2 stand player</title></head>
+<body>
+<!-- Плейер стенда приёмки. Параметры URL:
+       src=...       источник (по умолчанию свой /media/tone.mp4)
+       co=anonymous  атрибут crossorigin (CORS-режим запроса)
+       graph=1       собственный Web Audio-граф сайта (createMediaElementSource) -->
+<video id="m" loop playsinline></video>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const v = document.getElementById('m');
+  if (q.get('co')) v.crossOrigin = q.get('co');
+  v.src = q.get('src') || '/media/tone.mp4';
+  window.t = {
+    el: () => v,
+    play: () => v.play(),
+    pause: () => v.pause(),
+    setSrc: s => { v.src = s; return v.play(); },
+  };
+  if (q.get('graph')) {
+    // «сайт со своим графом» (эквалайзер/визуализатор): элемент → gain → analyser → destination
+    const ac = new AudioContext();
+    const an = ac.createAnalyser();
+    an.fftSize = 2048;
+    ac.createMediaElementSource(v).connect(ac.createGain()).connect(an).connect(ac.destination);
+    const buf = new Float32Array(an.fftSize);
+    window.t.sitePeak = () => {
+      an.getFloatTimeDomainData(buf);
+      let p = 0;
+      for (const x of buf) p = Math.max(p, Math.abs(x));
+      return +p.toFixed(4);
+    };
+  }
+  v.play().catch(e => { window.t.playErr = String(e); });
+})();
+</script>
+</body></html>

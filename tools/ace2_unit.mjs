@@ -1,0 +1,68 @@
+/* Модульные проверки без браузера: правила белого списка (src/sites.js)
+ * и сборка движка. Ничего не воспроизводит.
+ *
+ *   node tools/ace2_unit.mjs
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const AceSites = require(path.join(ROOT, 'src', 'sites.js'));
+
+let failed = 0;
+const check = (name, ok, detail) => {
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail !== undefined ? ' — ' + JSON.stringify(detail) : ''}`);
+  if (!ok) failed++;
+};
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/* --- originOf: только точные http(s)-origin --- */
+check('originOf https', AceSites.originOf('https://example.com/a/b?x=1#h') === 'https://example.com');
+check('originOf keeps non-default port', AceSites.originOf('http://127.0.0.1:8810/x') === 'http://127.0.0.1:8810');
+check('originOf drops default port', AceSites.originOf('https://example.com:443/x') === 'https://example.com');
+check('originOf scheme matters', AceSites.originOf('http://example.com') !== AceSites.originOf('https://example.com'));
+for (const u of ['about:blank', 'file:///C:/x', 'moz-extension://u/p.html', 'data:text/html,x', 'ftp://example.com/', 'https://user:pw@example.com/', 'not a url', '', null, undefined, 42]) {
+  check(`originOf rejects ${JSON.stringify(u)}`, AceSites.originOf(u) === null);
+}
+
+/* --- patternFor: без порта (Firefox не матчит паттерны с портом) --- */
+check('patternFor default port', AceSites.patternFor('https://example.com') === 'https://example.com/*');
+check('patternFor strips non-default port', AceSites.patternFor('http://127.0.0.1:8810') === 'http://127.0.0.1/*');
+check('patternFor keeps scheme', AceSites.patternFor('https://example.com') === 'https://example.com/*' && AceSites.patternFor('http://example.com') === 'http://example.com/*');
+check('patternFor subdomain stays exact host', AceSites.patternFor('https://player.example.com') === 'https://player.example.com/*');
+check('patternFor ipv6', AceSites.patternFor('http://[::1]:8810') === 'http://[::1]/*');
+
+/* --- clean / fromUserInput / hostOf --- */
+check('clean dedupes and validates', eq(AceSites.clean(['https://a.com', 'https://a.com', 'chrome://x', 5, null, 'http://b.com:81/p']), ['https://a.com', 'http://b.com:81']));
+check('clean non-array', eq(AceSites.clean(undefined), []) && eq(AceSites.clean('x'), []));
+check('fromUserInput bare host → https', AceSites.fromUserInput('example.com') === 'https://example.com');
+check('fromUserInput keeps explicit http + port', AceSites.fromUserInput('http://127.0.0.1:8810') === 'http://127.0.0.1:8810');
+check('fromUserInput rejects junk', ['chrome://settings', '', '   ', 'http://', 'javascript:alert(1)'].every(x => AceSites.fromUserInput(x) === null));
+check('hostOf', AceSites.hostOf('http://127.0.0.1:8810') === '127.0.0.1:8810' && AceSites.hostOf('https://a.com') === 'a.com');
+
+/* --- списки сайтов: точное сравнение, поддомены отдельно --- */
+const list = AceSites.clean(['https://example.com']);
+check('subdomain is NOT covered by parent entry', !list.includes('https://player.example.com') && AceSites.originOf('https://player.example.com/x') === 'https://player.example.com');
+
+/* --- сборка: в Firefox-движке нет element-hook, манифест без <all_urls> --- */
+const dist = path.join(ROOT, 'dist', 'firefox');
+if (fs.existsSync(path.join(dist, 'manifest.json'))) {
+  const eng = fs.readFileSync(path.join(dist, 'engine.js'), 'utf8');
+  const mf = JSON.parse(fs.readFileSync(path.join(dist, 'manifest.json'), 'utf8'));
+  check('engine bundle has no element-hook', !eng.includes('createMediaElementSource') && !eng.includes('MediaElementAudioSourceNode'));
+  check('engine bundle has no settings fallback to defaults', !/acSetSettings\(\{\}\)/.test(eng));
+  // устаревший mozCaptureStream*() отключает элементу собственный звук — только стандартный API
+  check('engine uses standard captureStream() only', eng.includes("? 'captureStream' : null") && !/'mozCaptureStream'/.test(eng) && !/mozCaptureStreamUntilEnded/.test(eng));
+  check('manifest: no host permissions, optional *://*/*, no static content scripts', eq(mf.permissions, ['storage', 'scripting', 'webNavigation']) && eq(mf.optional_permissions, ['*://*/*']) && !('content_scripts' in mf));
+  check('manifest: background loads sites.js first', eq(mf.background.scripts, ['sites.js', 'background.js']));
+  check('extension id preserved', mf.browser_specific_settings.gecko.id === 'audio-compressor-everywhere@taminum.addons');
+  // стандартный captureStream() включён по умолчанию с Firefox 149 (баг 2017708)
+  check('manifest: min Firefox 149+ (standard captureStream)', Number(String(mf.browser_specific_settings.gecko.strict_min_version).split('.')[0]) >= 149);
+} else {
+  check('build exists (run python build.py first)', false);
+}
+console.log(failed ? `FAILED: ${failed}` : 'ALL PASS');
+process.exit(failed ? 1 : 0);

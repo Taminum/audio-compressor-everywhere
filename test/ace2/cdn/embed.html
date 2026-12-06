@@ -1,0 +1,9 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ACE2 stand embed</title></head>
+<body style="margin:0;background:#223">
+<!-- Обёртка со сторонним iframe: src=... — URL встроенной страницы -->
+<iframe id="f" title="player" style="width:640px;height:200px;border:0;display:block" allow="autoplay"></iframe>
+<script>
+  document.getElementById('f').src = new URLSearchParams(location.search).get('src') || 'about:blank';
+</script>
+</body></html>
