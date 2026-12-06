@@ -8,7 +8,7 @@ const AC_I18N = {
     appTitle: 'Audio Compressor',
     menuPanel: '🎛 Compressor panel',
     menuToggle: '⏻ Toggle compressor',
-    masterTitle: 'Enable everywhere',
+    masterTitle: 'Master switch (allowed sites only)',
     siteTitle: 'Compressor on this site',
     forceTitle: 'Adds the site to exceptions and tries to hook the compressor',
     forceBtn: 'Try anyway',
@@ -81,7 +81,7 @@ const AC_I18N = {
     diagDrmA: 'DRM list: site skipped',
     diagDrmB: 'DRM list: overridden by owner',
     diagDrmN: 'DRM list: not applicable',
-    hint: 'Compresses MSE/blob, same-origin and CORS media. DRM and cross-origin without CORS are skipped.',
+    hint: 'Runs only on sites you allow. Compresses same-origin, blob/MSE and CORS media; cross-origin without CORS keeps the original playback.',
     noMedia: 'No media on the page',
     noData: 'No data (reload the page after install)',
     offGlobal: 'Off (global)',
@@ -90,11 +90,40 @@ const AC_I18N = {
     drmSkip: 'Site is in the skip list (DRM)',
     abStatus: 'A/B: effects bypassed (unprocessed audio)',
     conflict: 'Player already owned by the site or another extension',
+    unsupported: 'This Firefox can’t capture media sound (no captureStream) — original playback is on',
+    frameNotAllowed: 'No own media here; an embedded player is allowed separately',
     lateCors: 'Source changed to a non-hookable one — reload the page',
     workingSome: 'Working: {n} player(s); {s} skipped without CORS',
-    working: 'Working: {n} player(s)',
+    working: 'Working: {n} {f}',
     corsOnly: 'Not possible here: media without CORS',
     grantHint: 'The page is not responding. If Firefox asked about site access — allow it (extension icon → Permissions) and reload the page.',
+    allowBtn: 'Allow on this site',
+    denyBtn: 'Disable on this site',
+    allowTitle: 'Asks Firefox for access to this site and enables compression here',
+    denyTitle: 'Stops processing and restores original playback; access can be removed in Settings',
+    allowBtnShort: 'Allow',
+    frameEmbed: 'Embedded player: {h}',
+    frameEmbedN: 'Embedded players: {h} +{n}',
+    permDenied: 'Access not granted',
+    notAllowed: 'Not allowed — ACE does nothing on this site',
+    noSite: 'Not available on this page',
+    probing: 'Looking for audio…',
+    noSignal: 'Can’t capture this audio — original playback is on',
+    paused: 'Nothing playing (paused)',
+    reloadHint: 'Reload the page to enable ACE here',
+    legacyConflict: 'Old ACE is still running on this page — reload it',
+    reloadNotice: 'After updating from 1.x, reload the tabs where ACE already worked: the old audio graph is removed only by a reload. Sites have to be allowed again.',
+    dismissBtn: 'Got it',
+    optBtn: 'Allowed sites…',
+    optTitle: 'Audio Compressor — settings',
+    optAllowed: 'Allowed sites',
+    optAllowedSub: 'Only these sites are processed. Removing a site also revokes the access granted to Firefox.',
+    optEmpty: 'The list is empty: allow a site from the extension panel on its page.',
+    optRemove: 'Remove',
+    optAdd: 'Add site',
+    optAddTip: 'Exact origin, e.g. https://example.com',
+    optBadOrigin: 'Enter an exact http(s) origin, e.g. https://example.com',
+    optHint: 'Subdomains need their own entry. Embedded players from other sites are allowed separately, from the panel on the page with the player.',
     langLbl: 'Language / Язык',
     langAuto: 'Auto',
     themeLbl: 'Theme',
@@ -106,7 +135,7 @@ const AC_I18N = {
     appTitle: 'Audio Compressor',
     menuPanel: '🎛 Панель компрессора',
     menuToggle: '⏻ Вкл/выкл компрессор',
-    masterTitle: 'Включить везде',
+    masterTitle: 'Главный переключатель (только разрешённые сайты)',
     siteTitle: 'Компрессор на этом сайте',
     forceTitle: 'Добавит сайт в исключения и попробует подключить компрессор',
     forceBtn: 'Попробовать всё равно',
@@ -179,7 +208,7 @@ const AC_I18N = {
     diagDrmA: 'DRM-список: сайт пропущен',
     diagDrmB: 'DRM-список: обойдён владельцем',
     diagDrmN: 'DRM-список: не применим',
-    hint: 'Жмёт MSE/blob, same-origin и CORS-медиа. DRM и чужие домены без CORS пропускает.',
+    hint: 'Работает только на разрешённых сайтах. Жмёт same-origin, blob/MSE и CORS-медиа; cross-origin без CORS играет в оригинале.',
     noMedia: 'На странице нет медиа',
     noData: 'Нет данных (перезагрузи страницу после установки)',
     offGlobal: 'Выключен глобально',
@@ -188,11 +217,40 @@ const AC_I18N = {
     drmSkip: 'Сайт в списке исключений (DRM)',
     abStatus: 'A/B: обход эффектов (звук без обработки)',
     conflict: 'Плеер уже занят сайтом или другим расширением',
+    unsupported: 'Этот Firefox не умеет захватывать звук медиа (нет captureStream) — играет оригинал',
+    frameNotAllowed: 'Своего медиа нет; встроенный плеер разрешается отдельно',
     lateCors: 'Источник сменился на несовместимый — перезагрузи страницу',
     workingSome: 'Работает: {n} плеер(ов); {s} без CORS',
-    working: 'Работает: {n} плеер(ов)',
+    working: 'Работает: {n} {f}',
     corsOnly: 'Здесь не получится: медиа без CORS',
     grantHint: 'Страница не отвечает. Если Firefox спрашивал про доступ к сайтам — разреши (иконка расширения → Разрешения) и перезагрузи страницу.',
+    allowBtn: 'Разрешить на этом сайте',
+    denyBtn: 'Отключить на этом сайте',
+    allowTitle: 'Запросит у Firefox доступ к сайту и включит компрессию здесь',
+    denyTitle: 'Остановит обработку и вернёт оригинальный звук; доступ можно убрать в настройках',
+    allowBtnShort: 'Разрешить',
+    frameEmbed: 'Встроенный плеер: {h}',
+    frameEmbedN: 'Встроенные плееры: {h} +{n}',
+    permDenied: 'Доступ не выдан',
+    notAllowed: 'Не разрешён — ACE на этом сайте ничего не делает',
+    noSite: 'На этой странице не работает',
+    probing: 'Ищу звук…',
+    noSignal: 'Не удалось захватить звук — играет оригинал',
+    paused: 'Ничего не играет (пауза)',
+    reloadHint: 'Перезагрузи страницу, чтобы включить ACE здесь',
+    legacyConflict: 'На странице ещё работает старый ACE — перезагрузи её',
+    reloadNotice: 'После обновления с 1.x перезагрузи вкладки, где ACE уже работал: старый аудиограф убирается только перезагрузкой. Сайты нужно разрешить заново.',
+    dismissBtn: 'Понятно',
+    optBtn: 'Разрешённые сайты…',
+    optTitle: 'Audio Compressor — настройки',
+    optAllowed: 'Разрешённые сайты',
+    optAllowedSub: 'Обрабатываются только эти сайты. Удаление сайта также отзывает выданный Firefox доступ.',
+    optEmpty: 'Список пуст: разрешите сайт из панели расширения на его странице.',
+    optRemove: 'Удалить',
+    optAdd: 'Добавить сайт',
+    optAddTip: 'Точный origin, например https://example.com',
+    optBadOrigin: 'Введите точный http(s)-origin, например https://example.com',
+    optHint: 'Поддомены заводятся отдельной записью. Встроенные плееры с других сайтов разрешаются отдельно — из панели на странице с плеером.',
     langLbl: 'Language / Язык',
     langAuto: 'Авто',
     themeLbl: 'Тема',
@@ -213,9 +271,29 @@ function acSetLang(lang) {
   AC_LANG = lang === 'ru' || lang === 'en' ? lang : null;
 }
 
+// форма слова по числу: params вида { n: 2, f: ['плеер', 'плеера', 'плееров'] }
+// (для английского — [единственное, —, множественное])
+function acN(n, forms) {
+  const lang = acResolveLang();
+  n = Math.abs(Math.trunc(Number(n) || 0));
+  if (lang === 'ru') {
+    const d10 = n % 10;
+    const d100 = n % 100;
+    if (d10 === 1 && d100 !== 11) return forms[0];
+    if (d10 >= 2 && d10 <= 4 && (d100 < 12 || d100 > 14)) return forms[1] || forms[2];
+    return forms[2] || forms[0];
+  }
+  return n === 1 ? forms[0] : forms[2] || forms[0];
+}
+
 function acT(key, params) {
   const L = AC_I18N[acResolveLang()] || AC_I18N.en;
   let str = L[key] !== undefined ? L[key] : AC_I18N.en[key] !== undefined ? AC_I18N.en[key] : key;
-  if (params) for (const k of Object.keys(params)) str = str.replace('{' + k + '}', String(params[k]));
+  if (params) {
+    for (const k of Object.keys(params)) {
+      const v = params[k];
+      str = str.replace('{' + k + '}', Array.isArray(v) ? acN(params.n, v) : String(v));
+    }
+  }
   return str;
 }

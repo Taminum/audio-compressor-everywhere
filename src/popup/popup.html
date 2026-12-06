@@ -14,23 +14,30 @@
     </label>
   </header>
 
+  <div class="notice" id="notice" hidden>
+    <span data-i18n="reloadNotice"></span>
+    <button class="mini" id="noticeOk" data-i18n="dismissBtn"></button>
+  </div>
+
   <div class="status" id="status">
     <span class="dot"></span>
     <span id="statusText">…</span>
     <button class="mini" id="forceBtn" hidden data-i18n-title="forceTitle" data-i18n="forceBtn"></button>
   </div>
 
+  <div class="row" id="siteRow" hidden>
+    <span class="host" id="siteHost">—</span>
+    <button class="mini" id="siteBtn"></button>
+  </div>
+
+  <div class="row" id="frameRow" hidden>
+    <span class="prof-label" id="frameLabel"></span>
+    <button class="mini" id="frameBtn" data-i18n="allowBtnShort"></button>
+  </div>
+
   <div class="row" id="abRow" hidden>
     <span class="prof-label" data-i18n="abLabel"></span>
     <button class="mini" id="abBtn"></button>
-  </div>
-
-  <div class="row" id="siteRow" hidden>
-    <span class="host" id="siteHost">—</span>
-    <label class="switch" data-i18n-title="siteTitle">
-      <input type="checkbox" id="siteOn">
-      <span></span>
-    </label>
   </div>
 
   <div class="row" id="profRow" hidden>
@@ -113,10 +120,12 @@
       <option value="light" data-i18n="themeLight"></option>
       <option value="system" data-i18n="themeSystem"></option>
     </select>
+    <button class="mini wide" id="optBtn" data-i18n="optBtn"></button>
   </details>
 
   <div class="hint" data-i18n="hint"></div>
 
+  <script src="../sites.js"></script>
   <script src="i18n.js"></script>
   <script src="popup.js"></script>
 </body>

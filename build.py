@@ -1,19 +1,34 @@
-"""Сборка из единого ядра (ТЗ §2): dist/chrome (MV3), dist/firefox (MV2),
-dist/userscript. Версия — единственный источник истины src/version.json,
-проверяется согласованность во всех артефактах."""
+"""Сборка Audio Compressor Everywhere.
+
+Ветка ace-2.0: цель — Firefox 2.0 (обратимый captureStream-движок, белый
+список). Userscript с историческим element-hook-движком собирается только
+с --legacy и остаётся артефактом 1.2.2; Chromium-сборка здесь не собирается
+(она живёт в main и тегах как исторический артефакт).
+
+Версия — единственный источник истины src/version.json, проверяется
+согласованность во всех артефактах.
+
+    python build.py            # dist/firefox
+    python build.py --zip      # + ZIP для about:debugging и SHA-256 в dist-release/
+    python build.py --legacy   # + dist/userscript (1.2.2, исторический)
+"""
+import hashlib
 import json
 import pathlib
 import shutil
+import sys
+import zipfile
 
 ROOT = pathlib.Path(__file__).parent
 VERSION = json.loads((ROOT / 'src' / 'version.json').read_text(encoding='utf-8'))['version']
+LEGACY_VERSION = '1.2.2'  # userscript: старый движок, старая версия
 
-CORE = ['src/core/settings.js', 'src/core/i18n.js', 'src/core/engine.js']
+CORE_FF = ['src/core/settings.js', 'src/core/dsp.js', 'src/core/capture.js']
+CORE_LEGACY = ['src/core/settings.js', 'src/core/i18n.js', 'src/core/dsp.js', 'src/core/engine.js']
 
 OPEN = "(() => {\n'use strict';\n"
 CLOSE = "\n})();"
 
-GUARD_CHROME = "if (window.__acEngine) return;\nwindow.__acEngine = true;\n\n"
 GUARD_USERSCRIPT = (
     "const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;\n"
     "if (W.__acEverywhere) return;\nW.__acEverywhere = true;\n\n"
@@ -24,63 +39,95 @@ def read(p):
     return (ROOT / p).read_text(encoding='utf-8')
 
 
-def engine_bundle(guard, adapter):
-    b = OPEN + guard + '\n'.join(read(p) for p in CORE) + '\n' + read(adapter) + CLOSE
+def firefox_bundle():
+    b = OPEN + '\n'.join(read(p) for p in CORE_FF) + '\n' + read('src/adapter_firefox.js') + CLOSE
     return b.replace('__AC_VERSION__', VERSION)
 
 
 def userscript_bundle():
-    header = read('src/userscript/header.js').replace('__AC_VERSION__', VERSION)
+    header = read('src/userscript/header.js').replace('__AC_VERSION__', LEGACY_VERSION)
     b = (
         header
         + '\n'
         + OPEN
         + GUARD_USERSCRIPT
-        + '\n'.join(read(p) for p in CORE)
+        + '\n'.join(read(p) for p in CORE_LEGACY)
         + '\n'
         + read('src/userscript/adapter.js')
         + CLOSE
     )
-    return b.replace('__AC_VERSION__', VERSION)
+    return b.replace('__AC_VERSION__', LEGACY_VERSION)
 
 
-def write_manifest(dst, src_name):
+def write_manifest(dst, src_name, version):
     mf = json.loads(read(f'manifests/{src_name}'))
-    mf['version'] = VERSION
+    mf['version'] = version
     (dst / 'manifest.json').write_text(
         json.dumps(mf, ensure_ascii=False, indent=2) + '\n', encoding='utf-8'
     )
 
 
-def main():
-    for dist, mf_name in (('dist/chrome', 'manifest.chrome.json'),
-                          ('dist/firefox', 'manifest.firefox.json')):
-        d = ROOT / dist
-        if d.exists():
-            shutil.rmtree(d)
-        shutil.copytree(ROOT / 'src' / 'popup', d / 'popup')
-        # i18n-словарь для попапа — тот же фрагмент ядра
-        (d / 'popup' / 'i18n.js').write_text(read('src/core/i18n.js'), encoding='utf-8')
-        shutil.copytree(ROOT / 'icons', d / 'icons')
-        shutil.copy(ROOT / 'src' / 'relay.js', d / 'relay.js')
-        shutil.copy(ROOT / 'src' / 'background.js', d / 'background.js')
-        (d / 'engine.js').write_text(engine_bundle(GUARD_CHROME, 'src/engine.js'), encoding='utf-8')
-        write_manifest(d, mf_name)
-        print('built', d, VERSION)
+def build_firefox():
+    d = ROOT / 'dist' / 'firefox'
+    if d.exists():
+        shutil.rmtree(d)
+    shutil.copytree(ROOT / 'src' / 'popup', d / 'popup')
+    shutil.copytree(ROOT / 'src' / 'options', d / 'options')
+    # i18n-словарь для попапа и настроек — тот же фрагмент ядра
+    for sub in ('popup', 'options'):
+        (d / sub / 'i18n.js').write_text(read('src/core/i18n.js'), encoding='utf-8')
+    shutil.copytree(ROOT / 'icons', d / 'icons')
+    shutil.copy(ROOT / 'src' / 'relay.js', d / 'relay.js')
+    shutil.copy(ROOT / 'src' / 'sites.js', d / 'sites.js')
+    shutil.copy(ROOT / 'src' / 'background.js', d / 'background.js')
+    (d / 'engine.js').write_text(firefox_bundle(), encoding='utf-8')
+    write_manifest(d, 'manifest.firefox.json', VERSION)
+    print('built', d, VERSION)
+    return d
 
+
+def build_userscript():
     d = ROOT / 'dist' / 'userscript'
     if d.exists():
         shutil.rmtree(d)
     d.mkdir(parents=True)
     (d / 'audio-compressor.user.js').write_text(userscript_bundle(), encoding='utf-8')
-    print('built', d, VERSION)
+    print('built', d, LEGACY_VERSION, '(legacy)')
+    return d
 
-    # согласованность версий во всех артефактах (ТЗ §5, CI-проверка)
-    us = (d / 'audio-compressor.user.js').read_text(encoding='utf-8')
-    assert f'@version      {VERSION}' in us, 'версия userscript не подставилась'
-    for dist in ('dist/chrome', 'dist/firefox'):
-        mf = json.loads((ROOT / dist / 'manifest.json').read_text(encoding='utf-8'))
-        assert mf['version'] == VERSION, f'версия не совпала в {dist}'
+
+def make_zip(d):
+    out_dir = ROOT / 'dist-release'
+    out_dir.mkdir(exist_ok=True)
+    zp = out_dir / f'audio-compressor-everywhere-{VERSION}-firefox.zip'
+    files = sorted(p for p in d.rglob('*') if p.is_file())
+    with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
+        for p in files:
+            z.write(p, p.relative_to(d).as_posix())
+    sha = hashlib.sha256(zp.read_bytes()).hexdigest()
+    (out_dir / (zp.name + '.sha256')).write_text(f'{sha}  {zp.name}\n', encoding='utf-8')
+    print('zip', zp, len(files), 'files')
+    print('sha256', sha)
+    return zp, sha
+
+
+def main():
+    d = build_firefox()
+    if '--legacy' in sys.argv:
+        u = build_userscript()
+        us = (u / 'audio-compressor.user.js').read_text(encoding='utf-8')
+        assert f'@version      {LEGACY_VERSION}' in us, 'версия userscript не подставилась'
+    if '--zip' in sys.argv:
+        make_zip(d)
+    # согласованность версий в артефактах
+    mf = json.loads((d / 'manifest.json').read_text(encoding='utf-8'))
+    assert mf['version'] == VERSION, 'версия не совпала в dist/firefox'
+    eng = (d / 'engine.js').read_text(encoding='utf-8')
+    assert f"const AC_VERSION = '{VERSION}'" in eng, 'версия движка не подставилась'
+    assert 'createMediaElementSource' not in eng, 'в Firefox-движке не должно быть element-hook'
+    assert 'MediaElementAudioSourceNode' not in eng, 'в Firefox-движке не должно быть element-hook'
+    assert 'content_scripts' not in mf, 'статических content scripts быть не должно'
+    assert '<all_urls>' not in json.loads((d / 'manifest.json').read_text(encoding='utf-8')).get('permissions', [])
     print('versions consistent:', VERSION)
 
 

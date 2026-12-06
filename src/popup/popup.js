@@ -1,11 +1,17 @@
 /*
- * Audio Compressor Everywhere — попап: полный пульт.
+ * Audio Compressor Everywhere 2.0 — попап: полный пульт.
  *
- * Настройки — прямо из storage.sync (значит, работают на любой странице).
- * Живые данные (статус/метр) — от релеев всех фреймов вкладки: попап пингует
- * вкладку, релеи начинают форвардить 'ac-live', попап их агрегирует по фреймам.
+ * Доступ к сайту — здесь же: «Разрешить на этом сайте» просит у Firefox
+ * host-разрешение (optional_permissions) и добавляет точный origin в белый
+ * список; «Отключить на этом сайте» — убирает. Список согласий попап сам не
+ * пишет — только просит background (единый писатель, см. changeConsent).
+ * Пока сайт не разрешён, расширение в страницу вообще не внедряется.
+ *
+ * Настройки — прямо из storage.sync. Живые данные (статус/метр) — от релеев
+ * всех фреймов вкладки: попап пингует вкладку, релеи начинают форвардить
+ * 'ac-live', попап агрегирует по фреймам.
  * i18n и темы — тот же словарь ядра (i18n.js собирается из src/core/i18n.js).
- * ?tabId=N — тестовый режим: управлять конкретной вкладкой (для скриншотов).
+ * ?tabId=N — тестовый режим: управлять конкретной вкладкой (скриншоты, BiDi).
  */
 (() => {
   'use strict';
@@ -14,7 +20,7 @@
 
   const DEFAULTS = {
     enabled: true,
-    disabledSites: [],
+    allowedSites: [],
     preset: 'ffz',
     threshold: -50,
     knee: 40,
@@ -53,13 +59,19 @@
     master: $('#master'),
     siteRow: $('#siteRow'),
     siteHost: $('#siteHost'),
-    siteOn: $('#siteOn'),
+    siteBtn: $('#siteBtn'),
+    frameRow: $('#frameRow'),
+    frameLabel: $('#frameLabel'),
+    frameBtn: $('#frameBtn'),
     profRow: $('#profRow'),
     profLabel: $('#profLabel'),
     profBtn: $('#profBtn'),
     abRow: $('#abRow'),
     abBtn: $('#abBtn'),
     forceBtn: $('#forceBtn'),
+    notice: $('#notice'),
+    noticeOk: $('#noticeOk'),
+    optBtn: $('#optBtn'),
     preset: $('#preset'),
     sliders: $('#sliders'),
     status: $('#status'),
@@ -80,12 +92,16 @@
   };
 
   let tab = null;
-  let host = null;
+  let origin = null; // точный origin вкладки (http/https) или null
+  let host = null; // для показа: hostname[:port]
   let settings = null;
   /** frameId → { meter, status } */
   const frames = new Map();
+  let framePending = []; // сторонние origin вкладки, ещё не разрешённые
   let saveTimer = 0;
   const initAt = Date.now();
+  let flashUntil = 0;
+  let flashMsg = '';
 
   // встроенный показ ошибок старта: любой сбой виден прямо в попапе
   function showBootError(msg) {
@@ -154,7 +170,7 @@
       settings.userPresets && typeof settings.userPresets === 'object' && !Array.isArray(settings.userPresets)
         ? settings.userPresets
         : {};
-    settings.disabledSites = Array.isArray(settings.disabledSites) ? settings.disabledSites : [];
+    settings.allowedSites = AceSites.clean(settings.allowedSites);
     settings.forceSites = Array.isArray(settings.forceSites) ? settings.forceSites : [];
   }
 
@@ -176,6 +192,125 @@
     return settings;
   };
 
+  /* --- доступ к сайту --- */
+
+  const originOf = AceSites.originOf;
+  const allowedSites = () => AceSites.clean(settings.allowedSites);
+  const hasAccess = o => api.permissions.contains({ origins: [AceSites.patternFor(o)] }).catch(() => false);
+  // действует ли host-доступ Firefox на текущий сайт: в списке согласий сайт
+  // может оказаться и без доступа (например, список пришёл синхронизацией)
+  let permHere = false;
+
+  // URL вкладки: без host-доступа и разрешения «tabs» tab.url пуст —
+  // берём верхний фрейм из webNavigation
+  async function urlOfTab(t) {
+    if (!t || t.id == null || t.id < 0) return t && t.url;
+    try {
+      const f = await api.webNavigation.getFrame({ tabId: t.id, frameId: 0 });
+      if (f && f.url) return f.url;
+    } catch {}
+    return t.url;
+  }
+
+  function siteOf(url) {
+    const origin = originOf(url);
+    return { origin, host: origin ? AceSites.hostOf(origin) : null };
+  }
+
+  const allowedHere = () => !!(origin && allowedSites().includes(origin) && permHere);
+
+  const flash = msg => {
+    flashMsg = msg;
+    flashUntil = Date.now() + 3000;
+    renderStatus();
+    setTimeout(renderStatus, 3100);
+  };
+
+  // согласие меняет только background; здесь — запросить доступ и передать волю
+  async function consent(op, o) {
+    const r = await api.runtime.sendMessage({ type: 'ac-consent', op, origin: o });
+    if (!r || !r.ok || !Array.isArray(r.allowedSites)) throw new Error((r && r.error) || 'consent failed');
+    settings.allowedSites = AceSites.clean(r.allowedSites);
+  }
+
+  // запросить доступ (из клика пользователя) и занести точный origin в список согласий
+  async function allowOrigin(o) {
+    try {
+      const granted = await api.permissions.request({ origins: [AceSites.patternFor(o)] });
+      if (!granted) {
+        flash(acT('permDenied'));
+        return false;
+      }
+      await consent('add', o);
+      return true;
+    } catch (e) {
+      flash(String((e && e.message) || e));
+      return false;
+    }
+  }
+
+  els.siteBtn.addEventListener('click', async () => {
+    if (!origin) return;
+    els.siteBtn.disabled = true;
+    try {
+      if (allowedHere()) {
+        // «Отключить на этом сайте»: снять согласие (background отзовёт и host-доступ)
+        try {
+          await consent('remove', origin);
+        } catch (e) {
+          flash(String((e && e.message) || e));
+        }
+      } else {
+        await allowOrigin(origin);
+      }
+      permHere = origin ? await hasAccess(origin) : false;
+      renderControls();
+      renderFrames();
+    } finally {
+      els.siteBtn.disabled = false;
+    }
+  });
+
+  els.frameBtn.addEventListener('click', async () => {
+    const o = framePending[0];
+    if (!o) return;
+    els.frameBtn.disabled = true;
+    try {
+      await allowOrigin(o);
+      renderControls();
+      renderFrames();
+    } finally {
+      els.frameBtn.disabled = false;
+    }
+  });
+
+  /* Встроенные плееры: сторонние origin вкладки, не входящие в список.
+   * Разрешение родительской страницы их не разрешает — только отдельное. */
+  async function renderFrames() {
+    if (!origin || !allowedHere() || !tab || tab.id < 0 || !api.webNavigation) {
+      els.frameRow.hidden = true;
+      framePending = [];
+      return;
+    }
+    let list = [];
+    try {
+      list = await api.webNavigation.getAllFrames({ tabId: tab.id });
+    } catch {}
+    const pending = [];
+    for (const f of list || []) {
+      if (f.parentFrameId === -1) continue; // само верхнее окно
+      const o = siteOf(f.url).origin;
+      // разрешён = в списке согласий И с действующим host-доступом
+      if (o && o !== origin && !pending.includes(o) && !(allowedSites().includes(o) && (await hasAccess(o)))) pending.push(o);
+    }
+    framePending = pending;
+    els.frameRow.hidden = !pending.length;
+    renderStatus(); // «на странице нет медиа» может означать неразрешённый встроенный плеер
+    if (pending.length) {
+      els.frameLabel.textContent = acT(pending.length > 1 ? 'frameEmbedN' : 'frameEmbed', { h: AceSites.hostOf(pending[0]), n: pending.length - 1 });
+    }
+  }
+
   /* --- рендер --- */
 
   const renderMaster = () => {
@@ -188,17 +323,19 @@
     refreshPresetSelect();
     els.preset.value = settings.preset;
 
-    if (host) {
+    const ok = allowedHere();
+    if (origin) {
       els.siteRow.hidden = false;
-      els.profRow.hidden = false;
-      els.abRow.hidden = false;
       els.siteHost.textContent = host;
-      els.siteOn.checked = !settings.disabledSites.includes(host);
+      els.siteBtn.textContent = acT(ok ? 'denyBtn' : 'allowBtn');
+      els.siteBtn.classList.toggle('on', ok);
+      els.siteBtn.title = acT(ok ? 'denyTitle' : 'allowTitle');
     } else {
       els.siteRow.hidden = true;
-      els.profRow.hidden = true;
-      els.abRow.hidden = true;
     }
+    els.profRow.hidden = !ok;
+    els.abRow.hidden = !ok;
+
     renderProf();
     renderLimiter();
 
@@ -210,7 +347,6 @@
     }
 
     const off = !settings.enabled;
-    els.siteRow.classList.toggle('disabled', off);
     els.profRow.classList.toggle('disabled', off);
     els.abRow.classList.toggle('disabled', off);
     els.preset.closest('.section').classList.toggle('disabled', off);
@@ -219,23 +355,25 @@
   }
 
   // самый «информативный» фрейм: с работающим компрессором; иначе с конфликтом;
-  // иначе с пропусками; иначе какой есть
+  // иначе с отказом захвата; иначе с пробой; иначе какой есть
   function bestFrame() {
     let best = null;
     let rank = -1;
     for (const f of frames.values()) {
       if (!f.status) continue;
-      const s = f.status.stats || {};
       const r =
-        f.status.reason === 'ok'
-          ? s.hooked > 0
-            ? 4
-            : s.conflicts
-              ? 3
-              : s.corsSkipped
-                ? 2
-                : 1
-          : 0;
+        {
+          active: 5,
+          conflict: 4,
+          nosignal: 3,
+          probing: 2,
+          unsupported: 2,
+          block: 1,
+          ab: 1,
+          idle: 1,
+          boot: 1,
+          off: 1,
+        }[f.status.reason] ?? 0;
       if (r > rank) {
         rank = r;
         best = f.status;
@@ -247,36 +385,50 @@
   function renderStatus() {
     if (!settings) return;
     let [key, cls] = ['noData', 'off'];
-    if (!settings.enabled) {
+    let params;
+    if (!origin) {
+      [key, cls] = ['noSite', 'off'];
+    } else if (!allowedHere()) {
+      [key, cls] = ['notAllowed', 'off'];
+    } else if (!settings.enabled) {
       [key, cls] = ['offGlobal', 'off'];
     } else {
       const st = bestFrame();
+      if (st && st.reason === 'ab' && !abBypass) {
+        abBypass = true; // попап открыли заново, а движок ещё в обходе — показать как есть
+        renderAb();
+      }
       if (st) {
-        const s = st.stats || {};
-        if (st.reason === 'block') [key, cls] = ['drmSkip', 'off'];
-        else if (st.reason === 'ab') [key, cls] = ['abStatus', 'warn'];
-        else if (st.reason === 'site') [key, cls] = ['offSite', 'off'];
-        else if (st.reason === 'off') [key, cls] = ['off', 'off'];
-        else if (s.conflicts) [key, cls] = ['conflict', 'warn'];
-        else if (s.lateCors) [key, cls] = ['lateCors', 'warn'];
-        else if (s.hooked && s.corsSkipped) [key, cls] = ['workingSome', 'warn'];
-        else if (s.hooked) [key, cls] = ['working', 'on'];
-        else if (s.corsSkipped) [key, cls] = ['corsOnly', 'warn'];
-        else if (st.reason === 'ok') [key, cls] = ['noMedia', 'off'];
-      } else if (host && Date.now() - initAt > 2500) {
-        // ни один фрейм не ответил: чаще всего не выдано разрешение на данные сайтов
-        [key, cls] = ['grantHint', 'warn'];
+        const r = st.reason;
+        if (r === 'block') [key, cls] = ['drmSkip', 'off'];
+        else if (r === 'ab') [key, cls] = ['abStatus', 'warn'];
+        else if (r === 'conflict') [key, cls] = [st.legacy ? 'legacyConflict' : 'conflict', 'warn'];
+        else if (r === 'nosignal') [key, cls] = ['noSignal', 'warn'];
+        else if (r === 'unsupported') [key, cls] = ['unsupported', 'warn'];
+        else if (r === 'active') [key, cls, params] = ['working', 'on', { n: st.stats.active, f: ['плеер', 'плеера', 'плееров'] }];
+        else if (r === 'probing') [key, cls] = ['probing', 'warn'];
+        else if (r === 'disallowed') [key, cls] = ['notAllowed', 'off'];
+        else if (r === 'off') [key, cls] = ['offGlobal', 'off'];
+        // своего медиа нет, а встроенный плеер есть и не разрешён — сказать об этом прямо
+        else if (r === 'idle') [key, cls] = [st.media ? 'paused' : framePending.length ? 'frameNotAllowed' : 'noMedia', 'off'];
+      } else if (Date.now() - initAt > 2500) {
+        // ни один фрейм не ответил: страница открыта раньше разрешения,
+        // либо расширение перезагрузили — без перезагрузки движок сюда не придёт
+        [key, cls] = ['reloadHint', 'warn'];
       }
     }
-    els.statusText.textContent =
-      key === 'workingSome'
-        ? acT('workingSome', { n: bestFrame().stats.hooked, s: bestFrame().stats.corsSkipped })
-        : key === 'working'
-          ? acT('working', { n: bestFrame().stats.hooked })
-          : acT(key);
+    if (flashUntil > Date.now()) {
+      els.statusText.textContent = flashMsg;
+      els.status.className = 'status warn';
+      return;
+    }
+    els.statusText.textContent = params ? acT(key, params) : acT(key);
     els.status.className = `status ${cls}`;
     const st = bestFrame();
     els.forceBtn.hidden = !(st && st.reason === 'block');
+    // обходить нечего: на странице ни один плеер не обрабатывается
+    const noDsp = !!st && (st.reason === 'nosignal' || st.reason === 'conflict' || st.reason === 'unsupported');
+    els.abRow.hidden = !allowedHere() || noDsp;
   }
 
   function renderMeter() {
@@ -309,11 +461,11 @@
 
   function ping() {
     // всем фреймам вкладки; где релея нет — там просто промис не резолвится
-    api.tabs.sendMessage(tab.id, { type: 'ac-ping' }).catch(() => {});
+    if (tab && tab.id >= 0) api.tabs.sendMessage(tab.id, { type: 'ac-ping' }).catch(() => {});
   }
 
   api.runtime.onMessage.addListener((msg, sender) => {
-    if (!msg || msg.type !== 'ac-live' || !sender.tab || sender.tab.id !== tab.id) return;
+    if (!msg || msg.type !== 'ac-live' || !sender.tab || !tab || sender.tab.id !== tab.id) return;
     frames.set(sender.frameId ?? 0, msg);
     renderStatus();
     renderMeter();
@@ -327,16 +479,6 @@
     renderControls();
   });
 
-  els.siteOn.addEventListener('change', () => {
-    if (!host) return;
-    const set = new Set(settings.disabledSites);
-    if (els.siteOn.checked) set.delete(host);
-    else set.add(host);
-    settings.disabledSites = [...set];
-    save({ disabledSites: settings.disabledSites });
-    renderStatus();
-  });
-
   /* A/B: сессионный обход эффектов во всех фреймах вкладки */
   let abBypass = false;
   const renderAb = () => {
@@ -344,8 +486,9 @@
   };
   els.abBtn.addEventListener('click', () => {
     abBypass = !abBypass;
-    api.tabs.sendMessage(tab.id, { type: 'ac-ab', value: abBypass }).catch(() => {});
+    if (tab && tab.id >= 0) api.tabs.sendMessage(tab.id, { type: 'ac-ab', value: abBypass }).catch(() => {});
     renderAb();
+    renderStatus();
   });
 
   els.forceBtn.addEventListener('click', () => {
@@ -412,11 +555,14 @@
 
   const refreshPresetSelect = () => {
     const cur = els.preset.value;
-    els.preset.innerHTML = `
-      <option value="ffz">${acT('presetStandard')}</option>
-      <option value="soft">${acT('presetSoft')}</option>
-      <option value="hard">${acT('presetFirm')}</option>
-      <option value="custom">${acT('presetCustom')}</option>`;
+    // четыре встроенных — без innerHTML: те же константы, но через DOM API
+    els.preset.textContent = '';
+    for (const [v, key] of [['ffz', 'presetStandard'], ['soft', 'presetSoft'], ['hard', 'presetFirm'], ['custom', 'presetCustom']]) {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = acT(key);
+      els.preset.appendChild(o);
+    }
     const names = settings.userPresets ? Object.keys(settings.userPresets) : [];
     if (names.length) {
       const g = document.createElement('optgroup');
@@ -499,14 +645,54 @@
     });
   }
 
-  function setDisabledUi(disabled) {
-    els.siteRow.classList.toggle('disabled', disabled);
-    els.profRow.classList.toggle('disabled', disabled);
-    els.preset.closest('.section').classList.toggle('disabled', disabled);
-    els.sliders.classList.toggle('disabled', disabled);
+  els.optBtn.addEventListener('click', () => {
+    if (api.runtime.openOptionsPage) api.runtime.openOptionsPage();
+  });
+
+  /* --- уведомление миграции: показать один раз, пока не нажали «понятно» --- */
+
+  async function renderNotice() {
+    let v = {};
+    try {
+      v = await api.storage.local.get({ reloadNotice: false });
+    } catch {}
+    els.notice.hidden = !v.reloadNotice;
   }
+  els.noticeOk.addEventListener('click', () => {
+    api.storage.local.set({ reloadNotice: false }).then(renderNotice).catch(() => {});
+  });
 
   /* --- метр --- */
+
+  /* --- чужие изменения настроек: страница настроек рядом, синхронизация --- */
+  api.storage.onChanged.addListener((ch, area) => {
+    if (area !== 'sync' || !settings) return;
+    const keys = Object.keys(ch);
+    // собственные правки ползунков сюда же и приходят — не дёргать ползунки под рукой
+    if (keys.every(k => k in RANGES || k === 'preset')) return;
+    const next = { ...settings };
+    for (const k of keys) next[k] = ch[k].newValue;
+    normalizeLocal(next);
+    if ('theme' in ch) {
+      els.themeSel.value = settings.theme || 'dark';
+      applyTheme();
+    }
+    if ('lang' in ch) {
+      els.langSel.value = settings.lang || 'auto';
+      applyStaticI18n();
+    }
+    if (!('allowedSites' in ch)) {
+      renderControls();
+      return;
+    }
+    hasAccess(origin)
+      .then(v => {
+        permHere = v;
+        renderControls();
+        renderFrames();
+      })
+      .catch(() => renderControls());
+  });
 
   function startMeter() {
     setInterval(ping, 800);
@@ -533,22 +719,22 @@
       try {
         const t = await api.tabs.get(tabId);
         tab = { id: t.id };
-        host = new URL(t.url).hostname;
+        ({ origin, host } = siteOf(await urlOfTab(t)));
       } catch {
         tab = { id: -1 };
+        origin = null;
         host = null;
       }
     } else {
       const tabs = await api.tabs.query({ active: true, currentWindow: true });
-      tab = tabs[0];
-      try {
-        host = new URL(tab.url).hostname;
-      } catch {
-        host = null;
-      }
+      tab = tabs[0] || { id: -1 };
+      ({ origin, host } = siteOf(await urlOfTab(tab)));
     }
 
+    permHere = origin ? await hasAccess(origin) : false;
     renderControls();
+    renderFrames();
+    renderNotice();
     startMeter();
   }
 

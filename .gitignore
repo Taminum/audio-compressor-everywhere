@@ -9,3 +9,9 @@ node_modules/
 dist-release/
 artifacts-amo/
 web-ext-artifacts/
+
+# ACE 2.0: сгенерированные медиа стенда приёмки
+test/ace2/media/
+
+# ACE 2.0: скриншоты приёмки лежат на диске, в git не входят
+reports/shots-ace2/
