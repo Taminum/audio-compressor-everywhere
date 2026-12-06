@@ -1,4 +1,8 @@
-/* ===== CORE: аудио-движок =====
+/* ===== CORE: аудио-движок (LEGACY, element-hook) =====
+ * Исторический бэкенд для Chromium-сборки и userscript. В Firefox-сборке
+ * 2.0 НЕ используется: необратимо перенаправляет звук элемента в граф
+ * (captureStream-движок — в src/core/capture.js).
+ *
  * Фрагмент без своей IIFE и без собственных настроек: ждёт `s` (nullable)
  * в общей области видимости; адаптер заполняет его через acSetSettings()
  * и подписывается через acOnStatus / acOnMeter.
@@ -68,36 +72,7 @@ function acCanHook(el) {
   }
 }
 
-/* Лимитер: мягкое ограничение через WaveShaper. Наклон 1 у нуля (тихий звук
- * не меняется), выше потолка — плавная сатурация, |выход| ≤ потолок.
- * Это НЕ brickwall/true-peak лимитер (ТЗ §3): без look-ahead короткие
- * транзиенты смягчаются сатурацией, а не отсекаются. Честно подписано в UI. */
-const AC_LINEAR_CURVE = (() => {
-  const n = 4096;
-  const c = new Float32Array(n);
-  for (let i = 0; i < n; i++) c[i] = (i / (n - 1)) * 2 - 1;
-  return c;
-})();
-
-function acLimiterCurve(ceilingDb) {
-  const n = 4096;
-  const curve = new Float32Array(n);
-  const l = Math.pow(10, ceilingDb / 20); // потолок в линейной шкале (−1 дБ ≈ 0.891)
-  for (let i = 0; i < n; i++) {
-    const x = (i / (n - 1)) * 2 - 1;
-    curve[i] = l * Math.tanh(x / l);
-  }
-  return curve;
-}
-
-function acApplyLimiter(st, e) {
-  const on = !!(e && e.limiter && e.limiter.enabled);
-  const ceiling = e && e.limiter ? e.limiter.ceiling : -1;
-  const key = on ? `on:${ceiling}` : 'off';
-  if (st.limiterKey === key) return;
-  st.limiterKey = key;
-  st.shaper.curve = on ? acLimiterCurve(ceiling) : AC_LINEAR_CURVE;
-}
+/* Лимитер и сама цепь — общий DSP (src/core/dsp.js). */
 
 /* A/B (ТЗ §3 P2): сессионный обход всех эффектов (компрессия + makeup +
  * лимитер). Не сохраняется, не меняет профили и исключения. */
@@ -110,25 +85,8 @@ function acSetAb(bypass) {
 }
 
 function acApplyTo(st) {
-  const e = acEffectiveSettings();
-  if (acActiveHere() && !acAbBypass) {
-    st.comp.threshold.value = e.threshold;
-    st.comp.knee.value = e.knee;
-    st.comp.ratio.value = e.ratio;
-    st.comp.attack.value = e.attack;
-    st.comp.release.value = e.release;
-    st.gain.gain.value = acDbToGain(e.makeupGain || 0);
-    acApplyLimiter(st, e);
-  } else {
-    // bypass: прозрачные параметры, ничего не жмём, не усиливаем, не ограничиваем
-    st.comp.threshold.value = 0;
-    st.comp.knee.value = 0;
-    st.comp.ratio.value = 1;
-    st.comp.attack.value = 0.003;
-    st.comp.release.value = 0.25;
-    st.gain.gain.value = 1;
-    acApplyLimiter(st, null);
-  }
+  // bypass: прозрачные параметры, ничего не жмём, не усиливаем, не ограничиваем
+  acApplyDsp(st, acEffectiveSettings(), !(acActiveHere() && !acAbBypass));
 }
 
 function acApplyAll() {
@@ -224,17 +182,12 @@ function acHook(el) {
     } catch {
       src = ac.createMediaElementSource(el);
     }
-    const comp = ac.createDynamicsCompressor();
-    const gain = ac.createGain();
-    const shaper = ac.createWaveShaper();
-    shaper.curve = AC_LINEAR_CURVE;
+    const { comp, gain, shaper } = acCreateDsp(ac);
     const inAn = ac.createAnalyser();
     inAn.fftSize = 1024;
     const outAn = ac.createAnalyser();
     outAn.fftSize = 1024;
     src.connect(comp);
-    comp.connect(gain);
-    gain.connect(shaper);
     shaper.connect(ac.destination);
     src.connect(inAn); // отвод IN: до компрессора
     shaper.connect(outAn); // отвод OUT: после всего
@@ -356,27 +309,13 @@ new MutationObserver(muts => {
   }
 }).observe(document.documentElement || document, { childList: true, subtree: true });
 
-/* ---- метринг: IN / gain reduction / OUT, клип, удержание пика (ТЗ §3 P1) ---- */
+/* ---- метринг: IN / gain reduction / OUT, клип, удержание пика (ТЗ §3 P1).
+ * Примитивы acPeak / acToDb / AC_METER_FLOOR — в dsp.js. ---- */
 
 const acMeterBuf = new Float32Array(1024);
-const AC_METER_FLOOR = -60;
 let acClipUntil = 0;
 let acHoldIn = 0;
 let acHoldOut = 0;
-
-function acPeak(buf) {
-  let p = 0;
-  for (let i = 0; i < buf.length; i++) {
-    const a = Math.abs(buf[i]);
-    if (a > p) p = a;
-  }
-  return p;
-}
-
-function acToDb(v) {
-  if (v <= 0) return AC_METER_FLOOR;
-  return Math.max(AC_METER_FLOOR, Math.min(0, 20 * Math.log10(v)));
-}
 
 function acDispatchMeter() {
   let reduction = 0;

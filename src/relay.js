@@ -1,11 +1,19 @@
 /*
- * Audio Compressor Everywhere — релей (ISOLATED world).
+ * Audio Compressor Everywhere 2.0 — релей (ISOLATED world).
  *
- * Мост между MAIN-движком (window.postMessage __acIn/__acOut) и расширением:
- *   - настройки: chrome.storage.sync → движок (и storage.onChanged);
- *   - живые данные: пока попап открыт (пингует нас), форвардим метр и статус
- *     каждого фрейма в runtime — попап их агрегирует (видит и iframe-плееры);
- *   - badge: статус → background только при изменении.
+ * Единственная связь расширения с MAIN-движком (window.postMessage __aceIn/__aceOut).
+ * Попадает только во фреймы разрешённых origin — регистрируется background'ом.
+ * При старте спрашивает background «этот фрейм разрешён?» (origin фрейма +
+ * верхний сайт + действующие host-разрешения); без согласия ничего не делает.
+ *
+ *   - настройки и согласие → движок; teardown;
+ *   - ответ на стук движка (ping/pong): так движок узнаёт, что расширение живо;
+ *   - живые данные (метр/статус) → попап, пока попап открыт;
+ *   - badge → background только при изменении.
+ *
+ * Без опроса по таймеру: согласие и настройки приходят событиями (storage.onChanged,
+ * ac-recheck от background). Релей пропал (расширение удалили/отключили — sandbox
+ * уничтожается молча) — движок гаснет сам, не дождавшись ответа на стук.
  */
 (() => {
   'use strict';
@@ -13,58 +21,53 @@
   if (window.__acRelay) return;
   window.__acRelay = true;
 
-  // browser.* (Firefox) и chrome.* (Chrome MV3) оба дают промисы
   const api = globalThis.browser || globalThis.chrome;
 
-  const DEFAULTS = {
-    enabled: true,
-    disabledSites: [],
-    preset: 'ffz',
-    threshold: -50,
-    knee: 40,
-    ratio: 12,
-    attack: 0,
-    release: 0.25,
-    makeupGain: 0,
-  };
-
-  let settings = null; // null = настройки ещё не прочитаны
+  let armed = false; // движку дано согласие
+  let engineUp = false; // MAIN-движок загрузился и представился
+  let settings = null;
   let lastStatus = null;
-  let lastMeter = { reduction: 0, active: false };
+  let lastMeter = null;
   let lastBadge = null;
   let popupUntil = 0;
+  let meterOn = false;
   let forwardTimer = 0;
+  let checking = false;
 
-  const toEngine = m => window.postMessage({ __acIn: true, ...m }, '*');
-
-  // отладка в Firefox (BiDi-тесты): базовый URL расширения — виден странице
-  try {
-    if (window.wrappedJSObject && api.runtime && api.runtime.getURL) {
-      window.wrappedJSObject.__acExtBase = api.runtime.getURL('');
-    }
-  } catch {}
+  const toEngine = m => window.postMessage({ __aceIn: true, ...m }, '*');
 
   function badgeState(d) {
-    switch (d.reason) {
+    switch (d && d.reason) {
       case 'off':
         return 'off';
-      case 'site':
+      case 'disallowed':
         return 'offsite';
       case 'block':
         return 'block';
-      case 'boot':
+      case 'conflict':
+        return 'conflict';
+      case 'nosignal':
+        return 'cors';
+      case 'active':
+        return 'on';
+      default:
         return 'idle';
     }
-    const st = d.stats || {};
-    if (st.conflicts) return st.hooked ? 'warn' : 'conflict';
-    if (st.corsSkipped) return st.hooked ? 'warn' : 'cors';
-    if (st.hooked) return 'on';
-    return 'idle';
   }
 
   window.addEventListener('message', e => {
     const d = e.data;
-    if (!d || d.__acOut !== true) return;
+    if (!d || d.__aceOut !== true) return;
+    if (d.type === 'ping') {
+      // стук движка: расширение живо, движок продолжает работать
+      toEngine({ type: 'pong' });
+      return;
+    }
+    if (d.type === 'hello') {
+      engineUp = true;
+      if (armed && settings) toEngine({ type: 'settings', allowed: true, settings });
+      return;
+    }
     if (d.type === 'meter') {
       lastMeter = {
         reduction: d.reduction,
@@ -85,7 +88,53 @@
     }
   });
 
-  /* --- форвардинг живых данных, пока открыт попап --- */
+  /* --- согласие --- */
+
+  // расширение больше не отвечает: погасить движок и замолчать
+  function lost() {
+    armed = false;
+    toEngine({ type: 'teardown' });
+    lastStatus = null;
+    lastBadge = null;
+  }
+
+  function apply(ok, s) {
+    settings = s || settings;
+    if (ok) armed = true;
+    else if (armed) {
+      lost();
+      return;
+    }
+    if (armed && settings) toEngine({ type: 'settings', allowed: true, settings });
+  }
+
+  async function check() {
+    if (checking) {
+      // сверка уже идёт: её результат устареет — повторить сразу после
+      checking = 'again';
+      return;
+    }
+    checking = true;
+    try {
+      const r = await api.runtime.sendMessage({ type: 'ac-check', engine: engineUp });
+      if (!r || !r.ok) throw new Error('no answer');
+      apply(r.allowed === true, r.settings);
+    } catch {
+      lost();
+    } finally {
+      const again = checking === 'again';
+      checking = false;
+      if (again) check();
+    }
+  }
+
+  /* --- живые данные, пока открыт попап --- */
+
+  function setMeter(on) {
+    if (on === meterOn) return;
+    meterOn = on;
+    toEngine({ type: 'meter', value: on });
+  }
 
   function ensureForwarding() {
     if (forwardTimer) return;
@@ -93,39 +142,39 @@
       if (Date.now() > popupUntil) {
         clearInterval(forwardTimer);
         forwardTimer = 0;
+        setMeter(false);
         return;
       }
-      api.runtime
-        .sendMessage({ type: 'ac-live', meter: lastMeter, status: lastStatus })
-        .catch(() => {});
+      api.runtime.sendMessage({ type: 'ac-live', meter: lastMeter, status: lastStatus }).catch(() => {});
     }, 300);
   }
 
   api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    if (msg && msg.type === 'ac-ping') {
+    if (!msg) return;
+    if (msg.type === 'ac-ping') {
       popupUntil = Date.now() + 2500;
       ensureForwarding();
-      sendResponse({ ok: true });
-    } else if (msg && msg.type === 'ac-ab') {
+      if (armed) setMeter(true);
+      sendResponse({ ok: true, armed, engine: engineUp, reason: armed && lastStatus ? lastStatus.reason : null });
+    } else if (msg.type === 'ac-ab') {
       // A/B из попапа → движок этого фрейма
       toEngine({ type: 'ab', value: !!msg.value });
       sendResponse({ ok: true });
-    } else if (msg && msg.type === 'ac-tab-id') {
-      // тестовый хелпер (background → вкладка): подтверждаем присутствие релея
+    } else if (msg.type === 'ac-recheck') {
+      // background: изменились согласие или разрешения — перепроверить немедленно
+      check();
       sendResponse({ ok: true });
     }
   });
 
-  /* --- настройки --- */
+  /* --- настройки: любое изменение → свежие настройки и согласие --- */
 
-  api.storage.sync.get(DEFAULTS).then(v => {
-    settings = v;
-    toEngine({ type: 'settings', settings });
-  });
-
+  let recheckTimer = 0;
   api.storage.onChanged.addListener((ch, area) => {
-    if (area !== 'sync' || !settings) return;
-    for (const [k, v] of Object.entries(ch)) settings[k] = v.newValue;
-    toEngine({ type: 'settings', settings });
+    if (area !== 'sync') return;
+    clearTimeout(recheckTimer);
+    recheckTimer = setTimeout(check, 60);
   });
+
+  check(); // старт: есть ли согласие на этот фрейм
 })();

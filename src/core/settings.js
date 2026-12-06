@@ -35,6 +35,11 @@ const AC_DEFAULTS = {
   theme: 'dark',
   // позиция плавающей кнопки userscript
   uiPos: null,
+  // 2.0: явное согласие по origin («белый список») — только для Firefox-движка.
+  // Точные origin («https://example.com»), без wildcard: поддомен заводится
+  // отдельной записью. После миграции с 1.x остаётся пустым: прежние
+  // глобальные разрешения не равнозначны явно выданному согласию.
+  allowedSites: [],
 };
 
 // встроенные пресеты неизменяемы (ТЗ §3 P1)
@@ -118,6 +123,18 @@ function acNormalizeSettings(raw) {
   }
   if (src.lang === 'ru' || src.lang === 'en' || src.lang === 'auto') s.lang = src.lang;
   if (src.theme === 'dark' || src.theme === 'light' || src.theme === 'system') s.theme = src.theme;
+  if (Array.isArray(src.allowedSites)) {
+    // только корректные http(s)-origin, без path/query; дубликаты схлопываются
+    const seen = new Set();
+    for (const x of src.allowedSites) {
+      if (typeof x !== 'string') continue;
+      try {
+        const u = new URL(x);
+        if (u.origin !== 'null' && (u.protocol === 'http:' || u.protocol === 'https:')) seen.add(u.origin);
+      } catch {}
+    }
+    s.allowedSites = [...seen];
+  }
   s.schemaVersion = 2;
   return s;
 }
