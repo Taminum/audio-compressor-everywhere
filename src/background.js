@@ -110,9 +110,10 @@ async function getPermSnapshot() {
       origins,
       hasAllUrls: origins.has('*://*/*') || origins.has('<all_urls>'),
       hasWebReq: perms.has('webRequest') && perms.has('webRequestBlocking'),
+      hasWebReqRead: perms.has('webRequest'),
     };
   } catch {
-    return { perms: new Set(), origins: new Set(), hasAllUrls: false, hasWebReq: false };
+    return { perms: new Set(), origins: new Set(), hasAllUrls: false, hasWebReq: false, hasWebReqRead: false };
   }
 }
 
@@ -479,6 +480,7 @@ function bridgeStatePayload(st) {
     permissions: {
       hasAllUrls: !!permSnap.hasAllUrls,
       hasWebReq: !!permSnap.hasWebReq,
+      hasWebReqRead: !!permSnap.hasWebReqRead,
       origins: [...permSnap.origins],
     },
   };
@@ -764,6 +766,34 @@ api.runtime.onMessage.addListener((msg, sender) => {
     return load().then(st => ({ ok: true, ...bridgeStatePayload(st) }));
   }
 
+  if (
+    msg.type === 'ac-netdiag-start' &&
+    sender.id === api.runtime.id &&
+    typeof sender.url === 'string' &&
+    sender.url.startsWith(api.runtime.getURL(''))
+  ) {
+    return startNetDiag(msg.tabId, msg.pageOrigin);
+  }
+
+  if (
+    msg.type === 'ac-netdiag-status' &&
+    sender.id === api.runtime.id &&
+    typeof sender.url === 'string' &&
+    sender.url.startsWith(api.runtime.getURL(''))
+  ) {
+    return Promise.resolve({ ok: true, trace: getNetDiagTrace(msg.tabId) });
+  }
+
+  if (
+    msg.type === 'ac-netdiag-stop' &&
+    sender.id === api.runtime.id &&
+    typeof sender.url === 'string' &&
+    sender.url.startsWith(api.runtime.getURL(''))
+  ) {
+    stopNetDiagListeners();
+    return Promise.resolve({ ok: true, trace: getNetDiagTrace(msg.tabId) });
+  }
+
   // менять согласие, режим, исключения и правила CORS-моста могут только собственные страницы расширения
   if (
     msg.type === 'ac-consent' &&
@@ -816,7 +846,293 @@ function setBadge(tabId, frameId, state) {
 api.tabs.onRemoved.addListener(tabId => {
   perTab.delete(tabId);
   bridgeRuntime.tabTops.delete(tabId);
+  if (netDiagState.tabId === tabId) stopNetDiagListeners();
+  netDiagResults.delete(tabId);
 });
+
+/* --- локальная read-only диагностика медиазапросов (по явному клику, без blocking) --- */
+
+const netDiagResults = new Map(); // tabId → строго обезличенная сводка в памяти
+const netDiagState = {
+  active: false,
+  tabId: -1,
+  pageOrigin: null,
+  timer: 0,
+  originIds: new Map(), // локальный словарь индексов на время окна (сбрасывается при стопе)
+  chains: new Map(), // requestId → обезличенная цепочка шагов
+  order: [],
+};
+
+function netDiagOriginIdx(orig) {
+  if (!orig) return -1;
+  if (!netDiagState.originIds.has(orig)) netDiagState.originIds.set(orig, netDiagState.originIds.size);
+  return netDiagState.originIds.get(orig);
+}
+
+function netDiagOriginRole(orig, pageOrigin) {
+  if (!orig) return 'unknown';
+  if (pageOrigin && orig === pageOrigin) return 'page';
+  try {
+    const h = new URL(orig).hostname;
+    const ph = pageOrigin ? new URL(pageOrigin).hostname : '';
+    if (ph) {
+      const pTail = ph.split('.').slice(-2).join('.');
+      const hTail = h.split('.').slice(-2).join('.');
+      if (pTail && pTail === hTail && !/^\d+\.\d+\.\d+\.\d+$/.test(h)) return 'same_site_subdomain';
+    }
+  } catch {}
+  return 'third_party';
+}
+
+function netDiagHeaderVal(headers, name) {
+  const low = name.toLowerCase();
+  for (const h of headers || []) {
+    if (h.name && h.name.toLowerCase() === low) return String(h.value || '').trim();
+  }
+  return null;
+}
+
+function netDiagAnalyzeHeaders(headers, pageOrigin) {
+  const acao = netDiagHeaderVal(headers, 'access-control-allow-origin');
+  let acaoMatch = 'none';
+  if (acao === '*') acaoMatch = 'wildcard';
+  else if (acao) {
+    acaoMatch = pageOrigin && acao === pageOrigin ? 'matches_page' : 'mismatch';
+  }
+  const cc = (netDiagHeaderVal(headers, 'cache-control') || '').toLowerCase();
+  return {
+    hasAcao: acao !== null,
+    acaoMatch,
+    hasVaryOrigin: (netDiagHeaderVal(headers, 'vary') || '').toLowerCase().includes('origin'),
+    hasSetCookie: netDiagHeaderVal(headers, 'set-cookie') !== null,
+    hasAuthChallenge: netDiagHeaderVal(headers, 'www-authenticate') !== null,
+    cachePrivate: cc.includes('private'),
+  };
+}
+
+function netDiagBuildTrace(tabId) {
+  const rec = netDiagState.tabId === tabId ? netDiagState : null;
+  const arr = rec
+    ? rec.order
+        .map(id => rec.chains.get(id))
+        .filter(Boolean)
+        .slice(0, 12)
+    : [];
+  let redirectCount = 0;
+  let originChanged = false;
+  const distinctIdx = new Set();
+  for (const c of arr) {
+    if (c.redirectsCount > redirectCount) redirectCount = c.redirectsCount;
+    if (c.originChanged) originChanged = true;
+    for (const h of c.hops) {
+      if (h.originIdx >= 0) distinctIdx.add(h.originIdx);
+      if (h.nextOriginIdx >= 0) distinctIdx.add(h.nextOriginIdx);
+    }
+  }
+  const sanitizedChains = arr.map(c => ({
+    reqType: c.reqType,
+    method: c.method,
+    redirectsCount: c.redirectsCount,
+    originChanged: c.originChanged,
+    finalStatus: c.finalStatus,
+    finalHasAcao: c.finalHasAcao,
+    finalAcaoMatch: c.finalAcaoMatch,
+    errored: c.errored,
+    hops: c.hops.map(h => ({
+      kind: h.kind,
+      statusCode: h.statusCode,
+      originRole: h.originRole,
+      nextOriginRole: h.nextOriginRole || null,
+      originChanged: !!h.originChanged,
+      hasAcao: !!h.hasAcao,
+      acaoMatch: h.acaoMatch || 'none',
+      hasVaryOrigin: !!h.hasVaryOrigin,
+      hasSetCookie: !!h.hasSetCookie,
+      hasAuthChallenge: !!h.hasAuthChallenge,
+      cachePrivate: !!h.cachePrivate,
+      isPrivateIp: !!h.isPrivateIp,
+    })),
+  }));
+
+  const headC = sanitizedChains.find(c => c.reqType === 'probe' && c.method === 'HEAD') || null;
+  const getC = sanitizedChains.find(c => c.reqType === 'probe' && c.method === 'GET') || null;
+  const mediaC = sanitizedChains.find(c => c.reqType === 'media') || null;
+  const ref = getC || mediaC || headC;
+
+  let diagnosis = 'no_requests_captured';
+  if (sanitizedChains.length) {
+    const anyCookieOrAuth = sanitizedChains.some(c => c.hops.some(h => h.hasSetCookie || h.hasAuthChallenge));
+    const anyMismatch = sanitizedChains.some(c => c.finalAcaoMatch === 'mismatch');
+    const getOk = getC && getC.finalStatus >= 200 && getC.finalStatus < 400 && (getC.finalAcaoMatch === 'wildcard' || getC.finalAcaoMatch === 'matches_page');
+    const headBad = headC && (headC.errored || headC.finalStatus >= 400 || !headC.finalHasAcao);
+    if (distinctIdx.size <= 1 && !originChanged && ref && ref.hops.every(h => h.originRole === 'page')) {
+      diagnosis = 'same_origin_no_cors_needed';
+    } else if (headBad && getOk) {
+      diagnosis = 'head_failed_get_has_acao';
+    } else if (getOk) {
+      diagnosis = 'cors_confirmed_on_get';
+    } else if (anyMismatch) {
+      diagnosis = 'acao_origin_mismatch';
+    } else if (anyCookieOrAuth) {
+      diagnosis = 'auth_or_cookie_present';
+    } else if (ref && ref.errored) {
+      diagnosis = ref.redirectsCount > 0 ? 'no_acao_on_redirect_or_final' : 'network_or_cors_error';
+    } else if (ref && !ref.finalHasAcao) {
+      diagnosis = 'no_acao_on_final_response';
+    } else {
+      diagnosis = 'network_or_cors_error';
+    }
+  }
+
+  return {
+    active: netDiagState.active && netDiagState.tabId === tabId,
+    requestsCount: sanitizedChains.length,
+    hasRedirect: redirectCount > 0,
+    redirectCount,
+    originChanged,
+    distinctOriginsCount: distinctIdx.size,
+    diagnosis,
+    chains: sanitizedChains.slice(0, 6),
+  };
+}
+
+function getNetDiagTrace(tabId) {
+  if (netDiagState.active && netDiagState.tabId === tabId) {
+    const snap = netDiagBuildTrace(tabId);
+    netDiagResults.set(tabId, snap);
+    return snap;
+  }
+  return netDiagResults.get(tabId) || null;
+}
+
+function ensureNetDiagChain(d) {
+  if (netDiagState.chains.has(d.requestId)) return netDiagState.chains.get(d.requestId);
+  if (netDiagState.order.length >= 20) return null;
+  const c = {
+    reqType: d.type === 'media' ? 'media' : 'probe',
+    method: String(d.method || 'GET').toUpperCase(),
+    redirectsCount: 0,
+    originChanged: false,
+    finalStatus: 0,
+    finalHasAcao: false,
+    finalAcaoMatch: 'none',
+    errored: false,
+    hops: [],
+  };
+  netDiagState.chains.set(d.requestId, c);
+  netDiagState.order.push(d.requestId);
+  return c;
+}
+
+function onNetDiagRedirect(d) {
+  if (!netDiagState.active || d.tabId !== netDiagState.tabId) return;
+  const c = ensureNetDiagChain(d);
+  if (!c || c.hops.length >= 8) return;
+  const orig = originOf(d.url);
+  const nextOrig = originOf(d.redirectUrl);
+  const oIdx = netDiagOriginIdx(orig);
+  const nIdx = netDiagOriginIdx(nextOrig);
+  const changed = !!(orig && nextOrig && orig !== nextOrig);
+  if (changed) c.originChanged = true;
+  c.redirectsCount++;
+  const ha = netDiagAnalyzeHeaders(d.responseHeaders, netDiagState.pageOrigin);
+  c.hops.push({
+    kind: 'redirect',
+    statusCode: Number(d.statusCode) || 0,
+    originIdx: oIdx,
+    nextOriginIdx: nIdx,
+    originRole: netDiagOriginRole(orig, netDiagState.pageOrigin),
+    nextOriginRole: netDiagOriginRole(nextOrig, netDiagState.pageOrigin),
+    originChanged: changed,
+    ...ha,
+    isPrivateIp: d.ip ? AceSites.isPrivateOrLocalHost(d.ip) : false,
+  });
+  netDiagResults.set(netDiagState.tabId, netDiagBuildTrace(netDiagState.tabId));
+}
+
+function onNetDiagHeaders(d) {
+  if (!netDiagState.active || d.tabId !== netDiagState.tabId) return;
+  if (d.statusCode >= 300 && d.statusCode < 400) return; // фиксируется в onBeforeRedirect
+  const c = ensureNetDiagChain(d);
+  if (!c || c.hops.length >= 8) return;
+  const orig = originOf(d.url);
+  const oIdx = netDiagOriginIdx(orig);
+  const ha = netDiagAnalyzeHeaders(d.responseHeaders, netDiagState.pageOrigin);
+  c.finalStatus = Number(d.statusCode) || 0;
+  c.finalHasAcao = ha.hasAcao;
+  c.finalAcaoMatch = ha.acaoMatch;
+  c.hops.push({
+    kind: 'response',
+    statusCode: c.finalStatus,
+    originIdx: oIdx,
+    nextOriginIdx: -1,
+    originRole: netDiagOriginRole(orig, netDiagState.pageOrigin),
+    originChanged: false,
+    ...ha,
+    isPrivateIp: d.ip ? AceSites.isPrivateOrLocalHost(d.ip) : false,
+  });
+  netDiagResults.set(netDiagState.tabId, netDiagBuildTrace(netDiagState.tabId));
+}
+
+function onNetDiagDone(d) {
+  if (!netDiagState.active || d.tabId !== netDiagState.tabId) return;
+  const c = netDiagState.chains.get(d.requestId);
+  if (!c) return;
+  if (!c.finalStatus && d.statusCode) c.finalStatus = Number(d.statusCode) || 0;
+  netDiagResults.set(netDiagState.tabId, netDiagBuildTrace(netDiagState.tabId));
+}
+
+function onNetDiagError(d) {
+  if (!netDiagState.active || d.tabId !== netDiagState.tabId) return;
+  const c = ensureNetDiagChain(d);
+  if (!c) return;
+  c.errored = true;
+  netDiagResults.set(netDiagState.tabId, netDiagBuildTrace(netDiagState.tabId));
+}
+
+function stopNetDiagListeners() {
+  clearTimeout(netDiagState.timer);
+  netDiagState.timer = 0;
+  const prevTab = netDiagState.tabId;
+  if (prevTab >= 0) {
+    netDiagState.active = false;
+    netDiagResults.set(prevTab, { ...netDiagBuildTrace(prevTab), active: false });
+  }
+  netDiagState.active = false;
+  netDiagState.tabId = -1;
+  netDiagState.pageOrigin = null;
+  netDiagState.originIds.clear();
+  netDiagState.chains.clear();
+  netDiagState.order = [];
+  if (!api.webRequest) return;
+  try { api.webRequest.onBeforeRedirect.removeListener(onNetDiagRedirect); } catch {}
+  try { api.webRequest.onHeadersReceived.removeListener(onNetDiagHeaders); } catch {}
+  try { api.webRequest.onCompleted.removeListener(onNetDiagDone); } catch {}
+  try { api.webRequest.onErrorOccurred.removeListener(onNetDiagError); } catch {}
+}
+
+async function startNetDiag(tabId, rawOrigin) {
+  if (typeof tabId !== 'number' || tabId < 0) return { ok: false, error: 'invalid tabId' };
+  const hasWR = await api.permissions.contains({ permissions: ['webRequest'] }).catch(() => false);
+  if (!hasWR || !api.webRequest) return { ok: false, error: 'webRequest permission required' };
+  stopNetDiagListeners();
+  netDiagResults.delete(tabId);
+  netDiagState.active = true;
+  netDiagState.tabId = tabId;
+  netDiagState.pageOrigin = originOf(rawOrigin) || originOf(await topUrlOf(tabId));
+  netDiagState.timer = setTimeout(stopNetDiagListeners, 12000);
+  const filter = { tabId, urls: ['<all_urls>'], types: ['media', 'xmlhttprequest'] };
+  try {
+    api.webRequest.onBeforeRedirect.addListener(onNetDiagRedirect, filter, ['responseHeaders']);
+    api.webRequest.onHeadersReceived.addListener(onNetDiagHeaders, filter, ['responseHeaders']);
+    api.webRequest.onCompleted.addListener(onNetDiagDone, filter);
+    api.webRequest.onErrorOccurred.addListener(onNetDiagError, filter);
+  } catch (e) {
+    stopNetDiagListeners();
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+  return { ok: true, trace: getNetDiagTrace(tabId) };
+}
 
 /* --- изменения --- */
 

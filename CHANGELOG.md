@@ -4,6 +4,38 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.3.2] — 2026-12-14 (Firefox)
+
+### Changed & Fixed
+- **HEAD → `GET Range` fallback even when `HEAD` rejects without CORS (`acProbeCorsHead`):**
+  - Previously, when a `HEAD` probe failed in `.catch()` (for example `405`/`403`
+    returned without `Access-Control-Allow-Origin`, or reset `HEAD`), ACE jumped
+    straight to `redirect: 'manual'` on same-origin URLs without attempting a
+    lightweight credential-less `GET` (`Range: bytes=0-0` + `body.cancel()`). Now
+    `acProbeCorsHead` always tries `GET_RANGE` before classifying failure or opaque
+    redirect, and checks actual final `res.url` / `gr.url` origin instead of
+    treating same-origin-to-same-origin redirects as cross-origin.
+- **Honest opaque-redirect classification:**
+  - When both `HEAD` and `GET Range` fail and `redirect: 'manual'` yields an
+    `opaqueredirect` (`status: 0`), ACE no longer claims `"Cross-origin redirect without CORS"`.
+    It reports `originRelation: 'unknown_after_redirect'`, `detailReason: 'redirect_cors_unconfirmed'`,
+    `bridgeSkipReason: 'opaque_redirect_unknown_target'`, and shows popup status
+    **`Redirect detected — CORS unconfirmed`** (keeping native audio untouched).
+- **Optional click-only read-only network diagnostics (`Inspect media requests (read-only)`):**
+  - On explicit user click in Popup (`More`), requests optional non-blocking
+    `webRequest` permission (never `webRequestBlocking`, never alters headers)
+    for up to 12 seconds on the active tab, triggers one credential-less `HEAD`
+    + `GET Range` probe without reloading the player, and attaches an
+    anonymized `networkTrace` (redirect count, origin change, `ACAO` match, HTTP
+    codes, refusal diagnosis — zero URLs, hosts, `Location`, paths, query,
+    cookies, or full headers) to the popup summary and **Copy diagnostics** JSON.
+
+### Verification & report
+- Passes on neutral `mock-cubeb` stand: `ace2_unit.mjs` (`ALL PASS`),
+  `ace232_check.mjs` (`7/7`), `ace231_check.mjs` (`12/12`), `ace21_check.mjs`
+  (`19/19`), `ace22_check.mjs` (`14/14`), `ace23_check.mjs` (`17/17`), plus
+  `web-ext lint` (`0` errors/warnings).
+
 ## [2.3.1] — 2026-12-13 (Firefox)
 
 ### Added

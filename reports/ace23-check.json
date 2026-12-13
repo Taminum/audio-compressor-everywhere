@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-13T18:52:02.134Z",
-  "version": "2.3.1",
+  "date": "2026-12-13T20:33:22.043Z",
+  "version": "2.3.2",
   "checks": [
     {
       "name": "0. session1 isolation proven before play",
@@ -80,10 +80,10 @@
           "src": "http://127.0.0.2/cache/tone.mp4"
         },
         "rngS": {
-          "inRange": 20.01,
-          "outRange": 7.12,
-          "avgDiff": 3.87,
-          "nLoud": 191,
+          "inRange": 20.02,
+          "outRange": 7.11,
+          "avgDiff": 3.85,
+          "nLoud": 192,
           "nQuiet": 219
         }
       }
@@ -110,7 +110,7 @@
         "out": {
           "paused": false,
           "nativeMuted": false,
-          "t": 1.06,
+          "t": 1.09,
           "err": null,
           "crossOrigin": null,
           "src": "http://127.0.0.2/media/tone.mp4"
@@ -217,6 +217,7 @@
           "permissions": {
             "hasAllUrls": false,
             "hasWebReq": false,
+            "hasWebReqRead": false,
             "origins": []
           }
         },

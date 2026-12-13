@@ -324,11 +324,11 @@ try {
 
   const pRedirNoCors = await r.open(`${A}/player.html?src=${encodeURIComponent(A + '/redir/tone.mp4?file=public_clip')}`);
   await activate(pRedirNoCors);
-  const sRedir = await waitFor('redirect_cross_origin detected', async () => {
+  const sRedir = await waitFor('redirect_cors_unconfirmed detected', async () => {
     const s = await snap(pRedirNoCors);
-    return s && s.status === 'nosignal' && s.detailReason === 'redirect_cross_origin' && s.el.t > 0.2 && s;
+    return s && s.status === 'nosignal' && s.detailReason === 'redirect_cors_unconfirmed' && s.el.t > 0.2 && s;
   }, 9000);
-  check('3.2 same-origin -> 302 -> cross-origin without ACAO keeps native audio and sets redirect_cross_origin',
+  check('3.2 same-origin -> 302 -> cross-origin without ACAO keeps native audio and sets redirect_cors_unconfirmed',
     sRedir.el.nativeMuted === false && !sRedir.el.paused && sRedir.diag.probe && sRedir.diag.probe.opaqueredirect === true,
     sRedir.diag);
 

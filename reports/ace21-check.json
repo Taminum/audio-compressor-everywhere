@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-13T18:51:06.421Z",
-  "version": "2.3.1",
+  "date": "2026-12-13T20:32:26.932Z",
+  "version": "2.3.2",
   "checks": [
     {
       "name": "0. isolation proven before play",
@@ -25,7 +25,7 @@
           "muted": false,
           "nativeMuted": false,
           "volume": 1,
-          "t": 0.87,
+          "t": 0.88,
           "adv": 0.9,
           "err": null,
           "crossOrigin": null,
@@ -43,8 +43,8 @@
           "muted": false,
           "nativeMuted": true,
           "volume": 0.6,
-          "t": 1.02,
-          "adv": 1.9,
+          "t": 1.07,
+          "adv": 2,
           "err": null,
           "crossOrigin": "anonymous",
           "src": "http://127.0.0.2/cors/tone.mp4",
@@ -53,8 +53,8 @@
         "rng1": {
           "inRange": 19.95,
           "outRange": 6.84,
-          "nLoud": 152,
-          "nQuiet": 184
+          "nLoud": 149,
+          "nQuiet": 186
         }
       }
     },
@@ -68,8 +68,8 @@
           "muted": false,
           "nativeMuted": true,
           "volume": 1,
-          "t": 0.59,
-          "adv": 0.6,
+          "t": 0.56,
+          "adv": 1,
           "err": null,
           "crossOrigin": "anonymous",
           "src": "http://127.0.0.1/redir-cors/tone.mp4",
@@ -87,8 +87,8 @@
           "muted": false,
           "nativeMuted": false,
           "volume": 1,
-          "t": 1.97,
-          "adv": 2.8,
+          "t": 1.55,
+          "adv": 2,
           "err": null,
           "crossOrigin": null,
           "src": "http://127.0.0.2/cors-head-only/tone.mp4",
@@ -193,7 +193,7 @@
         "muted": false,
         "nativeMuted": true,
         "volume": 1,
-        "t": 0.24,
+        "t": 0.23,
         "adv": 0.2,
         "err": null,
         "crossOrigin": null,
@@ -230,7 +230,7 @@
           "muted": false,
           "nativeMuted": false,
           "volume": 1,
-          "t": 0.24,
+          "t": 0.23,
           "adv": 0.2,
           "err": null,
           "crossOrigin": null,

@@ -37,6 +37,9 @@ function acOnIn(e) {
     case 'cors-reload':
       acCorsReload();
       break;
+    case 'netdiag-probe':
+      acNetDiagProbe();
+      break;
     // pong: релей жив (acNoteMessage выше)
   }
 }

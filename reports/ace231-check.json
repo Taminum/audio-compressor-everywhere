@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-13T18:50:26.686Z",
-  "version": "2.3.1",
+  "date": "2026-12-13T20:28:27.771Z",
+  "version": "2.3.2",
   "checks": [
     {
       "name": "0. mock-cubeb isolation proven before play",
@@ -41,15 +41,18 @@
           "hasQuery": false,
           "hasCrossOriginAttr": null,
           "probe": {
+            "outcome": "cors_ok",
             "method": "HEAD",
             "status": 200,
             "ok": true,
             "redirected": false,
+            "crossOriginConfirmed": true,
             "opaqueredirect": false
           },
           "reason": "corsavailable",
           "detailReason": "cors_available",
           "bridgeRuleStatus": "none",
+          "bridgeSkipReason": "eligible",
           "stats": {
             "total": 1,
             "active": 0,
@@ -64,7 +67,7 @@
         "el": {
           "paused": false,
           "nativeMuted": false,
-          "t": 0.45,
+          "t": 0.42,
           "rate": 1,
           "vol": 1,
           "err": null,
@@ -86,7 +89,7 @@
         "el": {
           "paused": false,
           "nativeMuted": true,
-          "t": 0.3,
+          "t": 0.35,
           "rate": 1.25,
           "vol": 0.7,
           "err": null,
@@ -95,8 +98,8 @@
         },
         "dynLvl1": {
           "inRange": 19.99,
-          "outRange": 7.18,
-          "nLoud": 243,
+          "outRange": 7.28,
+          "nLoud": 244,
           "nQuiet": 174
         }
       }
@@ -106,10 +109,10 @@
       "ok": true,
       "detail": {
         "dynLvl2": {
-          "inRange": 20.02,
-          "outRange": 6.54,
-          "nLoud": 199,
-          "nQuiet": 218
+          "inRange": 20,
+          "outRange": 7.17,
+          "nLoud": 201,
+          "nQuiet": 217
         },
         "diag": {
           "frameType": "top",
@@ -120,15 +123,18 @@
           "hasQuery": true,
           "hasCrossOriginAttr": "anonymous",
           "probe": {
+            "outcome": "cors_ok",
             "method": "GET_RANGE",
             "status": 206,
             "ok": true,
             "redirected": true,
+            "crossOriginConfirmed": true,
             "opaqueredirect": false
           },
           "reason": "active",
           "detailReason": null,
           "bridgeRuleStatus": "none",
+          "bridgeSkipReason": "excluded_or_private_target",
           "stats": {
             "total": 4,
             "active": 1,
@@ -162,15 +168,18 @@
             "hasQuery": false,
             "hasCrossOriginAttr": null,
             "probe": {
+              "outcome": "cors_ok",
               "method": "HEAD",
               "status": 200,
               "ok": true,
               "redirected": false,
+              "crossOriginConfirmed": true,
               "opaqueredirect": false
             },
             "reason": "nosignal",
             "detailReason": "auto_cors_failed",
             "bridgeRuleStatus": "none",
+            "bridgeSkipReason": "eligible",
             "stats": {
               "total": 3,
               "active": 0,
@@ -185,7 +194,7 @@
           "el": {
             "paused": false,
             "nativeMuted": false,
-            "t": 2.11,
+            "t": 2.09,
             "rate": 1.5,
             "vol": 0.8,
             "err": null,
@@ -213,15 +222,18 @@
             "hasQuery": false,
             "hasCrossOriginAttr": null,
             "probe": {
+              "outcome": "cors_ok",
               "method": "HEAD",
               "status": 200,
               "ok": true,
               "redirected": false,
+              "crossOriginConfirmed": true,
               "opaqueredirect": false
             },
             "reason": "nosignal",
             "detailReason": "auto_cors_failed",
             "bridgeRuleStatus": "none",
+            "bridgeSkipReason": "eligible",
             "stats": {
               "total": 3,
               "active": 0,
@@ -277,31 +289,34 @@
           "inRange": 20.01,
           "outRange": 7.12,
           "nLoud": 201,
-          "nQuiet": 219
+          "nQuiet": 218
         }
       }
     },
     {
-      "name": "3.2 same-origin -> 302 -> cross-origin without ACAO keeps native audio and sets redirect_cross_origin",
+      "name": "3.2 same-origin -> 302 -> cross-origin without ACAO keeps native audio and sets redirect_cors_unconfirmed",
       "ok": true,
       "detail": {
         "frameType": "top",
         "autoCompat": "global",
         "captureStreamReady": true,
         "sourceKind": "http",
-        "originRelation": "cross-origin",
+        "originRelation": "unknown_after_redirect",
         "hasQuery": true,
         "hasCrossOriginAttr": null,
         "probe": {
-          "method": "HEAD",
+          "outcome": "redirect_unknown",
+          "method": "HEAD+GET_RANGE",
           "status": 0,
           "ok": false,
           "redirected": true,
+          "crossOriginConfirmed": false,
           "opaqueredirect": true
         },
         "reason": "nosignal",
-        "detailReason": "redirect_cross_origin",
+        "detailReason": "redirect_cors_unconfirmed",
         "bridgeRuleStatus": "none",
+        "bridgeSkipReason": "opaque_redirect_unknown_target",
         "stats": {
           "total": 1,
           "active": 0,
@@ -318,7 +333,7 @@
       "ok": true,
       "detail": {
         "parsedDiag": {
-          "version": "2.3.1",
+          "version": "2.3.2",
           "mode": "global",
           "enabled": true,
           "siteAllowed": true,
@@ -331,21 +346,26 @@
           "hasCrossOriginAttr": null,
           "captureStreamReady": true,
           "probe": {
-            "method": "HEAD",
+            "outcome": "cors_rejected",
+            "method": "HEAD+GET_RANGE",
             "status": 0,
             "ok": false,
             "redirected": false,
+            "crossOriginConfirmed": true,
             "opaqueredirect": false
           },
           "reason": "nosignal",
           "detailReason": "cors_unconfirmed",
           "bridgeRuleStatus": "none",
+          "bridgeSkipReason": "query_session_only",
           "permissions": {
             "allUrls": true,
             "siteGranted": true,
             "webRequest": false,
+            "webRequestRead": false,
             "bridgeOriginsGranted": null
           },
+          "networkTrace": null,
           "stats": {
             "total": 1,
             "active": 0,
@@ -362,7 +382,7 @@
     {
       "name": "3.4 Options -> Copy anonymized JSON has zero host/URL/query leaks",
       "ok": true,
-      "detail": "{\n  \"version\": \"2.3.1\",\n  \"mode\": \"global\",\n  \"enabled\": true,\n  \"autoCompatGlobal\": true,\n  \"permissions\": {\n    \"allUrls\": true,\n    \"webRequest\": false,\n    \"originsCount\": 1\n  },\n  \"counts\": {\n    \"allowed\": 0,\n    \""
+      "detail": "{\n  \"version\": \"2.3.2\",\n  \"mode\": \"global\",\n  \"enabled\": true,\n  \"autoCompatGlobal\": true,\n  \"permissions\": {\n    \"allUrls\": true,\n    \"webRequest\": false,\n    \"originsCount\": 1\n  },\n  \"counts\": {\n    \"allowed\": 0,\n    \""
     },
     {
       "name": "4.1 CORS rule prefill opened and v2 backup defaults autoCorsGlobal=false",

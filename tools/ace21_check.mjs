@@ -418,10 +418,12 @@ try {
     a.play();
     return 1;
   })()`);
+  let lastDet = null;
   const detActive = await waitFor('detached Audio active', async () => {
     const s = await snap(pDet);
+    lastDet = s;
     return s && s.status === 'active' && s.el.t > 0.2 && s;
-  }, 9000);
+  }, 9000).catch(e => { throw new Error(`${e.message} snap=${JSON.stringify(lastDet)}`); });
   check('2.3 detached new Audio(): compressed without DOM attachment', detActive.status === 'active' && detActive.el.nativeMuted === true && detActive.el.t > 0.2, detActive.el);
   await run.evaluate(pDet, `window.t.el().pause(); 1`);
   const detPaused = await waitFor('detached Audio paused → closed', async () => {

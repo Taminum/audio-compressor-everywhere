@@ -88,6 +88,8 @@
     corsReloadBtn: $('#corsReloadBtn'),
     notice: $('#notice'),
     noticeOk: $('#noticeOk'),
+    netDiagNote: $('#netDiagNote'),
+    inspectNetBtn: $('#inspectNetBtn'),
     copyDiagBtn: $('#copyDiagBtn'),
     optBtn: $('#optBtn'),
     autoCorsRow: $('#autoCorsRow'),
@@ -446,7 +448,8 @@
     }
   }
 
-  let bridgePermissions = { hasAllUrls: false, hasWebReq: false, origins: [] };
+  let bridgePermissions = { hasAllUrls: false, hasWebReq: false, hasWebReqRead: false, origins: [] };
+  let netDiagTrace = null;
 
   async function refreshBridgeState() {
     try {
@@ -593,12 +596,27 @@
     }
     const dr = st && st.detailReason;
     if (dr === 'auto_cors_failed') return 'detailAutoFailed';
+    if (dr === 'redirect_cors_unconfirmed') return 'detailRedirectCorsUnconfirmed';
     if (dr === 'redirect_cross_origin') return 'detailRedirectNoCors';
+    if (dr === 'same_origin_no_signal') return 'detailSameOriginNoSignal';
     if (dr === 'outside_rule') return 'detailOutsideRule';
     if (dr === 'rule_blocked') return 'detailRuleBlocked';
     if (dr === 'cors_unconfirmed') return 'detailCorsUnconfirmed';
     if (dr === 'excluded_or_drm') return 'excludedStatus';
     return 'noSignal';
+  }
+
+  function renderNetDiag(st) {
+    const showInspect = !!(allowedHere() && settings.enabled && tab && tab.id >= 0 && st && st.diag && st.diag.sourceKind === 'http');
+    els.inspectNetBtn.hidden = !showInspect;
+    let note = '';
+    if (netDiagTrace && netDiagTrace.diagnosis) {
+      note = acT(`netDiag_${netDiagTrace.diagnosis}`, { c: netDiagTrace.redirectCount || 0 });
+    } else if (!bridgeCandidate && st && st.diag && st.diag.bridgeSkipReason === 'opaque_redirect_unknown_target') {
+      note = acT('netDiagBridgeOpaque');
+    }
+    els.netDiagNote.textContent = note;
+    els.netDiagNote.hidden = !note;
   }
 
   function buildAnonymizedDiag() {
@@ -638,14 +656,17 @@
       reason: (st && st.reason) || 'unknown',
       detailReason,
       bridgeRuleStatus,
+      bridgeSkipReason: d.bridgeSkipReason || null,
       permissions: {
         allUrls: !!permAll,
         siteGranted: !!permHere,
         webRequest: !!(bridgePermissions && bridgePermissions.hasWebReq),
+        webRequestRead: !!(bridgePermissions && (bridgePermissions.hasWebReqRead || bridgePermissions.hasWebReq)),
         bridgeOriginsGranted: bridgeCandidate && bridgeMatchedRule
           ? !!hasBridgePermsSync(bridgeMatchedRule.page, bridgeMatchedRule.cdn)
           : null,
       },
+      networkTrace: netDiagTrace || null,
       stats: (st && st.stats) || null,
     };
   }
@@ -757,6 +778,7 @@
       els.bridgeForgetBtn.hidden = !mr;
       els.bridgeEditBtn.hidden = !stable || !origin || AceSites.isExcluded(origin, settings.excludedSites) || AceSites.isExcluded(bridgeCandidate.cdn, settings.excludedSites);
     }
+    renderNetDiag(st);
     // обходить нечего: на странице ни один плеер не обрабатывается
     const noDsp =
       !!st &&
@@ -1002,6 +1024,53 @@
     });
   }
 
+  els.inspectNetBtn.addEventListener('click', async () => {
+    if (!tab || tab.id < 0 || !origin) return;
+    const hasWR = !!(bridgePermissions && (bridgePermissions.hasWebReqRead || bridgePermissions.hasWebReq));
+    const needOrigin = !permAll && !permHere;
+    const req = {};
+    if (!hasWR) req.permissions = ['webRequest'];
+    if (needOrigin) req.origins = [AceSites.patternFor(origin)];
+    const permPromise = !req.permissions && !req.origins
+      ? Promise.resolve(true)
+      : api.permissions.request(req);
+    els.inspectNetBtn.disabled = true;
+    els.inspectNetBtn.textContent = acT('inspectNetRunning');
+    try {
+      const granted = await permPromise;
+      if (!granted) {
+        flash(acT('permDenied'));
+        return;
+      }
+      await refreshBridgeState();
+      const start = await api.runtime.sendMessage({ type: 'ac-netdiag-start', tabId: tab.id, pageOrigin: origin }).catch(() => null);
+      if (!start || !start.ok) {
+        flash((start && start.error) || acT('permDenied'));
+        return;
+      }
+      netDiagTrace = start.trace || null;
+      await api.tabs.sendMessage(tab.id, { type: 'ac-netdiag-probe' }).catch(() => {});
+      for (const delay of [350, 900, 1800]) {
+        await new Promise(r => setTimeout(r, delay));
+        const stRes = await api.runtime.sendMessage({ type: 'ac-netdiag-status', tabId: tab.id }).catch(() => null);
+        if (stRes && stRes.ok && stRes.trace) {
+          netDiagTrace = stRes.trace;
+          renderNetDiag(bestFrame());
+          if (netDiagTrace.requestsCount >= 2 && netDiagTrace.chains.some(c => c.finalStatus > 0 || c.errored)) {
+            await api.runtime.sendMessage({ type: 'ac-netdiag-stop', tabId: tab.id }).catch(() => {});
+            break;
+          }
+        }
+      }
+    } catch (e) {
+      flash(String((e && e.message) || e));
+    } finally {
+      els.inspectNetBtn.disabled = false;
+      els.inspectNetBtn.textContent = acT('inspectNetBtn');
+      renderNetDiag(bestFrame());
+    }
+  });
+
   els.copyDiagBtn.addEventListener('click', async () => {
     try {
       const payload = buildAnonymizedDiag();
@@ -1121,6 +1190,10 @@
 
     permAll = await hasAllAccess();
     permHere = origin ? await hasAccess(origin) : false;
+    if (tab && tab.id >= 0) {
+      const nd = await api.runtime.sendMessage({ type: 'ac-netdiag-status', tabId: tab.id }).catch(() => null);
+      if (nd && nd.ok && nd.trace) netDiagTrace = nd.trace;
+    }
     renderControls();
     renderFrames();
     renderNotice();

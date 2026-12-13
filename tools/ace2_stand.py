@@ -126,6 +126,21 @@ class Stand(http.server.SimpleHTTPRequestHandler):
             self.allow_range = True
             self.send_file(f)
             return
+        if p.startswith('/cors-head405-no-acao/'):
+            media = (ROOT / 'media').resolve()
+            f = (media / p[len('/cors-head405-no-acao/'):]).resolve()
+            if media not in f.parents:
+                self.send_error(403)
+                return
+            if self.command == 'HEAD':
+                self.send_response(405)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
+            self.acao = True
+            self.allow_range = True
+            self.send_file(f)
+            return
         for prefix, acao, rng, extra in (
             ('/media/', False, False, []),
             ('/cors/', True, False, []),
@@ -166,8 +181,10 @@ def main():
             (HOST_A, PORT),
             handler(ROOT / 'site', {
                 '/redir/': f'http://{HOST_B}/media/',
+                '/redir-same/': f'http://{HOST_A}/media/',
                 '/redir-cors/': f'http://{HOST_B}/cors/',
                 '/redir-cors-no-head/': f'http://{HOST_B}/cors-no-head/',
+                '/redir-head405-getcors/': f'http://{HOST_B}/cors-head405-no-acao/',
                 '/redir-range/': f'http://{HOST_B}/range/',
             }),
         )

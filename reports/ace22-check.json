@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-13T18:51:36.368Z",
-  "version": "2.3.1",
+  "date": "2026-12-13T20:32:56.345Z",
+  "version": "2.3.2",
   "checks": [
     {
       "name": "0. isolation proven before play",
@@ -19,8 +19,8 @@
       "name": "0b. install 2.2.0: zero host/webRequest perms at install",
       "ok": true,
       "detail": {
-        "uuid": "8384f593-76d7-4728-8c05-2c6425e4b724",
-        "version": "2.3.1",
+        "uuid": "ab9a5e47-b931-4ca1-992d-d275c6cf7795",
+        "version": "2.3.2",
         "perms": [],
         "optional": [
           "*://*/*"
@@ -42,16 +42,16 @@
           "paused": false,
           "muted": false,
           "nativeMuted": true,
-          "t": 1.81,
+          "t": 1.67,
           "err": null,
           "crossOrigin": "anonymous",
           "src": "http://127.0.0.2/range/tone.mp4?m=1"
         },
         "rng1": {
-          "inRange": 19.96,
+          "inRange": 19.94,
           "outRange": 6.85,
-          "nLoud": 189,
-          "nQuiet": 147
+          "nLoud": 190,
+          "nQuiet": 161
         }
       }
     },
@@ -86,7 +86,7 @@
             "paused": false,
             "muted": false,
             "nativeMuted": false,
-            "t": 1.09,
+            "t": 1.08,
             "err": null,
             "crossOrigin": null,
             "src": "http://127.0.0.2/media/tone.mp4?other=1"
@@ -162,7 +162,7 @@
         "psSigned": {
           "status": "Ищу звук…",
           "bridgeHidden": true,
-          "bridgeLabel": "CORS-мост: 127.0.0.2/media/tone.mp4?other=1"
+          "bridgeLabel": "CORS-мост: 127.0.0.1/redir-range/tone.mp4?m=2"
         }
       }
     },
@@ -173,7 +173,7 @@
         "paused": false,
         "muted": false,
         "nativeMuted": false,
-        "t": 1.08,
+        "t": 1.1,
         "err": null,
         "crossOrigin": null,
         "src": "http://127.0.0.2/private/tone.mp4"
@@ -233,7 +233,7 @@
             "paused": false,
             "muted": false,
             "nativeMuted": false,
-            "t": 2.82,
+            "t": 2.69,
             "err": null,
             "crossOrigin": null,
             "src": "http://127.0.0.2/cache/tone.mp4?k=rev"

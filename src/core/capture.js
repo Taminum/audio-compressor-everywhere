@@ -641,42 +641,72 @@ function acProbeCorsHead(st, el, url) {
     else markNoCors();
   };
 
+  const acCorsGetRange = (initialCross, headRedirected, onDone) => {
+    fetch(url, { method: 'GET', mode: 'cors', credentials: 'omit', headers: { Range: 'bytes=0-0' } })
+      .then(gr => {
+        try { if (gr && gr.body) gr.body.cancel().catch(() => {}); } catch {}
+        const finalUrl = gr && gr.url ? gr.url : url;
+        const gCross = acIsCrossOriginHttp(finalUrl) || (initialCross && !gr?.url);
+        const redirected = !!(headRedirected || (gr && gr.redirected));
+        if (gr && gr.ok && gCross) {
+          onDone(true, { outcome: 'cors_ok', method: 'GET_RANGE', status: gr.status, ok: true, redirected, crossOrigin: true, crossOriginConfirmed: true, opaqueredirect: false });
+          return;
+        }
+        if (gr && gr.ok && !gCross) {
+          onDone(false, { outcome: 'same_origin_ok', method: 'GET_RANGE', status: gr.status, ok: false, redirected, crossOrigin: false, crossOriginConfirmed: true, opaqueredirect: false });
+          return;
+        }
+        onDone(false, { outcome: 'http_rejected', method: 'GET_RANGE', status: gr ? gr.status : 0, ok: false, redirected, crossOrigin: gCross, crossOriginConfirmed: true, opaqueredirect: false });
+      })
+      .catch(() => {
+        if (!acIsCrossOriginHttp(url)) {
+          // Проверка факта редиректа без раскрытия конечного origin/ACAO (opaque redirect)
+          fetch(url, { method: 'HEAD', mode: 'cors', redirect: 'manual', credentials: 'omit' })
+            .then(r2 => {
+              const opq = !!(r2 && r2.type === 'opaqueredirect');
+              onDone(false, {
+                outcome: opq ? 'redirect_unknown' : 'network_error',
+                method: 'HEAD+GET_RANGE',
+                status: r2 ? r2.status : 0,
+                ok: false,
+                redirected: opq || !!headRedirected,
+                crossOrigin: opq ? null : false,
+                crossOriginConfirmed: !opq,
+                opaqueredirect: opq,
+              });
+            })
+            .catch(() => {
+              onDone(false, { outcome: 'network_error', method: 'HEAD+GET_RANGE', status: 0, ok: false, redirected: !!headRedirected, crossOrigin: false, crossOriginConfirmed: false, opaqueredirect: false });
+            });
+          return;
+        }
+        onDone(false, { outcome: 'cors_rejected', method: 'HEAD+GET_RANGE', status: 0, ok: false, redirected: !!headRedirected, crossOrigin: true, crossOriginConfirmed: true, opaqueredirect: false });
+      });
+  };
+
   fetch(url, { method: 'HEAD', mode: 'cors', credentials: 'omit' })
     .then(res => {
-      const isCross = acIsCrossOriginHttp(url) || !!(res && (res.redirected || acIsCrossOriginHttp(res.url)));
+      const finalUrl = res && res.url ? res.url : url;
+      const isCross = acIsCrossOriginHttp(finalUrl);
+      const redirected = !!(res && res.redirected);
       if (res && res.ok && isCross) {
-        finalizeProbe(true, { method: 'HEAD', status: res.status, ok: true, redirected: !!res.redirected, crossOrigin: true, opaqueredirect: false });
+        finalizeProbe(true, { outcome: 'cors_ok', method: 'HEAD', status: res.status, ok: true, redirected, crossOrigin: true, crossOriginConfirmed: true, opaqueredirect: false });
+        return;
+      }
+      if (res && res.ok && !isCross) {
+        finalizeProbe(false, { outcome: 'same_origin_ok', method: 'HEAD', status: res.status, ok: false, redirected, crossOrigin: false, crossOriginConfirmed: true, opaqueredirect: false });
         return;
       }
       // Ряд динамических медиа-скриптов (включая ?file=...) запрещает HEAD (400/403/405/501) при работающем Range GET
-      if (res && isCross && (res.status === 400 || res.status === 403 || res.status === 405 || res.status === 501)) {
-        return fetch(url, { method: 'GET', mode: 'cors', credentials: 'omit', headers: { Range: 'bytes=0-0' } })
-          .then(gr => {
-            try { if (gr && gr.body) gr.body.cancel().catch(() => {}); } catch {}
-            const gCross = isCross || !!(gr && (gr.redirected || acIsCrossOriginHttp(gr.url)));
-            const gOk = !!(gr && gr.ok && gCross);
-            finalizeProbe(gOk, { method: 'GET_RANGE', status: gr ? gr.status : 0, ok: gOk, redirected: !!(gr && gr.redirected) || !!res.redirected, crossOrigin: gCross, opaqueredirect: false });
-          })
-          .catch(() => {
-            finalizeProbe(false, { method: 'GET_RANGE', status: 0, ok: false, redirected: !!res.redirected, crossOrigin: isCross, opaqueredirect: false });
-          });
-      }
-      finalizeProbe(false, { method: 'HEAD', status: res ? res.status : 0, ok: false, redirected: !!(res && res.redirected), crossOrigin: isCross, opaqueredirect: false });
-    })
-    .catch(() => {
-      if (!acIsCrossOriginHttp(url)) {
-        // Проверка факта скрытого редиректа со своего origin на внешний хост без ACAO
-        fetch(url, { method: 'HEAD', mode: 'cors', redirect: 'manual', credentials: 'omit' })
-          .then(r2 => {
-            const opq = !!(r2 && r2.type === 'opaqueredirect');
-            finalizeProbe(false, { method: 'HEAD', status: r2 ? r2.status : 0, ok: false, redirected: opq, crossOrigin: opq, opaqueredirect: opq });
-          })
-          .catch(() => {
-            finalizeProbe(false, { method: 'HEAD', status: 0, ok: false, redirected: false, crossOrigin: false, opaqueredirect: false });
-          });
+      if (res && (res.status === 400 || res.status === 403 || res.status === 405 || res.status === 501)) {
+        acCorsGetRange(isCross, redirected, finalizeProbe);
         return;
       }
-      finalizeProbe(false, { method: 'HEAD', status: 0, ok: false, redirected: false, crossOrigin: true, opaqueredirect: false });
+      finalizeProbe(false, { outcome: 'http_rejected', method: 'HEAD', status: res ? res.status : 0, ok: false, redirected, crossOrigin: isCross, crossOriginConfirmed: true, opaqueredirect: false });
+    })
+    .catch(() => {
+      // HEAD мог упасть из-за отсутствия ACAO на 405/403 ответах HEAD или сброса HEAD сервером — проверяем Range GET
+      acCorsGetRange(acIsCrossOriginHttp(url), false, finalizeProbe);
     });
 }
 
@@ -1465,15 +1495,19 @@ function acPushStatus() {
   const probeRaw = dUrl ? acCorsProbeMeta.get(dUrl) : null;
   const probe = probeRaw
     ? {
+        outcome: probeRaw.outcome || null,
         method: probeRaw.method || 'HEAD',
         status: Number(probeRaw.status) || 0,
         ok: !!probeRaw.ok,
         redirected: !!probeRaw.redirected,
+        crossOriginConfirmed: !!probeRaw.crossOriginConfirmed,
         opaqueredirect: !!probeRaw.opaqueredirect,
       }
     : null;
-  if (probeRaw && (probeRaw.crossOrigin || probeRaw.redirected || probeRaw.opaqueredirect)) {
-    originRelation = 'cross-origin';
+  if (probeRaw) {
+    if (probeRaw.crossOrigin === true) originRelation = 'cross-origin';
+    else if (probeRaw.opaqueredirect) originRelation = 'unknown_after_redirect';
+    else if (probeRaw.crossOriginConfirmed && probeRaw.crossOrigin === false) originRelation = 'same-origin';
   }
   const rrDiag = dUrl ? acResolveBridgeRule(dUrl) : null;
   let bridgeRuleStatus = 'none';
@@ -1491,6 +1525,15 @@ function acPushStatus() {
     bridgeRuleStatus = 'outside_scope';
   }
 
+  let bridgeSkipReason = 'none';
+  if (sourceKind !== 'http') bridgeSkipReason = 'non_http_source';
+  else if (originRelation === 'same-origin') bridgeSkipReason = 'same_origin_url';
+  else if (originRelation === 'unknown_after_redirect') bridgeSkipReason = 'opaque_redirect_unknown_target';
+  else if (dUrl && !acEligibleBridgeCdn(dUrl)) bridgeSkipReason = 'excluded_or_private_target';
+  else if (dUrl && acHasSignedQuery(dUrl)) bridgeSkipReason = 'signed_query_blocked';
+  else if (hasQuery) bridgeSkipReason = 'query_session_only';
+  else bridgeSkipReason = 'eligible';
+
   let detailReason = null;
   if (reason === 'block' || reason === 'excluded') detailReason = 'excluded_or_drm';
   else if (reason === 'probing') detailReason = 'waiting_signal';
@@ -1501,7 +1544,9 @@ function acPushStatus() {
     if (dUrl && acAutoCorsFailedUrls.has(dUrl)) detailReason = 'auto_cors_failed';
     else if (bridgeRuleStatus === 'blocked') detailReason = 'rule_blocked';
     else if (bridgeRuleStatus === 'outside_scope') detailReason = 'outside_rule';
-    else if (probe && (probe.opaqueredirect || (probe.redirected && !probe.ok))) detailReason = 'redirect_cross_origin';
+    else if (probe && (probe.outcome === 'redirect_unknown' || probe.opaqueredirect)) detailReason = 'redirect_cors_unconfirmed';
+    else if (probe && probe.outcome === 'same_origin_ok') detailReason = 'same_origin_no_signal';
+    else if (probe && probe.redirected && !probe.ok && probe.crossOriginConfirmed) detailReason = 'redirect_cross_origin';
     else if (!probe || !probe.ok) detailReason = 'cors_unconfirmed';
     else detailReason = 'waiting_signal';
   }
@@ -1519,6 +1564,7 @@ function acPushStatus() {
     reason,
     detailReason,
     bridgeRuleStatus,
+    bridgeSkipReason,
     stats: { ...acStats },
   };
 
@@ -1607,4 +1653,50 @@ function acNoteMessage() {
 function acSetSettings(raw) {
   s = acNormalizeSettings(raw);
   acApplySettings();
+}
+
+/* Явная read-only диагностика по клику пользователя: по одному легкому запросу
+ * HEAD и GET Range: bytes=0-0 (credentials: 'omit') без перезагрузки плеера. */
+function acNetDiagProbe() {
+  if (!acArmed || !acAllowed) return;
+  let targetEl = null;
+  let targetUrl = null;
+  for (const el of acAllKnownMedia()) {
+    const u = acMediaHttpUrl(el);
+    if (!u) continue;
+    targetEl = el;
+    targetUrl = u;
+    if (acPlaying(el)) break;
+  }
+  if (!targetUrl || !targetEl) return;
+  acCorsProbeCache.delete(targetUrl);
+  fetch(targetUrl, { method: 'HEAD', mode: 'cors', credentials: 'omit' }).catch(() => {});
+  setTimeout(() => {
+    fetch(targetUrl, { method: 'GET', mode: 'cors', credentials: 'omit', headers: { Range: 'bytes=0-0' } })
+      .then(gr => {
+        try { if (gr && gr.body) gr.body.cancel().catch(() => {}); } catch {}
+        const finalUrl = gr && gr.url ? gr.url : targetUrl;
+        const gCross = acIsCrossOriginHttp(finalUrl);
+        if (gr && gr.ok && gCross && !targetEl.hasAttribute('crossorigin')) {
+          acCorsProbeCache.set(targetUrl, 'ok');
+          acCorsProbeMeta.set(targetUrl, {
+            outcome: 'cors_ok',
+            method: 'GET_RANGE',
+            status: gr.status,
+            ok: true,
+            redirected: !!gr.redirected,
+            crossOrigin: true,
+            crossOriginConfirmed: true,
+            opaqueredirect: false,
+          });
+          if (acAutoCorsHere() && !acCorsFailedUrls.has(targetUrl)) {
+            acCorsReloadElement(targetEl, targetUrl, 'auto');
+          } else {
+            acSetVerdict(targetEl, 'corsavailable');
+          }
+          acPushStatus();
+        }
+      })
+      .catch(() => {});
+  }, 40);
 }

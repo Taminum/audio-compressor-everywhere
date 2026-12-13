@@ -191,6 +191,9 @@
         sendResponse({ ok: true });
       });
       return true;
+    } else if (msg.type === 'ac-netdiag-probe') {
+      if (armed) toEngine({ type: 'netdiag-probe' });
+      sendResponse({ ok: true, armed });
     } else if (msg.type === 'ac-recheck') {
       // background: изменились согласие или разрешения — перепроверить и доставить настройки
       check().then(() => sendResponse({ ok: true }));

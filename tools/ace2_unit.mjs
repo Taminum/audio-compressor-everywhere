@@ -111,7 +111,7 @@ if (fs.existsSync(path.join(dist, 'manifest.json'))) {
   const workingEn = i18nMod.acT('working', { n: 1, f: i18nMod.acT('playerForms') });
   const workingEn2 = i18nMod.acT('working', { n: 2, f: i18nMod.acT('playerForms') });
   check('EN working pluralization has no Russian words', workingEn === 'Working: 1 player' && workingEn2 === 'Working: 2 players' && !/[а-яё]/i.test(workingEn), { workingEn, workingEn2 });
-  check('EN unexcludeBtn unified and detail keys present', i18nMod.AC_I18N.en.unexcludeBtn === 'Remove exclusion' && typeof i18nMod.AC_I18N.en.detailAutoFailed === 'string' && typeof i18nMod.AC_I18N.en.detailRedirectNoCors === 'string' && typeof i18nMod.AC_I18N.en.copyDiagBtn === 'string' && fs.existsSync(dist));
+  check('EN unexcludeBtn unified and detail keys present', i18nMod.AC_I18N.en.unexcludeBtn === 'Remove exclusion' && typeof i18nMod.AC_I18N.en.detailAutoFailed === 'string' && typeof i18nMod.AC_I18N.en.detailRedirectCorsUnconfirmed === 'string' && /Redirect detected — CORS unconfirmed/.test(i18nMod.AC_I18N.en.detailRedirectCorsUnconfirmed) && typeof i18nMod.AC_I18N.en.copyDiagBtn === 'string' && typeof i18nMod.AC_I18N.en.inspectNetBtn === 'string' && fs.existsSync(dist));
 } else {
   check('build exists (run python build.py first)', false);
 }
