@@ -21,6 +21,7 @@ const DEFAULTS = {
   mode: null,
   lastMode: 'allowlist',
   excludedSites: null,
+  autoCorsGlobal: false,
   autoCorsSites: [],
   preset: 'ffz',
   threshold: -50,
@@ -553,6 +554,11 @@ function changeConsent(op, payload) {
         await api.storage.sync.set({ autoCorsSites: next });
         return { ok: true, autoCorsSites: next };
       }
+      if (op === 'autoCorsGlobal') {
+        const enabled = !!(payload && payload.enabled);
+        await api.storage.sync.set({ autoCorsGlobal: enabled });
+        return { ok: true, autoCorsGlobal: enabled };
+      }
       if (op === 'bridgeAdd') {
         const pers = payload && payload.persistence === 'local' ? 'local' : 'session';
         const cand = AceSites.normalizeBridgeRule(payload, st.excludedSites, pers);
@@ -815,8 +821,8 @@ api.tabs.onRemoved.addListener(tabId => {
 /* --- изменения --- */
 
 api.storage.onChanged.addListener((ch, area) => {
-  if (area === 'sync' && (ch.allowedSites || ch.mode || ch.excludedSites || ch.enabled)) {
-    if (ch.mode || ch.excludedSites || ch.enabled) recheckAll();
+  if (area === 'sync' && (ch.allowedSites || ch.mode || ch.excludedSites || ch.enabled || ch.autoCorsGlobal || ch.autoCorsSites)) {
+    if (ch.mode || ch.excludedSites || ch.enabled || ch.autoCorsGlobal || ch.autoCorsSites) recheckAll();
     else sync();
   }
 });

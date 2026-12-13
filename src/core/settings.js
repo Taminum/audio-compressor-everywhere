@@ -45,6 +45,7 @@ const AC_DEFAULTS = {
   mode: 'allowlist',
   lastMode: 'allowlist',
   excludedSites: null,
+  autoCorsGlobal: false,
   autoCorsSites: [],
   // 2.2: экспериментальный CORS-мост (только явно согласованные точные ресурсы { page, cdn, url })
   corsBridgeRules: [],
@@ -161,6 +162,7 @@ function acNormalizeSettings(raw) {
   if (Array.isArray(src.excludedSites)) {
     s.excludedSites = src.excludedSites.filter(x => typeof x === 'string' && x).map(x => x.toLowerCase());
   }
+  s.autoCorsGlobal = src.autoCorsGlobal === true;
   if (Array.isArray(src.autoCorsSites)) {
     const seenCors = new Set();
     for (const x of src.autoCorsSites) {

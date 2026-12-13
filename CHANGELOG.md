@@ -4,6 +4,46 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.3.1] — 2026-12-13 (Firefox)
+
+### Added
+- **General → Automatic compatibility (`autoCorsGlobal`, `false` by default):**
+  - When enabled on allowed sites (including Global mode), automatically performs a
+    single `acCorsReloadElement` when `HEAD` or `GET Range: bytes=0-0` confirms CORS
+    support, without requiring manual popup `Reload` clicks.
+  - Preserves per-site `autoCorsSites` toggles, playback position, `playbackRate`,
+    `volume`, `muted`, and playing state across reload; keeps manual `Reload` as
+    fallback and cleanly preserves existing settings on upgrade.
+- **Pre-load dynamic `<source>` detection & `HEAD` → `GET Range` fallback:**
+  - `HTMLMediaElement.prototype.play()` now triggers `acPrepAutoCors(this, null)`
+    before `AC_ORIG_PLAY` so DOM-inserted `<video><source>` players are caught
+    before load; `acProbeCorsHead` falls back from `HEAD` `400/403/405/501` to a
+    credential-less `GET` with `Range: bytes=0-0` + `body.cancel()`, and detects
+    opaque cross-origin redirects on same-origin URLs (`redirect: 'manual'`).
+- **Anonymized diagnostics export & granular status reasons:**
+  - Added **More → Copy diagnostics** in the popup and **Copy anonymized JSON**
+    in Options → Diagnostics (`sourceKind`, `originRelation`, `hasQuery`, `probe`,
+    `captureStreamReady`, `frameType`, `permissions`, `bridgeRuleStatus`,
+    `detailReason`, `stats`) with zero hostnames, URLs, paths, query values, full
+    headers, titles, cookies, or IDs.
+  - Added specific `nosignal` causes (`detailAutoFailed`, `detailRedirectNoCors`,
+    `detailCorsUnconfirmed`, `detailOutsideRule`, `detailRuleBlocked`,
+    `detailMissingPerms`) and optional Options CORS rule editor prefill (`CORS rule…`)
+    only for valid 2.3.0 public URLs without auto-granting permissions.
+
+### Fixed
+- Fixed mixed Russian/English string in English mode (`Working: 1 плеер` →
+  `Working: 1 player`) via localized `playerForms` in `src/core/i18n.js`.
+- Unified Global-mode site exclusion toggle wording in English (`Remove exclusion`
+  instead of `Allow site`) and updated outdated bottom `hint` copy.
+- Eliminated startup `"No data"` delay in popup by sending immediate `ac-live` state
+  on `ac-ping` from `src/relay.js`.
+
+### Verification & report
+- All neutral `mock-cubeb` test suites pass (`ace2_unit.mjs`, `ace21_check.mjs`
+  19/19, `ace22_check.mjs` 14/14, `ace23_check.mjs` 17/17, `ace231_check.mjs` 12/12)
+  plus `web-ext lint` (0 errors/warnings).
+
 ## [2.3.0] — 2026-12-13 (Firefox)
 
 ### Added

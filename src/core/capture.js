@@ -88,7 +88,10 @@ function acSiteBlocked() {
 }
 
 const acActiveHere = () => !!s && s.enabled && !acSiteBlocked();
-const acAutoCorsHere = () => !!(s && Array.isArray(s.autoCorsSites) && s.autoCorsSites.includes(location.origin));
+const acAutoCorsHere = () => !!(s && (s.autoCorsGlobal === true || (Array.isArray(s.autoCorsSites) && s.autoCorsSites.includes(location.origin))));
+const acAutoCorsAttempted = new WeakMap(); // el → key (одна автоматическая попытка на поколение источника)
+const acAutoCorsFailedUrls = new Set(); // url, где авто/ручной GET+crossorigin упал
+const acCorsProbeMeta = new Map(); // url → { method, status, ok, redirected, crossOrigin, opaqueredirect }
 
 const AC_SENSITIVE_PATH = new Set([
   'token', 'auth', 'sig', 'signature', 'hmac', 'session', 'private',
@@ -440,8 +443,15 @@ function acMaybeAttach(el) {
     return;
   }
   const urlNow = acMediaHttpUrl(el);
-  if (urlNow && !el.hasAttribute('crossorigin') && !acCorsFailedUrls.has(urlNow) && !acCorsReloading.has(el) && acBridgeRuleForUrl(urlNow)) {
-    if (acCorsReloadElement(el, urlNow)) return;
+  if (urlNow && !el.hasAttribute('crossorigin') && !acCorsFailedUrls.has(urlNow) && !acCorsReloading.has(el)) {
+    const keyNow = acSrcKey(el);
+    const metaNow = acCorsProbeMeta.get(urlNow);
+    const autoReady = acAutoCorsHere() && acAutoCorsAttempted.get(el) !== keyNow && metaNow && metaNow.ok && metaNow.crossOrigin;
+    if (acBridgeRuleForUrl(urlNow)) {
+      if (acCorsReloadElement(el, urlNow, 'bridge')) return;
+    } else if (autoReady) {
+      if (acCorsReloadElement(el, urlNow, 'auto')) return;
+    }
   }
 
   let stream = acStreams.get(el);
@@ -580,7 +590,7 @@ function acProbeCorsHead(st, el, url) {
   const bridgeRule = acBridgeRuleForUrl(url);
   if (bridgeRule) {
     if (!st.dead && st.el === el && acMediaHttpUrl(el) === url && !el.hasAttribute('crossorigin')) {
-      if (!acCorsReloadElement(el, url)) {
+      if (!acCorsReloadElement(el, url, 'bridge')) {
         st.corsAvailable = true;
         acPushStatus();
       }
@@ -588,12 +598,17 @@ function acProbeCorsHead(st, el, url) {
     return;
   }
   const checkMark = () => {
-    if (!st.dead && st.el === el && acMediaHttpUrl(el) === url && !el.hasAttribute('crossorigin')) {
+    const curKey = acSrcKey(el);
+    if (acMediaHttpUrl(el) !== url || el.hasAttribute('crossorigin')) return;
+    if (acAutoCorsHere() && !acCorsFailedUrls.has(url) && acAutoCorsAttempted.get(el) !== curKey) {
+      if (acCorsReloadElement(el, url, 'auto')) return;
+    }
+    if (!st.dead && st.el === el) {
       st.corsAvailable = true;
       acPushStatus();
-    } else if (st.dead && acPlaying(el) && acMediaHttpUrl(el) === url && !el.hasAttribute('crossorigin')) {
+    } else if (st.dead && acPlaying(el)) {
       const v = acVerdict.get(el);
-      if (v && v.key === acSrcKey(el) && v.why === 'nosignal') {
+      if (v && v.key === curKey && v.why === 'nosignal') {
         acSetVerdict(el, 'corsavailable');
         acPushStatus();
       }
@@ -617,17 +632,51 @@ function acProbeCorsHead(st, el, url) {
   }
   if (cached === 'pending') return;
   acCorsProbeCache.set(url, 'pending');
+
+  const finalizeProbe = (ok, meta) => {
+    acCorsProbeMeta.set(url, meta);
+    acCorsProbeCache.set(url, ok ? 'ok' : 'fail');
+    acPushStatus();
+    if (ok) checkMark();
+    else markNoCors();
+  };
+
   fetch(url, { method: 'HEAD', mode: 'cors', credentials: 'omit' })
     .then(res => {
       const isCross = acIsCrossOriginHttp(url) || !!(res && (res.redirected || acIsCrossOriginHttp(res.url)));
-      const ok = !!(res && res.ok && isCross);
-      acCorsProbeCache.set(url, ok ? 'ok' : 'fail');
-      if (ok) checkMark();
-      else markNoCors();
+      if (res && res.ok && isCross) {
+        finalizeProbe(true, { method: 'HEAD', status: res.status, ok: true, redirected: !!res.redirected, crossOrigin: true, opaqueredirect: false });
+        return;
+      }
+      // Ряд динамических медиа-скриптов (включая ?file=...) запрещает HEAD (400/403/405/501) при работающем Range GET
+      if (res && isCross && (res.status === 400 || res.status === 403 || res.status === 405 || res.status === 501)) {
+        return fetch(url, { method: 'GET', mode: 'cors', credentials: 'omit', headers: { Range: 'bytes=0-0' } })
+          .then(gr => {
+            try { if (gr && gr.body) gr.body.cancel().catch(() => {}); } catch {}
+            const gCross = isCross || !!(gr && (gr.redirected || acIsCrossOriginHttp(gr.url)));
+            const gOk = !!(gr && gr.ok && gCross);
+            finalizeProbe(gOk, { method: 'GET_RANGE', status: gr ? gr.status : 0, ok: gOk, redirected: !!(gr && gr.redirected) || !!res.redirected, crossOrigin: gCross, opaqueredirect: false });
+          })
+          .catch(() => {
+            finalizeProbe(false, { method: 'GET_RANGE', status: 0, ok: false, redirected: !!res.redirected, crossOrigin: isCross, opaqueredirect: false });
+          });
+      }
+      finalizeProbe(false, { method: 'HEAD', status: res ? res.status : 0, ok: false, redirected: !!(res && res.redirected), crossOrigin: isCross, opaqueredirect: false });
     })
     .catch(() => {
-      acCorsProbeCache.set(url, 'fail');
-      markNoCors();
+      if (!acIsCrossOriginHttp(url)) {
+        // Проверка факта скрытого редиректа со своего origin на внешний хост без ACAO
+        fetch(url, { method: 'HEAD', mode: 'cors', redirect: 'manual', credentials: 'omit' })
+          .then(r2 => {
+            const opq = !!(r2 && r2.type === 'opaqueredirect');
+            finalizeProbe(false, { method: 'HEAD', status: r2 ? r2.status : 0, ok: false, redirected: opq, crossOrigin: opq, opaqueredirect: opq });
+          })
+          .catch(() => {
+            finalizeProbe(false, { method: 'HEAD', status: 0, ok: false, redirected: false, crossOrigin: false, opaqueredirect: false });
+          });
+        return;
+      }
+      finalizeProbe(false, { method: 'HEAD', status: 0, ok: false, redirected: false, crossOrigin: true, opaqueredirect: false });
     });
 }
 
@@ -793,6 +842,7 @@ function acRestoreElState(el, saved) {
   try {
     el.volume = saved.volume;
     el.muted = saved.muted;
+    if (Number.isFinite(saved.playbackRate) && saved.playbackRate > 0) el.playbackRate = saved.playbackRate;
   } catch {}
   if (saved.time > 0) {
     try {
@@ -809,16 +859,25 @@ function acRestoreElState(el, saved) {
 function acRevertCorsElement(el, saved) {
   acCorsReloading.delete(el);
   acCorsFailedUrls.add(saved.url);
+  acAutoCorsFailedUrls.add(saved.url);
+  acBridgeOwnedCors.delete(el);
+  acAceOwnedCors.delete(el);
   try {
     if (saved.hadAttr && saved.prevAttr !== null) el.setAttribute('crossorigin', saved.prevAttr);
     else el.removeAttribute('crossorigin');
   } catch {}
-  const onMeta = () => acRestoreElState(el, saved);
+  if (saved.key && acSrcKey(el) !== saved.key) {
+    acPushStatus();
+    return;
+  }
+  const onMeta = () => {
+    if (!saved.key || acSrcKey(el) === saved.key) acRestoreElState(el, saved);
+  };
   el.addEventListener('loadedmetadata', onMeta, { once: true });
   acSetVerdict(el, 'nosignal');
   acPushStatus();
   try {
-    el.load();
+    AC_ORIG_LOAD.call(el);
   } catch {}
 }
 
@@ -828,13 +887,19 @@ function acAttachCorsReloadGuards(el, saved) {
     el.removeEventListener('playing', onPlay);
     el.removeEventListener('error', onErr);
   };
+  const stale = () => !!(saved.key && acSrcKey(el) !== saved.key);
   const onMeta = () => {
+    if (stale()) {
+      clean();
+      acCorsReloading.delete(el);
+      return;
+    }
     acRestoreElState(el, saved);
   };
   const onPlay = () => {
     clean();
     acCorsReloading.delete(el);
-    acMaybeAttach(el);
+    if (!stale()) acMaybeAttach(el);
   };
   const onErr = () => {
     clean();
@@ -845,16 +910,24 @@ function acAttachCorsReloadGuards(el, saved) {
   el.addEventListener('error', onErr, { once: true });
 }
 
-function acCorsReloadElement(el, explicitUrl) {
+function acCorsReloadElement(el, explicitUrl, mode) {
   if (!acArmed || !acAllowed) return false;
   const url = explicitUrl || acMediaHttpUrl(el);
-  if (!url || acCorsFailedUrls.has(url) || acCorsReloading.has(el)) return false;
+  if (!url || acCorsReloading.has(el)) return false;
+  if (mode !== 'manual' && acCorsFailedUrls.has(url)) return false;
+  const key = acSrcKey(el);
+  if (mode === 'auto') {
+    if (acAutoCorsAttempted.get(el) === key) return false;
+    acAutoCorsAttempted.set(el, key);
+  }
   const saved = {
     url,
+    key,
     time: Number.isFinite(el.currentTime) ? el.currentTime : 0,
     wasPlaying: !el.paused && !el.ended,
     volume: el.volume,
     muted: el.muted,
+    playbackRate: el.playbackRate,
     hadAttr: el.hasAttribute('crossorigin'),
     prevAttr: el.getAttribute('crossorigin'),
   };
@@ -908,7 +981,7 @@ function acCorsReload() {
     }
   }
   for (const el of candidates) {
-    if (acCorsReloadElement(el)) triggered = true;
+    if (acCorsReloadElement(el, null, 'manual')) triggered = true;
   }
   acPushStatus();
   return triggered;
@@ -1039,7 +1112,9 @@ function acApplyAutoCorsGuard(el, url) {
     acAutoCorsPlayWanted.delete(el);
     if (!taggedUrl) return;
     acCorsFailedUrls.add(taggedUrl);
+    acAutoCorsFailedUrls.add(taggedUrl);
     acAceOwnedCors.delete(el);
+    acBridgeOwnedCors.delete(el);
     try {
       el.removeAttribute('crossorigin');
       if (resume) {
@@ -1071,12 +1146,18 @@ function acPrepAutoCors(el, rawUrl) {
 }
 
 function acSyncHooks() {
+  const autoCorsCheck = () => acArmed && (acAutoCorsHere() || acHasActiveAllowBridgeHere());
   const wantPlay = acArmed && !acLegacy;
   if (wantPlay && !acPlayHooked) {
     acPlayHooked = true;
     AC_MEDIA_PROTO.play = function () {
-      if (acArmed && !acAbBypass && !acLegacy && this instanceof HTMLMediaElement && acAutoCorsTagged.has(this)) {
-        acAutoCorsPlayWanted.add(this);
+      if (acArmed && !acAbBypass && !acLegacy && this instanceof HTMLMediaElement) {
+        if (autoCorsCheck() && !this.hasAttribute('crossorigin')) {
+          acPrepAutoCors(this, null);
+        }
+        if (acAutoCorsTagged.has(this)) {
+          acAutoCorsPlayWanted.add(this);
+        }
       }
       const res = AC_ORIG_PLAY.apply(this, arguments);
       if (acArmed && !acAbBypass && !acLegacy && this instanceof HTMLMediaElement) {
@@ -1094,7 +1175,6 @@ function acSyncHooks() {
   }
 
   const wantAutoCors = acArmed && !acLegacy && (acAutoCorsHere() || acHasActiveAllowBridgeHere());
-  const autoCorsCheck = () => acArmed && (acAutoCorsHere() || acHasActiveAllowBridgeHere());
   if (wantAutoCors && !acAutoCorsHooked) {
     acAutoCorsHooked = true;
     if (AC_SRC_DESC && AC_SRC_DESC.set) {
@@ -1225,6 +1305,17 @@ function acApplySettings() {
   if (want && !acArmed) acArm();
   else if (!want && acArmed) acDisarm();
   else if (want) {
+    if (acAutoCorsHere()) {
+      for (const el of acAllKnownMedia()) {
+        const v = acVerdict.get(el);
+        const key = acSrcKey(el);
+        if (v && v.key === key && (v.why === 'corsavailable' || v.why === 'nosignal')) {
+          const url = acMediaHttpUrl(el);
+          const meta = url ? acCorsProbeMeta.get(url) : null;
+          if (meta && meta.ok && meta.crossOrigin && acAutoCorsAttempted.get(el) !== key) acVerdict.delete(el);
+        }
+      }
+    }
     acSyncHooks();
     acScanPlaying();
   }
@@ -1276,6 +1367,8 @@ function acPushStatus() {
   let conflict = 0;
   let unsupported = 0;
   let media = 0;
+  let diagEl = null;
+  let diagPriority = -1;
   const noCorsMap = new Map();
   const bridgedMap = new Map();
   try {
@@ -1283,6 +1376,12 @@ function acPushStatus() {
       media++;
       const playing = acPlaying(el);
       const key = acSrcKey(el);
+      const stForEl = acStates.get(el);
+      const prio = stForEl && stForEl.phase === 'active' ? 4 : playing ? 3 : stForEl ? 2 : 1;
+      if (prio > diagPriority) {
+        diagPriority = prio;
+        diagEl = el;
+      }
       const nc = acNoCorsOrigins.get(el);
       if (playing && nc && nc.key === key && nc.url && !acBridgeRuleForUrl(nc.url)) {
         const rr = acResolveBridgeRule(nc.url);
@@ -1338,8 +1437,95 @@ function acPushStatus() {
                         : unsupported
                           ? 'unsupported'
                           : 'idle';
+
+  // Обезличенные технические метаданные (без хостов, URL, путей, query и заголовков)
+  const dUrl = diagEl ? acMediaHttpUrl(diagEl) : null;
+  let sourceKind = 'none';
+  let hasQuery = false;
+  let originRelation = 'unknown';
+  if (diagEl) {
+    if (diagEl.srcObject) {
+      sourceKind = 'srcObject';
+      originRelation = 'same-origin';
+    } else {
+      const rawSrc = String(diagEl.currentSrc || diagEl.getAttribute('src') || '');
+      if (rawSrc.startsWith('blob:')) {
+        sourceKind = 'blob_mse';
+        originRelation = 'same-origin';
+      } else if (dUrl) {
+        sourceKind = 'http';
+        try {
+          const parsed = new URL(dUrl);
+          hasQuery = parsed.search.length > 1;
+        } catch {}
+        originRelation = acIsCrossOriginHttp(dUrl) ? 'cross-origin' : 'same-origin';
+      }
+    }
+  }
+  const probeRaw = dUrl ? acCorsProbeMeta.get(dUrl) : null;
+  const probe = probeRaw
+    ? {
+        method: probeRaw.method || 'HEAD',
+        status: Number(probeRaw.status) || 0,
+        ok: !!probeRaw.ok,
+        redirected: !!probeRaw.redirected,
+        opaqueredirect: !!probeRaw.opaqueredirect,
+      }
+    : null;
+  if (probeRaw && (probeRaw.crossOrigin || probeRaw.redirected || probeRaw.opaqueredirect)) {
+    originRelation = 'cross-origin';
+  }
+  const rrDiag = dUrl ? acResolveBridgeRule(dUrl) : null;
+  let bridgeRuleStatus = 'none';
+  if (rrDiag) {
+    if (rrDiag.action === 'block') bridgeRuleStatus = 'blocked';
+    else if (rrDiag.action === 'allow') {
+      bridgeRuleStatus =
+        rrDiag.scope === 'collection'
+          ? 'active_collection'
+          : rrDiag.persistence === 'local'
+            ? 'active_local'
+            : 'active_session';
+    }
+  } else if (acHasActiveAllowBridgeHere() && originRelation === 'cross-origin') {
+    bridgeRuleStatus = 'outside_scope';
+  }
+
+  let detailReason = null;
+  if (reason === 'block' || reason === 'excluded') detailReason = 'excluded_or_drm';
+  else if (reason === 'probing') detailReason = 'waiting_signal';
+  else if (reason === 'corsavailable') detailReason = 'cors_available';
+  else if (reason === 'conflict') detailReason = 'conflict';
+  else if (reason === 'unsupported') detailReason = 'unsupported';
+  else if (reason === 'nosignal') {
+    if (dUrl && acAutoCorsFailedUrls.has(dUrl)) detailReason = 'auto_cors_failed';
+    else if (bridgeRuleStatus === 'blocked') detailReason = 'rule_blocked';
+    else if (bridgeRuleStatus === 'outside_scope') detailReason = 'outside_rule';
+    else if (probe && (probe.opaqueredirect || (probe.redirected && !probe.ok))) detailReason = 'redirect_cross_origin';
+    else if (!probe || !probe.ok) detailReason = 'cors_unconfirmed';
+    else detailReason = 'waiting_signal';
+  }
+
+  const hasCrossOriginAttr = diagEl && diagEl.hasAttribute('crossorigin') ? diagEl.getAttribute('crossorigin') : null;
+  const diag = {
+    frameType: window === window.top ? 'top' : 'iframe',
+    autoCompat: !s ? 'off' : s.autoCorsGlobal ? 'global' : acAutoCorsHere() ? 'site' : 'off',
+    captureStreamReady: typeof HTMLMediaElement !== 'undefined' && typeof HTMLMediaElement.prototype.captureStream === 'function',
+    sourceKind,
+    originRelation,
+    hasQuery,
+    hasCrossOriginAttr,
+    probe,
+    reason,
+    detailReason,
+    bridgeRuleStatus,
+    stats: { ...acStats },
+  };
+
   acLastStatus = {
     reason,
+    detailReason,
+    diag,
     legacy: acLegacy,
     media,
     noCorsResources: [...noCorsMap.values()],

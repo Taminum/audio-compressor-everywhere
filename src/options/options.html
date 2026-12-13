@@ -41,6 +41,15 @@
     <p class="sub" data-i18n="modeGlobalHint"></p>
     <p class="err" id="modeError" hidden></p>
 
+    <div class="row">
+      <span data-i18n="autoCorsGlobalLabel"></span>
+      <label class="switch" data-i18n-title="autoCorsGlobalLabel">
+        <input type="checkbox" id="autoCorsGlobalSw">
+        <span></span>
+      </label>
+    </div>
+    <p class="sub" data-i18n="autoCorsGlobalHint"></p>
+
     <div class="grid-2">
       <div>
         <label class="lbl" for="optLangSel" data-i18n="langLbl"></label>
@@ -207,6 +216,7 @@
     <div class="modes">
       <button type="button" class="mini" id="diagRefreshBtn" data-i18n="optDiagRefresh"></button>
       <button type="button" class="mini" id="diagCopyBtn" data-i18n="diagCopy"></button>
+      <button type="button" class="mini" id="diagCopyAnonBtn" data-i18n="optDiagCopyAnon"></button>
     </div>
     <pre class="diag-pre" id="diagPre"></pre>
   </section>

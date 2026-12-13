@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-13T16:55:00.661Z",
-  "version": "2.3.0",
+  "date": "2026-12-13T18:51:06.421Z",
+  "version": "2.3.1",
   "checks": [
     {
       "name": "0. isolation proven before play",
@@ -25,8 +25,8 @@
           "muted": false,
           "nativeMuted": false,
           "volume": 1,
-          "t": 0.95,
-          "adv": 1,
+          "t": 0.87,
+          "adv": 0.9,
           "err": null,
           "crossOrigin": null,
           "src": "http://127.0.0.2/cors/tone.mp4",
@@ -43,18 +43,18 @@
           "muted": false,
           "nativeMuted": true,
           "volume": 0.6,
-          "t": 1.1,
-          "adv": 2.1,
+          "t": 1.02,
+          "adv": 1.9,
           "err": null,
           "crossOrigin": "anonymous",
           "src": "http://127.0.0.2/cors/tone.mp4",
           "rs": 4
         },
         "rng1": {
-          "inRange": 19.94,
+          "inRange": 19.95,
           "outRange": 6.84,
-          "nLoud": 148,
-          "nQuiet": 187
+          "nLoud": 152,
+          "nQuiet": 184
         }
       }
     },
@@ -68,8 +68,8 @@
           "muted": false,
           "nativeMuted": true,
           "volume": 1,
-          "t": 0.56,
-          "adv": 1,
+          "t": 0.59,
+          "adv": 0.6,
           "err": null,
           "crossOrigin": "anonymous",
           "src": "http://127.0.0.1/redir-cors/tone.mp4",
@@ -87,8 +87,8 @@
           "muted": false,
           "nativeMuted": false,
           "volume": 1,
-          "t": 1.56,
-          "adv": 2,
+          "t": 1.97,
+          "adv": 2.8,
           "err": null,
           "crossOrigin": null,
           "src": "http://127.0.0.2/cors-head-only/tone.mp4",
@@ -110,7 +110,7 @@
       "name": "1.5 experimental auto-CORS is OFF by default",
       "ok": true,
       "detail": {
-        "status": "Нет данных (перезагрузи страницу после установки)",
+        "status": "Ищу звук…",
         "siteBtn": "Отключить на этом сайте",
         "corsReloadHidden": true,
         "autoCorsHidden": false,
@@ -128,7 +128,7 @@
         "muted": false,
         "nativeMuted": true,
         "volume": 1,
-        "t": 0.13,
+        "t": 0.11,
         "adv": 0.5,
         "err": null,
         "crossOrigin": "anonymous",

@@ -172,12 +172,14 @@
       popupUntil = Date.now() + 2500;
       ensureForwarding();
       if (armed) setMeter(true);
+      api.runtime.sendMessage({ type: 'ac-live', meter: lastMeter, status: lastStatus }).catch(() => {});
       sendResponse({
         ok: true,
         armed,
         excluded,
         engine: engineUp,
         reason: excluded ? 'excluded' : armed && lastStatus ? lastStatus.reason : null,
+        status: excluded ? { reason: 'excluded', detailReason: 'excluded_or_drm', diag: null } : armed ? lastStatus : null,
       });
     } else if (msg.type === 'ac-ab') {
       // A/B из попапа → движок этого фрейма

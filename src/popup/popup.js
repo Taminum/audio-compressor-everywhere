@@ -24,6 +24,7 @@
     mode: null,
     lastMode: 'allowlist',
     excludedSites: null,
+    autoCorsGlobal: false,
     autoCorsSites: [],
     corsBridgeRules: [],
     preset: 'ffz',
@@ -77,6 +78,7 @@
     bridgeGrantBtn: $('#bridgeGrantBtn'),
     bridgeBlockBtn: $('#bridgeBlockBtn'),
     bridgeForgetBtn: $('#bridgeForgetBtn'),
+    bridgeEditBtn: $('#bridgeEditBtn'),
     profRow: $('#profRow'),
     profLabel: $('#profLabel'),
     profBtn: $('#profBtn'),
@@ -86,6 +88,7 @@
     corsReloadBtn: $('#corsReloadBtn'),
     notice: $('#notice'),
     noticeOk: $('#noticeOk'),
+    copyDiagBtn: $('#copyDiagBtn'),
     optBtn: $('#optBtn'),
     autoCorsRow: $('#autoCorsRow'),
     autoCorsSw: $('#autoCorsSw'),
@@ -188,6 +191,7 @@
         ? settings.userPresets
         : {};
     settings.allowedSites = AceSites.clean(settings.allowedSites);
+    settings.autoCorsGlobal = settings.autoCorsGlobal === true;
     settings.autoCorsSites = AceSites.clean(settings.autoCorsSites);
     settings.excludedSites =
       settings.excludedSites === null || !Array.isArray(settings.excludedSites)
@@ -540,6 +544,20 @@
     applyBridgeAction('block', pers);
   });
   els.bridgeForgetBtn.addEventListener('click', () => applyBridgeAction('forget'));
+  els.bridgeEditBtn.addEventListener('click', async () => {
+    const cand = bridgeCandidate;
+    if (!origin || !cand || !cand.url || !AceSites.isStablePublicExactUrl(cand.url)) return;
+    const normUrl = AceSites.normalizeBridgeUrl(cand.url);
+    if (!normUrl) return;
+    try {
+      if (api.storage.session) {
+        await api.storage.session.set({
+          corsPrefill: { page: origin, cdn: cand.cdn, url: normUrl },
+        });
+      }
+      await api.tabs.create({ url: api.runtime.getURL('options/options.html#cors') });
+    } catch {}
+  });
 
   function bestFrame() {
     let best = null;
@@ -569,12 +587,89 @@
     return best;
   }
 
+  function resolveNoSignalKey(st) {
+    if (bridgeMatchedRule && bridgeMatchedRule.action === 'allow' && bridgeMatchedRule.hasPerms === false) {
+      return 'detailMissingPerms';
+    }
+    const dr = st && st.detailReason;
+    if (dr === 'auto_cors_failed') return 'detailAutoFailed';
+    if (dr === 'redirect_cross_origin') return 'detailRedirectNoCors';
+    if (dr === 'outside_rule') return 'detailOutsideRule';
+    if (dr === 'rule_blocked') return 'detailRuleBlocked';
+    if (dr === 'cors_unconfirmed') return 'detailCorsUnconfirmed';
+    if (dr === 'excluded_or_drm') return 'excludedStatus';
+    return 'noSignal';
+  }
+
+  function buildAnonymizedDiag() {
+    const st = bestFrame();
+    const d = (st && st.diag) || {};
+    const autoCompat = settings && settings.autoCorsGlobal
+      ? 'global'
+      : origin && settings && Array.isArray(settings.autoCorsSites) && settings.autoCorsSites.includes(origin)
+        ? 'site'
+        : 'off';
+    let bridgeRuleStatus = d.bridgeRuleStatus || 'none';
+    if (bridgeMatchedRule) {
+      if (bridgeMatchedRule.action === 'block') bridgeRuleStatus = 'blocked';
+      else if (bridgeMatchedRule.hasPerms === false) bridgeRuleStatus = 'missing_perms';
+      else if (bridgeMatchedRule.scope === 'collection') bridgeRuleStatus = 'active_collection';
+      else if (bridgeMatchedRule.persistence === 'local') bridgeRuleStatus = 'active_local';
+      else bridgeRuleStatus = 'active_session';
+    }
+    let detailReason = d.detailReason || null;
+    if (st && st.reason === 'nosignal' && bridgeMatchedRule && bridgeMatchedRule.action === 'allow' && bridgeMatchedRule.hasPerms === false) {
+      detailReason = 'rule_missing_perms';
+    }
+    return {
+      version: api.runtime.getManifest().version,
+      mode: effectiveScopeMode(),
+      enabled: !!(settings && settings.enabled),
+      siteAllowed: !!allowedHere(),
+      siteExcluded: !!excludedHere(),
+      autoCompat,
+      frameType: d.frameType || (frames.size ? 'top' : 'unknown'),
+      sourceKind: d.sourceKind || 'none',
+      originRelation: d.originRelation || 'unknown',
+      hasQuery: !!d.hasQuery,
+      hasCrossOriginAttr: d.hasCrossOriginAttr ?? null,
+      captureStreamReady: d.captureStreamReady !== undefined ? !!d.captureStreamReady : null,
+      probe: d.probe || null,
+      reason: (st && st.reason) || 'unknown',
+      detailReason,
+      bridgeRuleStatus,
+      permissions: {
+        allUrls: !!permAll,
+        siteGranted: !!permHere,
+        webRequest: !!(bridgePermissions && bridgePermissions.hasWebReq),
+        bridgeOriginsGranted: bridgeCandidate && bridgeMatchedRule
+          ? !!hasBridgePermsSync(bridgeMatchedRule.page, bridgeMatchedRule.cdn)
+          : null,
+      },
+      stats: (st && st.stats) || null,
+    };
+  }
+
   function renderStatus() {
     if (!settings) return;
     let [key, cls] = ['noData', 'off'];
     let params;
     const isGlobal = effectiveScopeMode() === 'global';
     const isExcl = isGlobal && excludedHere();
+    const st = bestFrame();
+    const cand =
+      allowedHere() &&
+      settings.enabled &&
+      st &&
+      ((st.reason === 'nosignal' && Array.isArray(st.noCorsResources) && st.noCorsResources[0]) ||
+        (Array.isArray(st.bridgedResources) && st.bridgedResources[0])) ||
+      null;
+    bridgeCandidate = cand && cand.url ? cand : null;
+    bridgeMatchedRule =
+      bridgeCandidate && origin
+        ? AceSites.resolveBridgeRule(settings.corsBridgeRules, origin, bridgeCandidate.url, settings.excludedSites)
+        : null;
+
     if (!origin) {
       [key, cls] = ['noSite', 'off'];
     } else if (isExcl) {
@@ -584,7 +679,6 @@
     } else if (!settings.enabled) {
       [key, cls] = ['offGlobal', 'off'];
     } else {
-      const st = bestFrame();
       if (st && st.reason === 'ab' && !abBypass) {
         abBypass = true; // попап открыли заново, а движок ещё в обходе — показать как есть
         renderAb();
@@ -596,9 +690,9 @@
         else if (r === 'ab') [key, cls] = ['abStatus', 'warn'];
         else if (r === 'conflict') [key, cls] = [st.legacy ? 'legacyConflict' : 'conflict', 'warn'];
         else if (r === 'corsavailable') [key, cls] = ['corsAvailable', 'warn'];
-        else if (r === 'nosignal') [key, cls] = ['noSignal', 'warn'];
+        else if (r === 'nosignal') [key, cls] = [resolveNoSignalKey(st), 'warn'];
         else if (r === 'unsupported') [key, cls] = ['unsupported', 'warn'];
-        else if (r === 'active') [key, cls, params] = ['working', 'on', { n: st.stats.active, f: ['плеер', 'плеера', 'плееров'] }];
+        else if (r === 'active') [key, cls, params] = ['working', 'on', { n: st.stats.active, f: acT('playerForms') }];
         else if (r === 'probing') [key, cls] = ['probing', 'warn'];
         else if (r === 'disallowed') [key, cls] = ['notAllowed', 'off'];
         else if (r === 'off') [key, cls] = ['offGlobal', 'off'];
@@ -617,26 +711,15 @@
     }
     els.statusText.textContent = params ? acT(key, params) : acT(key);
     els.status.className = `status ${cls}`;
-    const st = bestFrame();
     els.forceBtn.hidden = !(st && st.reason === 'block');
     const canCorsReload =
       allowedHere() &&
       settings.enabled &&
       !!st &&
-      (st.reason === 'corsavailable' || (st.stats && st.stats.corsAvailable > 0));
+      (st.reason === 'corsavailable' ||
+        (st.stats && st.stats.corsAvailable > 0) ||
+        (st.reason === 'nosignal' && st.detailReason === 'auto_cors_failed'));
     els.corsReloadBtn.hidden = !canCorsReload;
-    const cand =
-      allowedHere() &&
-      settings.enabled &&
-      st &&
-      ((st.reason === 'nosignal' && Array.isArray(st.noCorsResources) && st.noCorsResources[0]) ||
-        (Array.isArray(st.bridgedResources) && st.bridgedResources[0])) ||
-      null;
-    bridgeCandidate = cand && cand.url ? cand : null;
-    bridgeMatchedRule =
-      bridgeCandidate && origin
-        ? AceSites.resolveBridgeRule(settings.corsBridgeRules, origin, bridgeCandidate.url, settings.excludedSites)
-        : null;
     els.bridgeRow.hidden = !bridgeCandidate;
     if (bridgeCandidate) {
       els.bridgeLabel.textContent = acT('bridgeOffer', { h: formatResourceLabel(bridgeCandidate.url) });
@@ -672,6 +755,7 @@
       els.bridgeGrantBtn.hidden = !isMissingPerms;
       els.bridgeBlockBtn.hidden = isBlocked;
       els.bridgeForgetBtn.hidden = !mr;
+      els.bridgeEditBtn.hidden = !stable || !origin || AceSites.isExcluded(origin, settings.excludedSites) || AceSites.isExcluded(bridgeCandidate.cdn, settings.excludedSites);
     }
     // обходить нечего: на странице ни один плеер не обрабатывается
     const noDsp =
@@ -917,6 +1001,15 @@
       save(layerPatch({ [key]: value, preset: settings.preset }));
     });
   }
+
+  els.copyDiagBtn.addEventListener('click', async () => {
+    try {
+      const payload = buildAnonymizedDiag();
+      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      els.copyDiagBtn.textContent = acT('diagCopied');
+      setTimeout(() => { els.copyDiagBtn.textContent = acT('copyDiagBtn'); }, 1500);
+    } catch {}
+  });
 
   els.optBtn.addEventListener('click', () => {
     if (api.runtime.openOptionsPage) api.runtime.openOptionsPage();

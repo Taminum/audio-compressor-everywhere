@@ -1,0 +1,383 @@
+{
+  "date": "2026-12-13T18:50:26.686Z",
+  "version": "2.3.1",
+  "checks": [
+    {
+      "name": "0. mock-cubeb isolation proven before play",
+      "ok": true,
+      "detail": {
+        "hasServices": true,
+        "mock": true,
+        "mockIsUser": true,
+        "volumeScale": "0.0",
+        "volumeScaleIsUser": true,
+        "prompts": false,
+        "version": "162.0"
+      }
+    },
+    {
+      "name": "1.0 fresh install has autoCorsGlobal === false by default",
+      "ok": true,
+      "detail": {
+        "initUi": {
+          "sw": false,
+          "sync": null
+        },
+        "initRaw": {}
+      }
+    },
+    {
+      "name": "1.1 with autoCorsGlobal=false, cross-origin CORS waits for manual Reload",
+      "ok": true,
+      "detail": {
+        "status": "corsavailable",
+        "detailReason": "cors_available",
+        "diag": {
+          "frameType": "top",
+          "autoCompat": "off",
+          "captureStreamReady": true,
+          "sourceKind": "http",
+          "originRelation": "cross-origin",
+          "hasQuery": false,
+          "hasCrossOriginAttr": null,
+          "probe": {
+            "method": "HEAD",
+            "status": 200,
+            "ok": true,
+            "redirected": false,
+            "opaqueredirect": false
+          },
+          "reason": "corsavailable",
+          "detailReason": "cors_available",
+          "bridgeRuleStatus": "none",
+          "stats": {
+            "total": 1,
+            "active": 0,
+            "probing": 1,
+            "noSignal": 0,
+            "corsAvailable": 1,
+            "conflicts": 0,
+            "unsupported": 0
+          }
+        },
+        "loads": 0,
+        "el": {
+          "paused": false,
+          "nativeMuted": false,
+          "t": 0.45,
+          "rate": 1,
+          "vol": 1,
+          "err": null,
+          "crossOrigin": null,
+          "src": "http://127.0.0.2/cors/tone.mp4"
+        },
+        "idx": {
+          "in": 0,
+          "outs": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "1.2 dynamic <video><source> compresses automatically without Reload (rate/vol preserved)",
+      "ok": true,
+      "detail": {
+        "el": {
+          "paused": false,
+          "nativeMuted": true,
+          "t": 0.3,
+          "rate": 1.25,
+          "vol": 0.7,
+          "err": null,
+          "crossOrigin": "anonymous",
+          "src": "http://127.0.0.2/cors/tone.mp4"
+        },
+        "dynLvl1": {
+          "inRange": 19.99,
+          "outRange": 7.18,
+          "nLoud": 243,
+          "nQuiet": 174
+        }
+      }
+    },
+    {
+      "name": "1.3 src change -> 302 redirect + ?file= + HEAD 405 -> GET Range auto-compresses",
+      "ok": true,
+      "detail": {
+        "dynLvl2": {
+          "inRange": 20.02,
+          "outRange": 6.54,
+          "nLoud": 199,
+          "nQuiet": 218
+        },
+        "diag": {
+          "frameType": "top",
+          "autoCompat": "global",
+          "captureStreamReady": true,
+          "sourceKind": "http",
+          "originRelation": "cross-origin",
+          "hasQuery": true,
+          "hasCrossOriginAttr": "anonymous",
+          "probe": {
+            "method": "GET_RANGE",
+            "status": 206,
+            "ok": true,
+            "redirected": true,
+            "opaqueredirect": false
+          },
+          "reason": "active",
+          "detailReason": null,
+          "bridgeRuleStatus": "none",
+          "stats": {
+            "total": 4,
+            "active": 1,
+            "probing": 0,
+            "noSignal": 0,
+            "corsAvailable": 0,
+            "conflicts": 0,
+            "unsupported": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "1.4 popup EN active status says \"Working: 1 player\" without Russian word",
+      "ok": true,
+      "detail": "Working: 1 player"
+    },
+    {
+      "name": "2.1 HEAD-OK/GET-fail reverts cleanly once, zero loop, rate/vol/audio preserved",
+      "ok": true,
+      "detail": {
+        "sFail": {
+          "status": "nosignal",
+          "detailReason": "auto_cors_failed",
+          "diag": {
+            "frameType": "top",
+            "autoCompat": "global",
+            "captureStreamReady": true,
+            "sourceKind": "http",
+            "originRelation": "cross-origin",
+            "hasQuery": false,
+            "hasCrossOriginAttr": null,
+            "probe": {
+              "method": "HEAD",
+              "status": 200,
+              "ok": true,
+              "redirected": false,
+              "opaqueredirect": false
+            },
+            "reason": "nosignal",
+            "detailReason": "auto_cors_failed",
+            "bridgeRuleStatus": "none",
+            "stats": {
+              "total": 3,
+              "active": 0,
+              "probing": 1,
+              "noSignal": 1,
+              "corsAvailable": 0,
+              "conflicts": 0,
+              "unsupported": 0
+            }
+          },
+          "loads": 2,
+          "el": {
+            "paused": false,
+            "nativeMuted": false,
+            "t": 2.11,
+            "rate": 1.5,
+            "vol": 0.8,
+            "err": null,
+            "crossOrigin": null,
+            "src": "http://127.0.0.2/cors-head-only/tone.mp4"
+          },
+          "idx": {
+            "in": 4,
+            "outs": [
+              1,
+              3,
+              5
+            ]
+          }
+        },
+        "sFailLater": {
+          "status": "nosignal",
+          "detailReason": "auto_cors_failed",
+          "diag": {
+            "frameType": "top",
+            "autoCompat": "global",
+            "captureStreamReady": true,
+            "sourceKind": "http",
+            "originRelation": "cross-origin",
+            "hasQuery": false,
+            "hasCrossOriginAttr": null,
+            "probe": {
+              "method": "HEAD",
+              "status": 200,
+              "ok": true,
+              "redirected": false,
+              "opaqueredirect": false
+            },
+            "reason": "nosignal",
+            "detailReason": "auto_cors_failed",
+            "bridgeRuleStatus": "none",
+            "stats": {
+              "total": 3,
+              "active": 0,
+              "probing": 1,
+              "noSignal": 1,
+              "corsAvailable": 0,
+              "conflicts": 0,
+              "unsupported": 0
+            }
+          },
+          "loads": 2,
+          "el": {
+            "paused": false,
+            "nativeMuted": false,
+            "t": 3.3,
+            "rate": 1.5,
+            "vol": 0.8,
+            "err": null,
+            "crossOrigin": null,
+            "src": "http://127.0.0.2/cors-head-only/tone.mp4"
+          },
+          "idx": {
+            "in": 4,
+            "outs": [
+              1,
+              3,
+              5
+            ]
+          }
+        },
+        "popFailUi": {
+          "status": "Auto-CORS reload failed — playing original (Reload to retry)",
+          "reloadHidden": false,
+          "siteBtn": "Exclude site"
+        }
+      }
+    },
+    {
+      "name": "3.1 direct same-origin ?file= without ACAO is captured and compressed",
+      "ok": true,
+      "detail": {
+        "sDirect": {
+          "paused": false,
+          "nativeMuted": true,
+          "t": 0.24,
+          "rate": 1,
+          "vol": 1,
+          "err": null,
+          "crossOrigin": null,
+          "src": "http://127.0.0.2/media/tone.mp4?file=public_clip"
+        },
+        "dirLvl": {
+          "inRange": 20.01,
+          "outRange": 7.12,
+          "nLoud": 201,
+          "nQuiet": 219
+        }
+      }
+    },
+    {
+      "name": "3.2 same-origin -> 302 -> cross-origin without ACAO keeps native audio and sets redirect_cross_origin",
+      "ok": true,
+      "detail": {
+        "frameType": "top",
+        "autoCompat": "global",
+        "captureStreamReady": true,
+        "sourceKind": "http",
+        "originRelation": "cross-origin",
+        "hasQuery": true,
+        "hasCrossOriginAttr": null,
+        "probe": {
+          "method": "HEAD",
+          "status": 0,
+          "ok": false,
+          "redirected": true,
+          "opaqueredirect": true
+        },
+        "reason": "nosignal",
+        "detailReason": "redirect_cross_origin",
+        "bridgeRuleStatus": "none",
+        "stats": {
+          "total": 1,
+          "active": 0,
+          "probing": 1,
+          "noSignal": 1,
+          "corsAvailable": 0,
+          "conflicts": 0,
+          "unsupported": 0
+        }
+      }
+    },
+    {
+      "name": "3.3 Copy diagnostics exports anonymized JSON (zero URLs/hosts/paths/queries)",
+      "ok": true,
+      "detail": {
+        "parsedDiag": {
+          "version": "2.3.1",
+          "mode": "global",
+          "enabled": true,
+          "siteAllowed": true,
+          "siteExcluded": false,
+          "autoCompat": "global",
+          "frameType": "top",
+          "sourceKind": "http",
+          "originRelation": "cross-origin",
+          "hasQuery": true,
+          "hasCrossOriginAttr": null,
+          "captureStreamReady": true,
+          "probe": {
+            "method": "HEAD",
+            "status": 0,
+            "ok": false,
+            "redirected": false,
+            "opaqueredirect": false
+          },
+          "reason": "nosignal",
+          "detailReason": "cors_unconfirmed",
+          "bridgeRuleStatus": "none",
+          "permissions": {
+            "allUrls": true,
+            "siteGranted": true,
+            "webRequest": false,
+            "bridgeOriginsGranted": null
+          },
+          "stats": {
+            "total": 1,
+            "active": 0,
+            "probing": 1,
+            "noSignal": 1,
+            "corsAvailable": 0,
+            "conflicts": 0,
+            "unsupported": 0
+          }
+        },
+        "status": "Server CORS unconfirmed — playing original"
+      }
+    },
+    {
+      "name": "3.4 Options -> Copy anonymized JSON has zero host/URL/query leaks",
+      "ok": true,
+      "detail": "{\n  \"version\": \"2.3.1\",\n  \"mode\": \"global\",\n  \"enabled\": true,\n  \"autoCompatGlobal\": true,\n  \"permissions\": {\n    \"allUrls\": true,\n    \"webRequest\": false,\n    \"originsCount\": 1\n  },\n  \"counts\": {\n    \"allowed\": 0,\n    \""
+    },
+    {
+      "name": "4.1 CORS rule prefill opened and v2 backup defaults autoCorsGlobal=false",
+      "ok": true,
+      "detail": {
+        "prefillVals": {
+          "p": "http://127.0.0.1",
+          "c": "http://127.0.0.2",
+          "t": "http://127.0.0.2/cache/tone.mp4",
+          "navCors": true
+        },
+        "prefillCleared": true,
+        "v2Back": true
+      }
+    }
+  ],
+  "failed": 0
+}

@@ -30,6 +30,7 @@
     mode: null,
     lastMode: 'allowlist',
     excludedSites: null,
+    autoCorsGlobal: false,
     autoCorsSites: [],
     preset: 'ffz',
     threshold: -50,
@@ -69,6 +70,7 @@
   async function load() {
     const v = await api.storage.sync.get(SYNC_DEFAULTS);
     v.allowedSites = AceSites.clean(v.allowedSites);
+    v.autoCorsGlobal = v.autoCorsGlobal === true;
     v.autoCorsSites = AceSites.clean(v.autoCorsSites);
     v.excludedSites =
       v.excludedSites === null || !Array.isArray(v.excludedSites)
@@ -418,7 +420,7 @@
     const perm = v.permissions || { hasAllUrls: false, hasWebReq: false, origins: [] };
     const lines = [
       `Version: ${api.runtime.getManifest().version}`,
-      `Mode: ${v.mode} (last: ${v.lastMode}, enabled: ${v.enabled})`,
+      `Mode: ${v.mode} (last: ${v.lastMode}, enabled: ${v.enabled}, autoCompatGlobal: ${!!v.autoCorsGlobal})`,
       `Firefox permissions: allUrls=${!!perm.hasAllUrls}, webRequestBlocking=${!!perm.hasWebReq}, origins=${(perm.origins || []).length}`,
       `Rules: local=${v.corsBridgeRules.filter(r => r.persistence === 'local').length}, session=${v.corsBridgeRules.filter(r => r.persistence === 'session').length}, missingPerms=${v.corsBridgeRules.filter(r => r.action === 'allow' && r.hasPerms === false).length}`,
       `Lists: allowed=${v.allowedSites.length}, excluded=${v.excludedSites.length}, autoCors=${v.autoCorsSites.length}, profiles=${Object.keys(v.profiles).length}`,
@@ -433,6 +435,8 @@
     for (const btn of document.querySelectorAll('#modeGroup .mode-btn')) {
       btn.classList.toggle('active', btn.dataset.mode === v.mode);
     }
+    const gSw = $('#autoCorsGlobalSw');
+    if (gSw) gSw.checked = !!v.autoCorsGlobal;
     $('#optLangSel').value = v.lang || 'auto';
     $('#optThemeSel').value = v.theme || 'dark';
     renderAudioAndPresets(v);
@@ -528,6 +532,15 @@
       }
     }
     try { await sendConsent('setMode', target); } catch (ex) { showErr('#modeError', String(ex.message || ex)); }
+    render();
+  });
+
+  $('#autoCorsGlobalSw').addEventListener('change', async () => {
+    try {
+      await sendConsent('autoCorsGlobal', { enabled: $('#autoCorsGlobalSw').checked });
+    } catch (ex) {
+      showErr('#modeError', String(ex.message || ex));
+    }
     render();
   });
 
@@ -733,6 +746,55 @@
       setTimeout(() => { b.textContent = acT('diagCopy'); }, 1500);
     } catch {}
   });
+  $('#diagCopyAnonBtn').addEventListener('click', async () => {
+    try {
+      const v = state || (await load());
+      const perm = v.permissions || { hasAllUrls: false, hasWebReq: false, origins: [] };
+      let activeTabDiag = null;
+      try {
+        const tabs = await api.tabs.query({ active: true, currentWindow: true });
+        for (const t of tabs) {
+          if (t && t.id >= 0) {
+            const ping = await api.tabs.sendMessage(t.id, { type: 'ac-ping' }).catch(() => null);
+            if (ping && ping.ok) {
+              activeTabDiag = {
+                engineUp: !!ping.engine,
+                armed: !!ping.armed,
+                excluded: !!ping.excluded,
+                reason: ping.reason || null,
+                diag: (ping.status && ping.status.diag) || null,
+              };
+              break;
+            }
+          }
+        }
+      } catch {}
+      const payload = {
+        version: api.runtime.getManifest().version,
+        mode: v.mode,
+        enabled: !!v.enabled,
+        autoCompatGlobal: !!v.autoCorsGlobal,
+        permissions: {
+          allUrls: !!perm.hasAllUrls,
+          webRequest: !!perm.hasWebReq,
+          originsCount: (perm.origins || []).length,
+        },
+        counts: {
+          allowed: (v.allowedSites || []).length,
+          excluded: (v.excludedSites || []).length,
+          autoCorsSites: (v.autoCorsSites || []).length,
+          rulesLocal: (v.corsBridgeRules || []).filter(r => r.persistence === 'local').length,
+          rulesSession: (v.corsBridgeRules || []).filter(r => r.persistence === 'session').length,
+          rulesMissingPerms: (v.corsBridgeRules || []).filter(r => r.action === 'allow' && r.hasPerms === false).length,
+        },
+        activeTab: activeTabDiag,
+      };
+      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      const b = $('#diagCopyAnonBtn');
+      b.textContent = acT('diagCopied');
+      setTimeout(() => { b.textContent = acT('optDiagCopyAnon'); }, 1500);
+    } catch {}
+  });
 
   /* --- Backup & Restore / Export & Import rules / Reset --- */
 
@@ -769,6 +831,7 @@
       mode: v.mode,
       lastMode: v.lastMode,
       enabled: v.mode !== 'disabled',
+      autoCorsGlobal: !!v.autoCorsGlobal,
       lang: v.lang,
       theme: v.theme,
       preset: v.preset,
@@ -819,6 +882,7 @@
       mode: safeMode,
       lastMode: raw.lastMode === 'global' ? 'global' : 'allowlist',
       enabled: safeMode !== 'disabled',
+      autoCorsGlobal: raw.autoCorsGlobal === true,
       lang: raw.lang === 'ru' || raw.lang === 'en' ? raw.lang : 'auto',
       theme: raw.theme === 'light' || raw.theme === 'system' ? raw.theme : 'dark',
       preset: typeof raw.preset === 'string' ? raw.preset : 'ffz',
@@ -986,5 +1050,22 @@
     applyStaticI18n();
     await render();
     renderNotice();
+    if (api.storage.session) {
+      try {
+        const sRes = await api.storage.session.get('corsPrefill');
+        const pf = sRes && sRes.corsPrefill;
+        if (pf && pf.page && pf.cdn && pf.url) {
+          await api.storage.session.remove('corsPrefill').catch(() => {});
+          $('#rulePageIn').value = pf.page;
+          $('#ruleCdnIn').value = pf.cdn;
+          $('#ruleScopeSel').value = 'exact';
+          syncRuleEditorLabels();
+          $('#ruleTargetIn').value = pf.url;
+          setNav('cors');
+          return;
+        }
+      } catch {}
+    }
+    if (location.hash === '#cors') setNav('cors');
   })().catch(e => showErr('#addError', String((e && e.message) || e)));
 })();

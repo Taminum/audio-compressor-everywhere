@@ -88,11 +88,13 @@ class Stand(http.server.SimpleHTTPRequestHandler):
             pass
 
     def do_GET(self):
-        p = self.path.split('?')[0]
+        parts = self.path.split('?', 1)
+        p = parts[0]
+        qs = ('?' + parts[1]) if len(parts) > 1 else ''
         for prefix, target in self.redirects.items():
             if p.startswith(prefix):
                 self.send_response(302)
-                self.send_header('Location', target + p[len(prefix):])
+                self.send_header('Location', target + p[len(prefix):] + qs)
                 self.send_header('Content-Length', '0')
                 if 'cors' in prefix:
                     self.send_header('Access-Control-Allow-Origin', '*')
@@ -105,6 +107,23 @@ class Stand(http.server.SimpleHTTPRequestHandler):
                 self.send_error(403)
                 return
             self.acao = (self.command == 'HEAD')
+            self.send_file(f)
+            return
+        if p.startswith('/cors-no-head/'):
+            media = (ROOT / 'media').resolve()
+            f = (media / p[len('/cors-no-head/'):]).resolve()
+            if media not in f.parents:
+                self.send_error(403)
+                return
+            if self.command == 'HEAD':
+                self.send_response(405)
+                self.send_header('Access-Control-Allow-Origin', '*')
+                self.send_header('Vary', 'Origin')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
+            self.acao = True
+            self.allow_range = True
             self.send_file(f)
             return
         for prefix, acao, rng, extra in (
@@ -148,6 +167,7 @@ def main():
             handler(ROOT / 'site', {
                 '/redir/': f'http://{HOST_B}/media/',
                 '/redir-cors/': f'http://{HOST_B}/cors/',
+                '/redir-cors-no-head/': f'http://{HOST_B}/cors-no-head/',
                 '/redir-range/': f'http://{HOST_B}/range/',
             }),
         )

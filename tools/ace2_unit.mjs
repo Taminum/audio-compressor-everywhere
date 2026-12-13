@@ -103,6 +103,15 @@ if (fs.existsSync(path.join(dist, 'manifest.json'))) {
   check('extension id preserved', mf.browser_specific_settings.gecko.id === 'audio-compressor-everywhere@taminum.addons');
   // стандартный captureStream() включён по умолчанию с Firefox 149 (баг 2017708)
   check('manifest: min Firefox 149+ (standard captureStream)', Number(String(mf.browser_specific_settings.gecko.strict_min_version).split('.')[0]) >= 149);
+  const settJs = fs.readFileSync(path.join(ROOT, 'src', 'core', 'settings.js'), 'utf8');
+  check('autoCorsGlobal defaults to false', /autoCorsGlobal:\s*false/.test(settJs));
+  const i18nSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'i18n.js'), 'utf8');
+  const i18nMod = new Function(i18nSrc + '; return { AC_I18N, acT, acSetLang };')();
+  i18nMod.acSetLang('en');
+  const workingEn = i18nMod.acT('working', { n: 1, f: i18nMod.acT('playerForms') });
+  const workingEn2 = i18nMod.acT('working', { n: 2, f: i18nMod.acT('playerForms') });
+  check('EN working pluralization has no Russian words', workingEn === 'Working: 1 player' && workingEn2 === 'Working: 2 players' && !/[а-яё]/i.test(workingEn), { workingEn, workingEn2 });
+  check('EN unexcludeBtn unified and detail keys present', i18nMod.AC_I18N.en.unexcludeBtn === 'Remove exclusion' && typeof i18nMod.AC_I18N.en.detailAutoFailed === 'string' && typeof i18nMod.AC_I18N.en.detailRedirectNoCors === 'string' && typeof i18nMod.AC_I18N.en.copyDiagBtn === 'string' && fs.existsSync(dist));
 } else {
   check('build exists (run python build.py first)', false);
 }
