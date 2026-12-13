@@ -64,6 +64,15 @@ const pairs = AceSites.cleanPairs([
   { page: 'http://127.0.0.1', cdn: 'http://127.0.0.2' },
 ]);
 check('cleanPairs blocks public→private and excluded origins, keeps valid pairs', pairs.length === 2 && pairs[0].cdn === 'https://cdn.example.net' && pairs[1].cdn === 'http://127.0.0.2', pairs);
+check('normalizeBridgeUrl strips hash and rejects userinfo/non-http', AceSites.normalizeBridgeUrl('https://cdn.example.net/a.mp4?v=1#frag') === 'https://cdn.example.net/a.mp4?v=1' && AceSites.normalizeBridgeUrl('https://u:p@cdn.example.net/a.mp4') === null && AceSites.normalizeBridgeUrl('ftp://cdn.example.net/a.mp4') === null);
+const rules = AceSites.cleanBridgeRules([
+  { page: 'https://example.com', cdn: 'https://cdn.example.net', url: 'https://cdn.example.net/a.mp4?v=1#top' },
+  { page: 'https://example.com', cdn: 'https://cdn.example.net', url: 'https://cdn.example.net/a.mp4?token=secret' },
+  { page: 'https://example.com', cdn: 'https://cdn.example.net', url: 'https://other.example.net/a.mp4' },
+  { page: 'https://example.com', cdn: 'http://127.0.0.1', url: 'http://127.0.0.1/a.mp4' },
+  { page: 'http://127.0.0.1', cdn: 'http://127.0.0.2', url: 'http://127.0.0.2/range/tone.mp4?m=1' },
+]);
+check('cleanBridgeRules enforces exact URL match, strips hash, rejects token/mismatched/private', rules.length === 2 && rules[0].url === 'https://cdn.example.net/a.mp4?v=1' && rules[1].url === 'http://127.0.0.2/range/tone.mp4?m=1', rules);
 
 /* --- сборка: в Firefox-движке нет element-hook, манифест без <all_urls> --- */
 const dist = path.join(ROOT, 'dist', 'firefox');

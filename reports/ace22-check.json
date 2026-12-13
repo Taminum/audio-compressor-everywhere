@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-13T14:03:53.778Z",
-  "version": "2.2.0",
+  "date": "2026-12-13T15:37:22.355Z",
+  "version": "2.2.1",
   "checks": [
     {
       "name": "0. isolation proven before play",
@@ -19,8 +19,8 @@
       "name": "0b. install 2.2.0: zero host/webRequest perms at install",
       "ok": true,
       "detail": {
-        "uuid": "2c998f69-51cd-4e37-9f96-09dfcb6e7b08",
-        "version": "2.2.0",
+        "uuid": "b160ac63-5d58-4f4a-880a-aec97269ba8b",
+        "version": "2.2.1",
         "perms": [],
         "optional": [
           "*://*/*"
@@ -31,35 +31,81 @@
       "name": "1.1 off by default: native plays untouched, bridge pair offered in popup",
       "ok": true,
       "detail": {
-        "status": "nosignal",
-        "noCorsOrigins": [
-          "http://127.0.0.2"
-        ]
+        "status": "nosignal"
       }
     },
     {
-      "name": "1.2 206 Range MP4 without ACAO compressed after explicit pair consent",
+      "name": "1.2 206 Range MP4 without ACAO compressed after explicit resource consent",
       "ok": true,
       "detail": {
         "el": {
           "paused": false,
           "muted": false,
           "nativeMuted": true,
-          "t": 1.89,
+          "t": 1.69,
           "err": null,
           "crossOrigin": "anonymous",
           "src": "http://127.0.0.2/range/tone.mp4?m=1"
         },
         "rng1": {
-          "inRange": 19.96,
-          "outRange": 6.86,
-          "nLoud": 192,
-          "nQuiet": 140
+          "inRange": 19.94,
+          "outRange": 6.84,
+          "nLoud": 189,
+          "nQuiet": 159
         }
       }
     },
     {
-      "name": "1.3 302 redirect without ACAO compressed for consented pair",
+      "name": "1.2b rules live in session/memory only and are NOT persisted in storage.sync",
+      "ok": true,
+      "detail": {
+        "syncHasBridge": false,
+        "rules": [
+          {
+            "page": "http://127.0.0.1",
+            "cdn": "http://127.0.0.2",
+            "url": "http://127.0.0.2/range/tone.mp4?m=1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "1.3 different URL on same CDN is NOT bridged automatically; popup offers exact new resource",
+      "ok": true,
+      "detail": {
+        "sOtherUrl": {
+          "status": "nosignal",
+          "ctxStates": [
+            "running"
+          ],
+          "el": {
+            "paused": false,
+            "muted": false,
+            "nativeMuted": false,
+            "t": 1.09,
+            "err": null,
+            "crossOrigin": null,
+            "src": "http://127.0.0.2/media/tone.mp4?other=1"
+          },
+          "idx": {
+            "in": 6,
+            "outs": [
+              1,
+              3,
+              5,
+              7
+            ]
+          }
+        },
+        "psOther": {
+          "status": "Источник не поддерживается — играет оригинал",
+          "bridgeHidden": false,
+          "bridgeLabel": "CORS-мост (ресурс): 127.0.0.2/media/tone.mp4?other=1"
+        }
+      }
+    },
+    {
+      "name": "1.4 consented 302 redirect URL without ACAO compressed",
       "ok": true,
       "detail": {
         "paused": false,
@@ -85,7 +131,6 @@
       "detail": {
         "sSigned": {
           "status": "nosignal",
-          "noCorsOrigins": [],
           "ctxStates": [
             "running"
           ],
@@ -93,26 +138,27 @@
             "paused": false,
             "muted": false,
             "nativeMuted": false,
-            "t": 1.07,
+            "t": 1.09,
             "err": null,
             "crossOrigin": null,
             "src": "http://127.0.0.2/range/tone.mp4?token=secret123"
           },
           "idx": {
-            "in": 8,
+            "in": 10,
             "outs": [
               1,
               3,
               5,
               7,
-              9
+              9,
+              11
             ]
           }
         },
         "psSigned": {
           "status": "Ищу звук…",
           "bridgeHidden": true,
-          "bridgeLabel": "Эксперимент CORS-мост: 127.0.0.2"
+          "bridgeLabel": "CORS-мост (ресурс): 127.0.0.2/media/tone.mp4?other=1"
         }
       }
     },
@@ -136,10 +182,38 @@
         "paused": false,
         "muted": false,
         "nativeMuted": false,
-        "t": 1.07,
+        "t": 1.09,
         "err": null,
         "crossOrigin": null,
         "src": "http://127.0.0.2/setcookie/tone.mp4"
+      }
+    },
+    {
+      "name": "2.5 Cache-Control: no-store applied ONLY to modified responses (unmodified keeps original Cache-Control)",
+      "ok": true,
+      "detail": {
+        "modRow": {
+          "url": "http://127.0.0.2/range/tone.mp4?m=1",
+          "cc": "no-store",
+          "acao": "http://127.0.0.1"
+        },
+        "unmodRow": {
+          "url": "http://127.0.0.2/cache/tone.mp4?unapproved=1",
+          "cc": "public, max-age=3600",
+          "acao": null
+        },
+        "obsList": [
+          {
+            "url": "http://127.0.0.2/range/tone.mp4?m=1",
+            "cc": "no-store",
+            "acao": "http://127.0.0.1"
+          },
+          {
+            "url": "http://127.0.0.2/cache/tone.mp4?unapproved=1",
+            "cc": "public, max-age=3600",
+            "acao": null
+          }
+        ]
       }
     },
     {
@@ -148,9 +222,6 @@
       "detail": {
         "sRev": {
           "status": "nosignal",
-          "noCorsOrigins": [
-            "http://127.0.0.2"
-          ],
           "ctxStates": [
             "running"
           ],
@@ -158,13 +229,13 @@
             "paused": false,
             "muted": false,
             "nativeMuted": false,
-            "t": 1.2,
+            "t": 2.67,
             "err": null,
             "crossOrigin": null,
             "src": "http://127.0.0.2/cache/tone.mp4?k=rev"
           },
           "idx": {
-            "in": 18,
+            "in": 28,
             "outs": [
               1,
               3,
@@ -175,7 +246,12 @@
               13,
               15,
               17,
-              19
+              19,
+              21,
+              23,
+              25,
+              27,
+              29
             ]
           }
         },

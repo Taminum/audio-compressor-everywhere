@@ -212,6 +212,50 @@ const AceSites = (() => {
     return out;
   }
 
+  function normalizeBridgeUrl(raw) {
+    if (typeof raw !== 'string') return null;
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+      if (u.username || u.password) return null;
+      u.hash = '';
+      return u.href;
+    } catch {
+      return null;
+    }
+  }
+
+  function cleanBridgeRules(list, excludedList) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    const seen = new Set();
+    const excl = Array.isArray(excludedList) ? excludedList : DEFAULT_EXCLUSIONS;
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const page = originOf(item.page);
+      const cdn = originOf(item.cdn);
+      const url = normalizeBridgeUrl(item.url);
+      if (!page || !cdn || !url || page === cdn) continue;
+      const urlOrig = originOf(url);
+      if (urlOrig !== cdn && urlOrig !== page) continue;
+      if (hasSignedQuery(url)) continue;
+      if (isExcluded(page, excl) || isExcluded(cdn, excl)) continue;
+      try {
+        const ph = new URL(page).hostname;
+        const ch = new URL(cdn).hostname;
+        if (!isPrivateOrLocalHost(ph) && isPrivateOrLocalHost(ch)) continue;
+      } catch {
+        continue;
+      }
+      const key = page + '|' + cdn + '|' + url;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push({ page, cdn, url });
+      }
+    }
+    return out;
+  }
+
   return Object.freeze({
     DEFAULT_EXCLUSIONS,
     originOf,
@@ -227,6 +271,8 @@ const AceSites = (() => {
     isPrivateOrLocalHost,
     hasSignedQuery,
     cleanPairs,
+    normalizeBridgeUrl,
+    cleanBridgeRules,
   });
 })();
 

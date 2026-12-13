@@ -16,7 +16,6 @@
       enabled: true,
       excludedSites: null,
       autoCorsSites: [],
-      corsBridgePairs: [],
       lang: 'auto',
       theme: 'dark',
     });
@@ -26,7 +25,14 @@
       v.excludedSites === null || !Array.isArray(v.excludedSites)
         ? [...AceSites.DEFAULT_EXCLUSIONS]
         : AceSites.cleanHosts(v.excludedSites);
-    v.corsBridgePairs = AceSites.cleanPairs(v.corsBridgePairs, v.excludedSites);
+    try {
+      const br = await api.runtime.sendMessage({ type: 'ac-bridge-list' });
+      v.corsBridgeRules = br && Array.isArray(br.corsBridgeRules)
+        ? AceSites.cleanBridgeRules(br.corsBridgeRules, v.excludedSites)
+        : [];
+    } catch {
+      v.corsBridgeRules = [];
+    }
     let mode =
       v.mode === 'allowlist' || v.mode === 'global' || v.mode === 'disabled'
         ? v.mode
@@ -113,23 +119,33 @@
     $('#exclEmpty').hidden = hosts.length > 0;
   }
 
-  function renderBridgeRows(pairs) {
+  function formatResource(urlStr) {
+    try {
+      const u = new URL(urlStr);
+      return u.host + u.pathname + u.search;
+    } catch {
+      return String(urlStr || '');
+    }
+  }
+
+  function renderBridgeRows(rules) {
     const list = $('#bridgeList');
     list.textContent = '';
-    for (const p of pairs) {
+    for (const r of rules) {
       const row = document.createElement('div');
       row.className = 'site';
       const label = document.createElement('span');
       label.className = 'host';
-      label.textContent = `${AceSites.hostOf(p.page)} → ${AceSites.hostOf(p.cdn)}`;
+      label.textContent = `${AceSites.hostOf(r.page)} → ${formatResource(r.url)}`;
+      label.title = r.url;
       const btn = document.createElement('button');
       btn.className = 'mini';
       btn.textContent = acT('optRemove');
-      btn.addEventListener('click', () => removeBridge(p));
+      btn.addEventListener('click', () => removeBridge(r));
       row.append(label, btn);
       list.appendChild(row);
     }
-    $('#bridgeEmpty').hidden = pairs.length > 0;
+    $('#bridgeEmpty').hidden = rules.length > 0;
   }
 
   async function render() {
@@ -140,7 +156,7 @@
     renderOriginRows('#siteList', '#siteEmpty', v.allowedSites, removeSite);
     renderExclRows(v.excludedSites);
     renderOriginRows('#autoCorsList', '#autoCorsEmpty', v.autoCorsSites, removeAutoCors);
-    renderBridgeRows(v.corsBridgePairs);
+    renderBridgeRows(v.corsBridgeRules);
     applyTheme(v.theme);
   }
 
@@ -169,9 +185,9 @@
     render();
   }
 
-  async function removeBridge(pair) {
+  async function removeBridge(rule) {
     try {
-      await sendConsent('bridgeRemove', pair);
+      await sendConsent('bridgeRemove', rule);
     } catch {}
     render();
   }
@@ -282,8 +298,12 @@
   });
 
   api.storage.onChanged.addListener((ch, area) => {
+    if (area === 'session' && ch.corsBridgeRules) {
+      render().catch(e => showErr('#addError', String(e)));
+      return;
+    }
     if (area !== 'sync') return;
-    if (ch.allowedSites || ch.mode || ch.excludedSites || ch.autoCorsSites || ch.corsBridgePairs) {
+    if (ch.allowedSites || ch.mode || ch.excludedSites || ch.autoCorsSites) {
       render().catch(e => showErr('#addError', String(e)));
     }
     if (ch.lang || ch.theme) {

@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.2.1] — 2026-12-13 (Firefox, experimental)
+
+### Changed & Hardened
+- **Exact public resource consent (`{ page, cdn, url }`):** CORS header rewriting
+  now applies strictly to the explicitly consented normalized resource URL
+  (`#hash` stripped), never across other URLs on the same `(page, cdn)` origin
+  pair (`onBeforeRequest` + `onBeforeRedirect` `approvedReqs` allowlist and
+  exact-URL matching in `capture.js`).
+- **Session-only storage:** `corsBridgeRules` live strictly in memory and
+  `storage.session` and are never written to `storage.sync` or disk; never store
+  signed or tokenized URLs (`hasSignedQuery` rejected on offer, consent, and request).
+- **Scoped `Cache-Control: no-store`:** injected strictly into actually modified
+  responses; unmodified responses (including streams without an explicit rule or
+  already carrying `ACAO`) keep their original `Cache-Control`.
+- **Explicit revocation & cache boundaries:** revoking a rule immediately stops
+  header rewriting and revokes `webRequestBlocking` and unused CDN host access;
+  UI clarifies that already-open tabs should be reloaded to drop Firefox's
+  internal `MediaCache`.
+- **Frame race hardening & IPC optimization:** `ac-recheck` waits for delivery
+  of updated settings to `engine.js`, `ac-check` avoids duplicate `load()` calls
+  with cached session state and verifies non-origin frames (`about:blank` /
+  `about:srcdoc`) via `webNavigation.getFrame` prior to injecting `engine.js`.
+
 ## [2.2.0] — 2026-12-13 (Firefox, experimental)
 
 ### Added

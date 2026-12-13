@@ -46,8 +46,8 @@ const AC_DEFAULTS = {
   lastMode: 'allowlist',
   excludedSites: null,
   autoCorsSites: [],
-  // 2.2: экспериментальный CORS-мост (только явно согласованные пары { page, cdn })
-  corsBridgePairs: [],
+  // 2.2: экспериментальный CORS-мост (только явно согласованные точные ресурсы { page, cdn, url })
+  corsBridgeRules: [],
 };
 
 // встроенные пресеты неизменяемы (ТЗ §3 P1)
@@ -98,7 +98,7 @@ function acNormalizeSettings(raw) {
     forceSites: [],
     allowedSites: [],
     autoCorsSites: [],
-    corsBridgePairs: [],
+    corsBridgeRules: [],
     limiter: { ...AC_DEFAULTS.limiter },
   };
   const src = raw && typeof raw === 'object' ? raw : {};
@@ -172,24 +172,28 @@ function acNormalizeSettings(raw) {
     }
     s.autoCorsSites = [...seenCors];
   }
-  if (Array.isArray(src.corsBridgePairs)) {
-    const seenPairs = new Set();
-    for (const p of src.corsBridgePairs) {
-      if (!p || typeof p !== 'object') continue;
+  if (Array.isArray(src.corsBridgeRules)) {
+    const seenRules = new Set();
+    for (const r of src.corsBridgeRules) {
+      if (!r || typeof r !== 'object') continue;
       try {
-        const u1 = new URL(p.page);
-        const u2 = new URL(p.cdn);
+        const u1 = new URL(r.page);
+        const u2 = new URL(r.cdn);
+        const u3 = new URL(r.url);
+        u3.hash = '';
         if (
           u1.origin !== 'null' &&
           u2.origin !== 'null' &&
           (u1.protocol === 'http:' || u1.protocol === 'https:') &&
           (u2.protocol === 'http:' || u2.protocol === 'https:') &&
-          u1.origin !== u2.origin
+          (u3.protocol === 'http:' || u3.protocol === 'https:') &&
+          u1.origin !== u2.origin &&
+          (u3.origin === u2.origin || u3.origin === u1.origin)
         ) {
-          const k = u1.origin + '|' + u2.origin;
-          if (!seenPairs.has(k)) {
-            seenPairs.add(k);
-            s.corsBridgePairs.push({ page: u1.origin, cdn: u2.origin });
+          const k = u1.origin + '|' + u2.origin + '|' + u3.href;
+          if (!seenRules.has(k)) {
+            seenRules.add(k);
+            s.corsBridgeRules.push({ page: u1.origin, cdn: u2.origin, url: u3.href });
           }
         }
       } catch {}

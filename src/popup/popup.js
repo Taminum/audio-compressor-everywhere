@@ -25,7 +25,7 @@
     lastMode: 'allowlist',
     excludedSites: null,
     autoCorsSites: [],
-    corsBridgePairs: [],
+    corsBridgeRules: [],
     preset: 'ffz',
     threshold: -50,
     knee: 40,
@@ -187,7 +187,7 @@
       settings.excludedSites === null || !Array.isArray(settings.excludedSites)
         ? [...AceSites.DEFAULT_EXCLUSIONS]
         : AceSites.cleanHosts(settings.excludedSites);
-    settings.corsBridgePairs = AceSites.cleanPairs(settings.corsBridgePairs, settings.excludedSites);
+    settings.corsBridgeRules = AceSites.cleanBridgeRules(settings.corsBridgeRules, settings.excludedSites);
     settings.mode =
       settings.mode === 'allowlist' || settings.mode === 'global' || settings.mode === 'disabled'
         ? settings.mode
@@ -266,7 +266,7 @@
     if (Array.isArray(r.allowedSites)) settings.allowedSites = AceSites.clean(r.allowedSites);
     if (Array.isArray(r.excludedSites)) settings.excludedSites = AceSites.cleanHosts(r.excludedSites);
     if (Array.isArray(r.autoCorsSites)) settings.autoCorsSites = AceSites.clean(r.autoCorsSites);
-    if (Array.isArray(r.corsBridgePairs)) settings.corsBridgePairs = AceSites.cleanPairs(r.corsBridgePairs, settings.excludedSites);
+    if (Array.isArray(r.corsBridgeRules)) settings.corsBridgeRules = AceSites.cleanBridgeRules(r.corsBridgeRules, settings.excludedSites);
     if (r.mode) {
       settings.mode = r.mode;
       settings.enabled = r.mode !== 'disabled';
@@ -423,22 +423,32 @@
 
   // самый «информативный» фрейм: с работающим компрессором; иначе с конфликтом;
   // иначе с отказом захвата; иначе с пробой; иначе какой есть
-  let bridgeCandidateCdn = null;
+  let bridgeCandidate = null;
+
+  function formatResourceLabel(urlStr) {
+    try {
+      const u = new URL(urlStr);
+      const s = u.host + u.pathname + u.search;
+      return s.length > 42 ? s.slice(0, 39) + '…' : s;
+    } catch {
+      return String(urlStr || '');
+    }
+  }
 
   els.bridgeBtn.addEventListener('click', async () => {
-    const cdn = bridgeCandidateCdn;
-    if (!origin || !cdn) return;
+    const cand = bridgeCandidate;
+    if (!origin || !cand || !cand.cdn || !cand.url) return;
     els.bridgeBtn.disabled = true;
     try {
       const granted = await api.permissions.request({
         permissions: ['webRequest', 'webRequestBlocking'],
-        origins: [AceSites.patternFor(origin), AceSites.patternFor(cdn)],
+        origins: [AceSites.patternFor(origin), AceSites.patternFor(cand.cdn)],
       });
       if (!granted) {
         flash(acT('permDenied'));
         return;
       }
-      await consent('bridgeAdd', { page: origin, cdn });
+      await consent('bridgeAdd', { page: origin, cdn: cand.cdn, url: cand.url });
       renderControls();
       if (tab && tab.id >= 0) {
         api.tabs.sendMessage(tab.id, { type: 'ac-cors-reload' }).catch(() => {});
@@ -539,14 +549,15 @@
       settings.enabled &&
       st &&
       st.reason === 'nosignal' &&
-      Array.isArray(st.noCorsOrigins) &&
-      st.noCorsOrigins.find(
-        c => !settings.corsBridgePairs.some(p => p.page === origin && p.cdn === c),
+      Array.isArray(st.noCorsResources) &&
+      st.noCorsResources.find(
+        c => c && c.url && !settings.corsBridgeRules.some(r => r.page === origin && r.url === c.url),
       );
-    bridgeCandidateCdn = cand || null;
-    els.bridgeRow.hidden = !bridgeCandidateCdn;
-    if (bridgeCandidateCdn) {
-      els.bridgeLabel.textContent = acT('bridgeOffer', { h: AceSites.hostOf(bridgeCandidateCdn) });
+    bridgeCandidate = cand || null;
+    els.bridgeRow.hidden = !bridgeCandidate;
+    if (bridgeCandidate) {
+      els.bridgeLabel.textContent = acT('bridgeOffer', { h: formatResourceLabel(bridgeCandidate.url) });
+      els.bridgeLabel.title = bridgeCandidate.url;
     }
     // обходить нечего: на странице ни один плеер не обрабатывается
     const noDsp =
@@ -814,6 +825,11 @@
 
   /* --- чужие изменения настроек: страница настроек рядом, синхронизация --- */
   api.storage.onChanged.addListener((ch, area) => {
+    if (area === 'session' && settings && ch.corsBridgeRules) {
+      settings.corsBridgeRules = AceSites.cleanBridgeRules(ch.corsBridgeRules.newValue, settings.excludedSites);
+      renderControls();
+      return;
+    }
     if (area !== 'sync' || !settings) return;
     const keys = Object.keys(ch);
     // собственные правки ползунков сюда же и приходят — не дёргать ползунки под рукой
@@ -853,6 +869,10 @@
 
   async function init() {
     settings = await api.storage.sync.get(DEFAULTS);
+    try {
+      const br = await api.runtime.sendMessage({ type: 'ac-bridge-list' });
+      if (br && Array.isArray(br.corsBridgeRules)) settings.corsBridgeRules = br.corsBridgeRules;
+    } catch {}
     normalizeLocal(settings);
     acSetLang(settings.lang);
     applyStaticI18n();

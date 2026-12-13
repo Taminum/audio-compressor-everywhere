@@ -184,12 +184,15 @@
       toEngine({ type: 'ab', value: !!msg.value });
       sendResponse({ ok: true });
     } else if (msg.type === 'ac-cors-reload') {
-      check().then(() => toEngine({ type: 'cors-reload' }));
-      sendResponse({ ok: true });
+      check().then(() => {
+        toEngine({ type: 'cors-reload' });
+        sendResponse({ ok: true });
+      });
+      return true;
     } else if (msg.type === 'ac-recheck') {
-      // background: изменились согласие или разрешения — перепроверить немедленно
-      check();
-      sendResponse({ ok: true });
+      // background: изменились согласие или разрешения — перепроверить и доставить настройки
+      check().then(() => sendResponse({ ok: true }));
+      return true;
     }
   });
 

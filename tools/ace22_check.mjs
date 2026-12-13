@@ -1,12 +1,12 @@
-/* Приёмка ACE 2.2.0 (Firefox 162+, mock cubeb, БЕЗ ЗВУКА).
+/* Приёмка ACE 2.2.1 (Firefox 162+, mock cubeb, БЕЗ ЗВУКА).
  *
- * Три целевых сценария экспериментального CORS-моста (ACE 2.2):
- *   1. Публичный тестовый MP4 без ACAO (206 Range и 302 редирект) сжимается после
- *      явного согласия на пару (page, cdn) через #bridgeBtn в попапе (inRange → outRange).
- *   2. При выключенной опции (даже в Global), подписанном URL (?token=...),
- *      private / Set-Cookie ответах и fetch/XHR со страницы — сетевые ответы не
- *      изменяются, оригинал играет без ошибок.
- *   3. Отключение пары в Настройках отзывает webRequestBlocking + host-доступ к CDN,
+ * Проверки экспериментального CORS-моста (ACE 2.2):
+ *   1. Публичный тестовый MP4 без ACAO (206 Range и 302 редирект) сжимается ТОЛЬКО для
+ *      явно согласованного конкретного URL ресурса ({ page, cdn, url }) — другой URL на
+ *      том же CDN без согласия остаётся нативным; правила не сохраняются на диск (session-only).
+ *   2. При выключенной опции, подписанном URL (?token=...), private / Set-Cookie, fetch()
+ *      и ресурсах с уже существующим ACAO — сетевые ответы (включая Cache-Control) не меняются.
+ *   3. Отключение правила в Настройках отзывает webRequestBlocking + host-доступ к CDN,
  *      возвращает нативное воспроизведение и не оставляет загрязнения кэша в новой вкладке.
  *
  * Запуск: node tools/ace22_check.mjs
@@ -234,15 +234,41 @@ try {
     throw new Error(`${e.message} pop=${JSON.stringify(ps)} snap=${JSON.stringify(s)} perms=${JSON.stringify(perms)} sync=${JSON.stringify(syncSt)}`);
   });
   const rng1 = levels(await measure(p1, 4500), sActive.idx);
-  check('1.2 206 Range MP4 without ACAO compressed after explicit pair consent', sActive.el.nativeMuted === true && sActive.el.crossOrigin === 'anonymous' && rng1.inRange > 15 && rng1.outRange <= 8, { el: sActive.el, rng1 });
+  check('1.2 206 Range MP4 without ACAO compressed after explicit resource consent', sActive.el.nativeMuted === true && sActive.el.crossOrigin === 'anonymous' && rng1.inRange > 15 && rng1.outRange <= 8, { el: sActive.el, rng1 });
 
-  // Проверяем 302 без ACAO с уже согласованной парой
+  const sessionCheck = await run.evaluate(extPage, `(async () => {
+    const syncSt = await browser.storage.sync.get(null);
+    const listRes = await browser.runtime.sendMessage({ type: 'ac-bridge-list' });
+    return { syncHasBridge: 'corsBridgePairs' in syncSt || 'corsBridgeRules' in syncSt, rules: listRes && listRes.corsBridgeRules };
+  })()`);
+  check('1.2b rules live in session/memory only and are NOT persisted in storage.sync', !sessionCheck.syncHasBridge && Array.isArray(sessionCheck.rules) && sessionCheck.rules.length === 1 && sessionCheck.rules[0].url === B + '/range/tone.mp4?m=1', sessionCheck);
+
+  // Другой URL на ТОМ ЖЕ CDN без явного согласия НЕ должен автоматически попадать под мост!
+  await run.evaluate(p1, `window.t.setSrc('${B}/media/tone.mp4?other=1'); 1`);
+  const sOtherUrl = await waitFor('other URL on same CDN stays unbridged', async () => {
+    const s = await snap(p1);
+    return s.status === 'nosignal' && s.el.crossOrigin === null && s.el.t > 0.2 && s;
+  }, 9000);
+  const psOther = await waitFor('popup offers the exact new resource path', async () => {
+    const ps = await popState(pop1);
+    return ps.bridgeHidden === false && ps.bridgeLabel.includes('/media/tone.mp4?other=1') && ps;
+  }, 8000);
+  check('1.3 different URL on same CDN is NOT bridged automatically; popup offers exact new resource', sOtherUrl.el.nativeMuted === false && psOther.bridgeLabel.includes('tone.mp4?other=1'), { sOtherUrl, psOther });
+
+  // Явно согласованный 302-редирект (без ACAO) сжимается только для согласованного URL
+  const redirUrl = `${A}/redir-range/tone.mp4?m=2`;
+  const addRedirRes = await run.evaluate(extPage, `(async () => browser.runtime.sendMessage({ type: 'ac-consent', op: 'bridgeAdd', payload: { page: ${JSON.stringify(A)}, cdn: ${JSON.stringify(B)}, url: ${JSON.stringify(redirUrl)} } }))()`);
+  if (!addRedirRes || !addRedirRes.ok) throw new Error('bridgeAdd redirect failed: ' + JSON.stringify(addRedirRes));
   await run.evaluate(p1, `window.t.setSrc('/redir-range/tone.mp4?m=2'); 1`);
-  const sRedir = await waitFor('302 without ACAO compressed', async () => {
+  const sRedir = await waitFor('302 without ACAO compressed for consented redirect URL', async () => {
     const s = await snap(p1);
     return s.status === 'active' && s.el.src.includes('redir-range') && s;
-  }, 9000);
-  check('1.3 302 redirect without ACAO compressed for consented pair', sRedir.status === 'active' && sRedir.el.nativeMuted === true, sRedir.el);
+  }, 9000).catch(async e => {
+    const s = await snap(p1);
+    const diag = await run.evaluate(extPage, `(() => { const bg = browser.extension.getBackgroundPage(); return bg && bg.__aceBridgeDiag; })()`);
+    throw new Error(`${e.message} addRedir=${JSON.stringify(addRedirRes)} snap=${JSON.stringify(s)} diag=${JSON.stringify(diag)}`);
+  });
+  check('1.4 consented 302 redirect URL without ACAO compressed', sRedir.status === 'active' && sRedir.el.nativeMuted === true, sRedir.el);
 
   /* === 2. Ограничение области и отказ на чувствительных ответах === */
   log('--- 2. Изоляция fetch/XHR, ?token=, private, Set-Cookie ---');
@@ -274,19 +300,57 @@ try {
   }, 9000);
   check('2.4 Set-Cookie skipped and reverted natively', sCook.el.nativeMuted === false && sCook.el.err === null, sCook.el);
 
-  /* === 3. Отзыв пары в Настройках и возврат оригинала === */
-  log('--- 3. Отключение пары, отзыв прав и отсутствие загрязнения кэша ---');
+  // Проверка 2.5: Cache-Control: no-store ставится ТОЛЬКО на реально модифицированные ответы
+  const hdrRes = await run.evaluate(extPage, `(() => {
+    window.__aceObs = [];
+    window.__aceObsFn = d => {
+      const cc = (d.responseHeaders || []).find(h => h.name.toLowerCase() === 'cache-control');
+      const acao = (d.responseHeaders || []).find(h => h.name.toLowerCase() === 'access-control-allow-origin');
+      window.__aceObs.push({ url: d.url, cc: cc ? cc.value : null, acao: acao ? acao.value : null });
+    };
+    browser.webRequest.onCompleted.addListener(window.__aceObsFn, { urls: ['http://127.0.0.2/*'], types: ['media'] }, ['responseHeaders']);
+    return true;
+  })()`);
+  if (!hdrRes) throw new Error('observer setup failed');
+  await run.evaluate(p1, `window.t.setSrc('${B}/range/tone.mp4?m=1'); 1`);
+  await waitFor('bridged stream observed', async () => {
+    return run.evaluate(extPage, `window.__aceObs.some(x => x.url === '${B}/range/tone.mp4?m=1')`);
+  }, 8000);
+  await run.evaluate(p1, `window.t.setSrc('${B}/cache/tone.mp4?unapproved=1'); 1`);
+  await waitFor('unbridged stream observed', () => run.evaluate(extPage, `window.__aceObs.some(x => x.url === '${B}/cache/tone.mp4?unapproved=1')`), 8000);
+  const obsList = await run.evaluate(extPage, `(() => {
+    browser.webRequest.onCompleted.removeListener(window.__aceObsFn);
+    return window.__aceObs;
+  })()`);
+  const modRow = obsList.find(x => x.url === `${B}/range/tone.mp4?m=1`);
+  const unmodRow = obsList.find(x => x.url === `${B}/cache/tone.mp4?unapproved=1`);
+  check('2.5 Cache-Control: no-store applied ONLY to modified responses (unmodified keeps original Cache-Control)', !!(modRow && modRow.cc === 'no-store' && modRow.acao === A && unmodRow && unmodRow.cc === 'public, max-age=3600' && unmodRow.acao === null), { modRow, unmodRow, obsList });
+
+  /* === 3. Отзыв правил в Настройках и возврат оригинала === */
+  log('--- 3. Отключение правил, отзыв прав и отсутствие загрязнения кэша ---');
   await run.evaluate(p1, `window.t.setSrc('${B}/cache/tone.mp4?k=rev'); 1`);
+  await waitFor('cacheable video offers bridge button in popup', async () => {
+    const ps = await popState(pop1);
+    return ps.bridgeHidden === false && ps.bridgeLabel.includes('tone.mp4?k=rev') && ps;
+  }, 9000);
+  await activate(p1);
+  await scrollClick(pop1, '#bridgeBtn');
   await waitFor('cacheable video active on bridge', async () => (await snap(p1)).status === 'active', 9000);
 
-  await scrollClick(extPage, '#bridgeList .site .mini');
+  // Удаляем все активные правила (триггерим кнопки в #bridgeList до пустого списка)
+  for (let guard = 0; guard < 10; guard++) {
+    const hasBtn = await run.evaluate(extPage, `!!document.querySelector('#bridgeList .site .mini')`);
+    if (!hasBtn) break;
+    await scrollClick(extPage, '#bridgeList .site .mini');
+    await sleep(250);
+  }
   const sRev = await waitFor('bridge removed → native restored', async () => {
     const s = await snap(p1);
     return s.status === 'nosignal' && s.el.crossOrigin === null && s.el.nativeMuted === false && s;
   }, 9000).catch(async e => {
     const s = await snap(p1);
-    const pairs = await run.evaluate(extPage, `(async () => (await browser.storage.sync.get(['corsBridgePairs'])).corsBridgePairs)()`);
-    throw new Error(`${e.message} snap=${JSON.stringify(s)} pairs=${JSON.stringify(pairs)}`);
+    const rules = await run.evaluate(extPage, `(async () => browser.runtime.sendMessage({ type: 'ac-bridge-list' }))()`);
+    throw new Error(`${e.message} snap=${JSON.stringify(s)} rules=${JSON.stringify(rules)}`);
   });
   const permsAfter = await run.evaluate(extPage, `(async () => browser.permissions.getAll())()`);
   check('3.1 bridge removal restores native audio and revokes webRequestBlocking + CDN host perm', !permsAfter.permissions.includes('webRequestBlocking') && !permsAfter.origins.includes('http://127.0.0.2/*'), { sRev, permsAfter });

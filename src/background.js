@@ -22,7 +22,6 @@ const DEFAULTS = {
   lastMode: 'allowlist',
   excludedSites: null,
   autoCorsSites: [],
-  corsBridgePairs: [],
   preset: 'ffz',
   threshold: -50,
   knee: 40,
@@ -55,6 +54,31 @@ async function hasAllUrlsAccess() {
   }
 }
 
+let memBridgeRules = [];
+let sessionRulesLoaded = false;
+
+async function readSessionRules() {
+  if (sessionRulesLoaded) return memBridgeRules;
+  if (api.storage && api.storage.session) {
+    try {
+      const r = await api.storage.session.get({ corsBridgeRules: [] });
+      if (Array.isArray(r.corsBridgeRules)) memBridgeRules = r.corsBridgeRules;
+    } catch {}
+  }
+  sessionRulesLoaded = true;
+  return memBridgeRules;
+}
+
+async function writeSessionRules(rules) {
+  memBridgeRules = rules;
+  sessionRulesLoaded = true;
+  if (api.storage && api.storage.session) {
+    try {
+      await api.storage.session.set({ corsBridgeRules: rules });
+    } catch {}
+  }
+}
+
 async function load() {
   const v = await api.storage.sync.get(DEFAULTS);
   v.allowedSites = cleanSites(v.allowedSites);
@@ -63,7 +87,7 @@ async function load() {
     v.excludedSites === null || !Array.isArray(v.excludedSites)
       ? [...AceSites.DEFAULT_EXCLUSIONS]
       : AceSites.cleanHosts(v.excludedSites);
-  v.corsBridgePairs = AceSites.cleanPairs(v.corsBridgePairs, v.excludedSites);
+  v.corsBridgeRules = AceSites.cleanBridgeRules(await readSessionRules(), v.excludedSites);
   let mode = v.mode === 'allowlist' || v.mode === 'global' || v.mode === 'disabled'
     ? v.mode
     : (v.enabled === false ? 'disabled' : 'allowlist');
@@ -142,14 +166,15 @@ async function syncNow() {
   await syncBridge(st);
 }
 
-/* --- экспериментальный CORS-мост (2.2): строго по паре (page, cdn) и types:['media'] --- */
+/* --- экспериментальный CORS-мост (2.2.1): строго по конкретному согласованному URL и types:['media'] --- */
 
 const bridgeRuntime = {
   active: false,
   urlsKey: '',
-  pairs: [],
+  rules: [],
   excludedSites: [],
   tabTops: new Map(),
+  approvedReqs: new Map(),
   unsafeReq: new Set(),
 };
 
@@ -162,6 +187,43 @@ function hasHeader(headers, name, substr) {
   return false;
 }
 
+function bridgeContextOk(d) {
+  const topOrigin = bridgeRuntime.tabTops.get(d.tabId) || null;
+  if (topOrigin && AceSites.isExcluded(topOrigin, bridgeRuntime.excludedSites)) return false;
+  if (Array.isArray(d.frameAncestors)) {
+    for (const a of d.frameAncestors) {
+      if (a && a.url && AceSites.isExcluded(a.url, bridgeRuntime.excludedSites)) return false;
+    }
+  }
+  return true;
+}
+
+function onBridgeBeforeRequest(d) {
+  if (!bridgeRuntime.active || d.type !== 'media' || d.tabId < 0) return;
+  if (AceSites.hasSignedQuery(d.url)) return;
+  const docOrigin = originOf(d.documentUrl || d.originUrl);
+  const normUrl = AceSites.normalizeBridgeUrl(d.url);
+  if (!docOrigin || !normUrl || !bridgeContextOk(d)) return;
+  const rule = bridgeRuntime.rules.find(r => r.page === docOrigin && r.url === normUrl);
+  if (rule) bridgeRuntime.approvedReqs.set(d.requestId, rule);
+}
+
+function onBridgeBeforeRedirect(d) {
+  const rule = bridgeRuntime.approvedReqs.get(d.requestId);
+  if (!rule) return;
+  const redir = AceSites.normalizeBridgeUrl(d.redirectUrl);
+  const redirOrigin = originOf(d.redirectUrl);
+  if (
+    !redir ||
+    !redirOrigin ||
+    AceSites.hasSignedQuery(d.redirectUrl) ||
+    AceSites.isExcluded(redirOrigin, bridgeRuntime.excludedSites) ||
+    (redirOrigin !== rule.cdn && redirOrigin !== rule.page)
+  ) {
+    bridgeRuntime.approvedReqs.delete(d.requestId);
+  }
+}
+
 function onBridgeSendHeaders(d) {
   if (!bridgeRuntime.active || d.type !== 'media') return;
   if (hasHeader(d.requestHeaders, 'cookie') || hasHeader(d.requestHeaders, 'authorization')) {
@@ -171,29 +233,17 @@ function onBridgeSendHeaders(d) {
 
 function onBridgeHeadersReceived(d) {
   if (!bridgeRuntime.active || d.type !== 'media' || d.tabId < 0) return;
+  const rule = bridgeRuntime.approvedReqs.get(d.requestId);
+  if (!rule) return;
   if (d.statusCode !== 200 && d.statusCode !== 206 && !(d.statusCode >= 300 && d.statusCode < 400)) return;
-  if (bridgeRuntime.unsafeReq.has(d.requestId)) return;
-  if (AceSites.hasSignedQuery(d.url)) return;
+  if (bridgeRuntime.unsafeReq.has(d.requestId) || AceSites.hasSignedQuery(d.url) || !bridgeContextOk(d)) return;
 
   const docOrigin = originOf(d.documentUrl || d.originUrl);
   const targetOrigin = originOf(d.url);
-  if (!docOrigin || !targetOrigin) return;
-
-  // проверяем верхнюю страницу и цепочку предков на исключения
-  const topOrigin = bridgeRuntime.tabTops.get(d.tabId) || null;
-  if (topOrigin && AceSites.isExcluded(topOrigin, bridgeRuntime.excludedSites)) return;
-  if (Array.isArray(d.frameAncestors)) {
-    for (const a of d.frameAncestors) {
-      if (a && a.url && AceSites.isExcluded(a.url, bridgeRuntime.excludedSites)) return;
-    }
-  }
-
-  const pair = bridgeRuntime.pairs.find(p => {
-    if (p.page !== docOrigin) return false;
-    if (p.cdn === targetOrigin) return true;
-    return d.statusCode >= 300 && d.statusCode < 400 && targetOrigin === p.page;
-  });
-  if (!pair) return;
+  if (!docOrigin || docOrigin !== rule.page || !targetOrigin) return;
+  const allowedHop =
+    targetOrigin === rule.cdn || (d.statusCode >= 300 && d.statusCode < 400 && targetOrigin === rule.page);
+  if (!allowedHop) return;
 
   if (
     hasHeader(d.responseHeaders, 'set-cookie') ||
@@ -207,11 +257,11 @@ function onBridgeHeadersReceived(d) {
   const headers = (d.responseHeaders || []).filter(
     h => h.name.toLowerCase() !== 'access-control-allow-origin',
   );
-  headers.push({ name: 'Access-Control-Allow-Origin', value: pair.page });
+  headers.push({ name: 'Access-Control-Allow-Origin', value: rule.page });
   if (!hasHeader(headers, 'vary', 'origin')) {
     headers.push({ name: 'Vary', value: 'Origin' });
   }
-  // Запрещаем HTTP-кэширование модифицированного ответа (защита от загрязнения кэша)
+  // Запрещаем HTTP-кэширование ТОЛЬКО модифицированного ответа (защита от загрязнения кэша)
   const ccIdx = headers.findIndex(h => h.name.toLowerCase() === 'cache-control');
   if (ccIdx >= 0) headers[ccIdx] = { name: 'Cache-Control', value: 'no-store' };
   else headers.push({ name: 'Cache-Control', value: 'no-store' });
@@ -221,14 +271,18 @@ function onBridgeHeadersReceived(d) {
 
 function onBridgeDone(d) {
   bridgeRuntime.unsafeReq.delete(d.requestId);
+  bridgeRuntime.approvedReqs.delete(d.requestId);
 }
 
 function stopBridgeListeners() {
   bridgeRuntime.active = false;
   bridgeRuntime.urlsKey = '';
-  bridgeRuntime.pairs = [];
+  bridgeRuntime.rules = [];
+  bridgeRuntime.approvedReqs.clear();
   bridgeRuntime.unsafeReq.clear();
   if (!api.webRequest) return;
+  try { api.webRequest.onBeforeRequest.removeListener(onBridgeBeforeRequest); } catch {}
+  try { api.webRequest.onBeforeRedirect.removeListener(onBridgeBeforeRedirect); } catch {}
   try { api.webRequest.onBeforeSendHeaders.removeListener(onBridgeSendHeaders); } catch {}
   try { api.webRequest.onHeadersReceived.removeListener(onBridgeHeadersReceived); } catch {}
   try { api.webRequest.onCompleted.removeListener(onBridgeDone); } catch {}
@@ -237,12 +291,12 @@ function stopBridgeListeners() {
 
 async function syncBridge(st) {
   if (!st) st = await load();
-  if (!st.enabled || st.mode === 'disabled' || !st.corsBridgePairs.length || !api.webRequest) {
+  if (!st.enabled || st.mode === 'disabled' || !st.corsBridgeRules.length || !api.webRequest) {
     stopBridgeListeners();
     return;
   }
 
-  const origins = [...new Set(st.corsBridgePairs.flatMap(p => [patternOf(p.page), patternOf(p.cdn)]))].sort();
+  const origins = [...new Set(st.corsBridgeRules.flatMap(r => [patternOf(r.page), patternOf(r.cdn)]))].sort();
   let hasPerm = false;
   try {
     hasPerm = await api.permissions.contains({ permissions: ['webRequest', 'webRequestBlocking'], origins });
@@ -262,18 +316,20 @@ async function syncBridge(st) {
   } catch {}
 
   const urlsKey = origins.join('|');
-  bridgeRuntime.pairs = st.corsBridgePairs;
+  bridgeRuntime.rules = st.corsBridgeRules;
   bridgeRuntime.excludedSites = st.excludedSites;
   if (bridgeRuntime.active && bridgeRuntime.urlsKey === urlsKey) return;
 
   stopBridgeListeners();
-  bridgeRuntime.pairs = st.corsBridgePairs;
+  bridgeRuntime.rules = st.corsBridgeRules;
   bridgeRuntime.excludedSites = st.excludedSites;
   bridgeRuntime.urlsKey = urlsKey;
   bridgeRuntime.active = true;
 
   const filter = { urls: origins, types: ['media'] };
   try {
+    api.webRequest.onBeforeRequest.addListener(onBridgeBeforeRequest, filter);
+    api.webRequest.onBeforeRedirect.addListener(onBridgeBeforeRedirect, filter);
     api.webRequest.onBeforeSendHeaders.addListener(onBridgeSendHeaders, filter, ['requestHeaders']);
     api.webRequest.onHeadersReceived.addListener(onBridgeHeadersReceived, filter, ['blocking', 'responseHeaders']);
     api.webRequest.onCompleted.addListener(onBridgeDone, filter);
@@ -354,14 +410,15 @@ function changeConsent(op, payload) {
         if (!o) return { ok: false };
         const next = st.allowedSites.filter(x => x !== o);
         const nextCors = st.autoCorsSites.filter(x => x !== o);
-        const removedBridgeCdns = st.corsBridgePairs.filter(p => p.page === o).map(p => p.cdn);
-        const nextPairs = st.corsBridgePairs.filter(p => p.page !== o && p.cdn !== o);
-        await api.storage.sync.set({ allowedSites: next, autoCorsSites: nextCors, corsBridgePairs: nextPairs });
-        // host-доступ больше не нужен, если на этот же паттерн не осталось другого сайта/пары
+        const removedBridgeCdns = st.corsBridgeRules.filter(r => r.page === o).map(r => r.cdn);
+        const nextRules = st.corsBridgeRules.filter(r => r.page !== o && r.cdn !== o);
+        await api.storage.sync.set({ allowedSites: next, autoCorsSites: nextCors });
+        await writeSessionRules(nextRules);
+        // host-доступ больше не нужен, если на этот же паттерн не осталось другого сайта/правила
         if (st.mode !== 'global') {
           const keepPatterns = new Set([
             ...next.map(patternOf),
-            ...nextPairs.flatMap(p => [patternOf(p.page), patternOf(p.cdn)]),
+            ...nextRules.flatMap(r => [patternOf(r.page), patternOf(r.cdn)]),
           ]);
           for (const rem of [o, ...removedBridgeCdns]) {
             const pattern = patternOf(rem);
@@ -372,10 +429,12 @@ function changeConsent(op, payload) {
             }
           }
         }
-        if (!nextPairs.length && st.corsBridgePairs.length) {
+        if (!nextRules.length && st.corsBridgeRules.length) {
           try { await api.permissions.remove({ permissions: ['webRequest', 'webRequestBlocking'] }); } catch {}
         }
-        return { ok: true, allowedSites: next, autoCorsSites: nextCors, corsBridgePairs: nextPairs };
+        await syncBridge({ ...st, allowedSites: next, corsBridgeRules: nextRules });
+        await recheckAll();
+        return { ok: true, allowedSites: next, autoCorsSites: nextCors, corsBridgeRules: nextRules };
       }
       if (op === 'setMode') {
         const target = payload;
@@ -416,42 +475,44 @@ function changeConsent(op, payload) {
         return { ok: true, autoCorsSites: next };
       }
       if (op === 'bridgeAdd') {
-        const cleaned = AceSites.cleanPairs(
-          [...(st.corsBridgePairs || []), { page: payload && payload.page, cdn: payload && payload.cdn }],
+        const cleaned = AceSites.cleanBridgeRules(
+          [...(st.corsBridgeRules || []), { page: payload && payload.page, cdn: payload && payload.cdn, url: payload && payload.url }],
           st.excludedSites,
         );
-        if (cleaned.length <= (st.corsBridgePairs || []).length) return { ok: false, error: 'invalidBridgePair' };
-        const p = cleaned[cleaned.length - 1];
+        if (cleaned.length <= (st.corsBridgeRules || []).length) return { ok: false, error: 'invalidBridgeRule' };
+        const r = cleaned[cleaned.length - 1];
         const hasPerm = await api.permissions
-          .contains({ permissions: ['webRequest', 'webRequestBlocking'], origins: [patternOf(p.page), patternOf(p.cdn)] })
+          .contains({ permissions: ['webRequest', 'webRequestBlocking'], origins: [patternOf(r.page), patternOf(r.cdn)] })
           .catch(() => false);
         if (!hasPerm) return { ok: false, error: 'bridgePermMissing' };
-        await api.storage.sync.set({ corsBridgePairs: cleaned });
-        await syncBridge({ ...st, corsBridgePairs: cleaned });
-        return { ok: true, corsBridgePairs: cleaned };
+        await writeSessionRules(cleaned);
+        await syncBridge({ ...st, corsBridgeRules: cleaned });
+        await recheckAll();
+        return { ok: true, corsBridgeRules: cleaned };
       }
       if (op === 'bridgeRemove') {
         const page = originOf(payload && payload.page);
         const cdn = originOf(payload && payload.cdn);
-        if (!page || !cdn) return { ok: false };
-        const nextPairs = st.corsBridgePairs.filter(x => !(x.page === page && x.cdn === cdn));
-        await api.storage.sync.set({ corsBridgePairs: nextPairs });
+        const url = AceSites.normalizeBridgeUrl(payload && payload.url);
+        if (!page || !cdn || !url) return { ok: false };
+        const nextRules = st.corsBridgeRules.filter(x => !(x.page === page && x.cdn === cdn && x.url === url));
+        await writeSessionRules(nextRules);
         if (st.mode !== 'global') {
           const keep = new Set([
             ...st.allowedSites.map(patternOf),
-            ...nextPairs.flatMap(x => [patternOf(x.page), patternOf(x.cdn)]),
+            ...nextRules.flatMap(x => [patternOf(x.page), patternOf(x.cdn)]),
           ]);
-          for (const rem of [cdn]) {
-            const pat = patternOf(rem);
-            if (!keep.has(pat)) {
-              try { await api.permissions.remove({ origins: [pat] }); } catch {}
-            }
+          const pat = patternOf(cdn);
+          if (!keep.has(pat)) {
+            try { await api.permissions.remove({ origins: [pat] }); } catch {}
           }
         }
-        if (!nextPairs.length) {
+        if (!nextRules.length) {
           try { await api.permissions.remove({ permissions: ['webRequest', 'webRequestBlocking'] }); } catch {}
         }
-        return { ok: true, corsBridgePairs: nextPairs };
+        await syncBridge({ ...st, corsBridgeRules: nextRules });
+        await recheckAll();
+        return { ok: true, corsBridgeRules: nextRules };
       }
       return { ok: false };
     })
@@ -484,11 +545,11 @@ async function injectEngine(tabId, frameId) {
 /* Разрешён ли фрейм: проверяем режим, всю цепочку предков (включая about:blank /
  * about:srcdoc при ненулевом унаследованном origin), исключения и host-доступ.
  * Sandboxed-фреймы с непрозрачным origin ('null') никогда не наследуют доступ. */
-async function frameAllowed(sender, clientOrigin) {
+async function frameAllowed(sender, clientOrigin, preloaded) {
   if (!sender.tab || sender.tab.id == null || sender.frameId == null) {
     return { ok: false, top: null, frame: null, excluded: false };
   }
-  const st = await load();
+  const st = preloaded || (await load());
   const checkMode = st.mode === 'disabled' ? st.lastMode : st.mode;
 
   let allFrames = [];
@@ -558,16 +619,33 @@ api.runtime.onMessage.addListener((msg, sender) => {
       let st;
       try {
         st = await load();
-        verdict = await frameAllowed(sender, msg.frameOrigin);
+        verdict = await frameAllowed(sender, msg.frameOrigin, st);
       } catch {
         return { ok: false };
       }
-      if (verdict.ok && st.enabled && !msg.engine) await injectEngine(sender.tab.id, sender.frameId);
+      if (verdict.ok && st.enabled && !msg.engine) {
+        if (!originOf(sender.url)) {
+          const cur = await api.webNavigation.getFrame({ tabId: sender.tab.id, frameId: sender.frameId }).catch(() => null);
+          if (!cur || originOf(cur.url) || String(cur.url || '').split('#')[0] !== String(sender.url || '').split('#')[0]) {
+            return { ok: true, allowed: false, excluded: false, settings: st };
+          }
+        }
+        await injectEngine(sender.tab.id, sender.frameId);
+      }
       return { ok: true, allowed: verdict.ok, excluded: !!verdict.excluded, settings: st };
     })();
   }
 
-  // менять согласие, режим и исключения могут только собственные страницы расширения (попап, настройки)
+  if (
+    msg.type === 'ac-bridge-list' &&
+    sender.id === api.runtime.id &&
+    typeof sender.url === 'string' &&
+    sender.url.startsWith(api.runtime.getURL(''))
+  ) {
+    return load().then(st => ({ ok: true, corsBridgeRules: st.corsBridgeRules }));
+  }
+
+  // менять согласие, режим, исключения и правила CORS-моста могут только собственные страницы расширения
   if (
     msg.type === 'ac-consent' &&
     sender.id === api.runtime.id &&
@@ -638,10 +716,11 @@ async function recheckAll() {
       await api.storage.sync.set({ mode: 'allowlist', lastMode: 'allowlist', enabled: true });
     }
     const tabs = await api.tabs.query({});
-    for (const t of tabs) {
-      if (t.id == null) continue;
-      api.tabs.sendMessage(t.id, { type: 'ac-recheck' }).catch(() => {});
-    }
+    await Promise.allSettled(
+      tabs
+        .filter(t => t.id != null)
+        .map(t => api.tabs.sendMessage(t.id, { type: 'ac-recheck' }).catch(() => {})),
+    );
   } catch {}
   sync();
 }

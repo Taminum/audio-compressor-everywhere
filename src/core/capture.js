@@ -90,13 +90,32 @@ function acSiteBlocked() {
 const acActiveHere = () => !!s && s.enabled && !acSiteBlocked();
 const acAutoCorsHere = () => !!(s && Array.isArray(s.autoCorsSites) && s.autoCorsSites.includes(location.origin));
 
-function acBridgeOriginsHere() {
-  const out = new Set();
-  if (!s || !Array.isArray(s.corsBridgePairs)) return out;
-  for (const p of s.corsBridgePairs) {
-    if (p && p.page === location.origin && typeof p.cdn === 'string') out.add(p.cdn);
+function acNormalizeBridgeUrl(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password) return null;
+    return u.origin + u.pathname + u.search;
+  } catch {
+    return null;
+  }
+}
+
+function acBridgeRulesHere() {
+  const out = [];
+  if (!s || !Array.isArray(s.corsBridgeRules)) return out;
+  for (const r of s.corsBridgeRules) {
+    if (r && r.page === location.origin && typeof r.cdn === 'string' && typeof r.url === 'string') out.push(r);
   }
   return out;
+}
+
+function acBridgeRuleForUrl(url) {
+  const norm = acNormalizeBridgeUrl(url);
+  if (!norm || acHasSignedQuery(norm)) return null;
+  for (const r of acBridgeRulesHere()) {
+    if (r.url === norm) return r;
+  }
+  return null;
 }
 
 const AC_SIGNED_PARAMS = new Set([
@@ -499,9 +518,10 @@ function acBindTrack(st, track) {
 
 function acProbeCorsHead(st, el, url) {
   if (!acArmed || !acAllowed || st.dead) return;
-  const bridges = acBridgeOriginsHere();
   const eligCdn = acEligibleBridgeCdn(url);
-  if (eligCdn && bridges.has(eligCdn)) {
+  const normUrl = acNormalizeBridgeUrl(url);
+  const bridgeRule = acBridgeRuleForUrl(url);
+  if (bridgeRule) {
     if (!st.dead && st.el === el && acMediaHttpUrl(el) === url && !el.hasAttribute('crossorigin')) {
       st.corsAvailable = true;
       acPushStatus();
@@ -521,9 +541,10 @@ function acProbeCorsHead(st, el, url) {
     }
   };
   const markNoCors = () => {
-    if (!eligCdn) return;
-    acNoCorsOrigins.set(el, { key: acSrcKey(el), origin: eligCdn });
-    if (!st.dead && st.el === el) st.noCorsOrigin = eligCdn;
+    if (!eligCdn || !normUrl) return;
+    const res = { cdn: eligCdn, url: normUrl };
+    acNoCorsOrigins.set(el, { key: acSrcKey(el), ...res });
+    if (!st.dead && st.el === el) st.noCorsResource = res;
     acPushStatus();
   };
   const cached = acCorsProbeCache.get(url);
@@ -768,11 +789,11 @@ function acAttachCorsReloadGuards(el, saved) {
 function acCorsReload() {
   if (!acArmed || !acAllowed) return false;
   let triggered = false;
-  const bridges = acBridgeOriginsHere();
   const candidates = new Set();
   for (const st of acStates.values()) {
     const nc = acNoCorsOrigins.get(st.el);
-    if (st.corsAvailable || (nc && nc.key === acSrcKey(st.el) && bridges.has(nc.origin))) {
+    const url = acMediaHttpUrl(st.el);
+    if (st.corsAvailable || (url && acBridgeRuleForUrl(url)) || (nc && nc.key === acSrcKey(st.el) && acBridgeRuleForUrl(nc.url))) {
       candidates.add(st.el);
     }
   }
@@ -781,13 +802,12 @@ function acCorsReload() {
     const key = acSrcKey(el);
     const nc = acNoCorsOrigins.get(el);
     const url = acMediaHttpUrl(el);
-    const bCdn = url ? acEligibleBridgeCdn(url) : null;
     if (
       acPlaying(el) &&
       !el.hasAttribute('crossorigin') &&
       ((v && v.key === key && v.why === 'corsavailable') ||
-        (nc && nc.key === key && bridges.has(nc.origin)) ||
-        (bCdn && bridges.has(bCdn)))
+        (nc && nc.key === key && acBridgeRuleForUrl(nc.url)) ||
+        (url && acBridgeRuleForUrl(url)))
     ) {
       candidates.add(el);
     }
@@ -808,11 +828,11 @@ function acCorsReload() {
     if (st) acRelease(st, 'corsreload');
     acVerdict.delete(el);
     acCorsReloading.set(el, saved);
-    const bridgeCdn = acEligibleBridgeCdn(url);
+    const bridgeRule = acBridgeRuleForUrl(url);
     try {
       el.crossOrigin = 'anonymous';
       if (!saved.hadAttr) acAceOwnedCors.add(el);
-      if (bridgeCdn && bridges.has(bridgeCdn)) acBridgeOwnedCors.set(el, bridgeCdn);
+      if (bridgeRule) acBridgeOwnedCors.set(el, bridgeRule.url);
     } catch {
       acCorsReloading.delete(el);
       continue;
@@ -915,13 +935,9 @@ function acCandidateUrlForAutoCors(el, explicitRaw) {
       : el.getAttribute('src') || (el.querySelector && el.querySelector('source[src]')?.getAttribute('src')) || '';
   const url = acResolveHttpUrl(raw);
   if (!url || acCorsFailedUrls.has(url)) return null;
-  const bridges = acBridgeOriginsHere();
-  if (!acIsCrossOriginHttp(url)) {
-    return bridges.size > 0 && !acHasSignedQuery(url) ? url : null;
-  }
+  if (acBridgeRuleForUrl(url)) return url;
+  if (!acIsCrossOriginHttp(url)) return null;
   if (acAutoCorsHere()) return url;
-  const eligCdn = acEligibleBridgeCdn(url);
-  if (eligCdn && bridges.has(eligCdn)) return url;
   return null;
 }
 
@@ -929,13 +945,12 @@ function acApplyAutoCorsGuard(el, url) {
   if (acAutoCorsTagged.get(el) === url) return;
   if (acCorsReloading.has(el)) return;
   if (el.hasAttribute('crossorigin') && !acAceOwnedCors.has(el)) return;
-  const eligCdn = acEligibleBridgeCdn(url);
-  const byBridge = !acAutoCorsHere() && eligCdn && acBridgeOriginsHere().has(eligCdn);
+  const bridgeRule = !acAutoCorsHere() ? acBridgeRuleForUrl(url) : null;
   try {
     if (!el.hasAttribute('crossorigin')) {
       el.crossOrigin = 'anonymous';
       acAceOwnedCors.add(el);
-      if (byBridge) acBridgeOwnedCors.set(el, eligCdn);
+      if (bridgeRule) acBridgeOwnedCors.set(el, bridgeRule.url);
     }
   } catch {
     return;
@@ -1013,8 +1028,8 @@ function acSyncHooks() {
     AC_MEDIA_PROTO.play = AC_ORIG_PLAY;
   }
 
-  const wantAutoCors = acArmed && !acLegacy && (acAutoCorsHere() || acBridgeOriginsHere().size > 0);
-  const autoCorsCheck = () => acArmed && (acAutoCorsHere() || acBridgeOriginsHere().size > 0);
+  const wantAutoCors = acArmed && !acLegacy && (acAutoCorsHere() || acBridgeRulesHere().length > 0);
+  const autoCorsCheck = () => acArmed && (acAutoCorsHere() || acBridgeRulesHere().length > 0);
   if (wantAutoCors && !acAutoCorsHooked) {
     acAutoCorsHooked = true;
     if (AC_SRC_DESC && AC_SRC_DESC.set) {
@@ -1117,10 +1132,9 @@ function acDisarm() {
 }
 
 function acRevertRemovedBridges() {
-  const bridges = acBridgeOriginsHere();
   for (const el of acAllKnownMedia()) {
-    const cdn = acBridgeOwnedCors.get(el);
-    if (cdn && (!acArmed || !bridges.has(cdn))) {
+    const bridgedUrl = acBridgeOwnedCors.get(el);
+    if (bridgedUrl && (!acArmed || !acBridgeRuleForUrl(bridgedUrl))) {
       acBridgeOwnedCors.delete(el);
       acAceOwnedCors.delete(el);
       const st = acStates.get(el);
@@ -1197,15 +1211,16 @@ function acPushStatus() {
   let conflict = 0;
   let unsupported = 0;
   let media = 0;
-  const noCorsSet = new Set();
-  const bridges = acBridgeOriginsHere();
+  const noCorsMap = new Map();
   try {
     for (const el of acAllKnownMedia()) {
       media++;
       const playing = acPlaying(el);
       const key = acSrcKey(el);
       const nc = acNoCorsOrigins.get(el);
-      if (playing && nc && nc.key === key && !bridges.has(nc.origin)) noCorsSet.add(nc.origin);
+      if (playing && nc && nc.key === key && nc.url && !acBridgeRuleForUrl(nc.url)) {
+        noCorsMap.set(nc.url, { cdn: nc.cdn, url: nc.url });
+      }
       const v = acVerdict.get(el);
       if (!playing || !v || v.key !== key) continue;
       if (v.why === 'corsavailable') corsAvailable++;
@@ -1215,7 +1230,8 @@ function acPushStatus() {
     }
   } catch {}
   for (const st of acStates.values()) {
-    if (st.noCorsOrigin && !bridges.has(st.noCorsOrigin)) noCorsSet.add(st.noCorsOrigin);
+    const r = st.noCorsResource;
+    if (r && r.url && !acBridgeRuleForUrl(r.url)) noCorsMap.set(r.url, r);
   }
   acStats.active = active;
   acStats.probing = probing;
@@ -1245,7 +1261,7 @@ function acPushStatus() {
                         : unsupported
                           ? 'unsupported'
                           : 'idle';
-  acLastStatus = { reason, legacy: acLegacy, media, noCorsOrigins: [...noCorsSet], stats: { ...acStats } };
+  acLastStatus = { reason, legacy: acLegacy, media, noCorsResources: [...noCorsMap.values()], stats: { ...acStats } };
   if (acOnStatus) acOnStatus(acLastStatus);
 }
 
