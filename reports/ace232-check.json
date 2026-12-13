@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-13T20:28:08.345Z",
-  "version": "2.3.2",
+  "date": "2026-12-13T22:57:57.010Z",
+  "version": "2.3.3",
   "checks": [
     {
       "name": "0. mock-cubeb isolation proven before play",
@@ -22,7 +22,7 @@
         "el": {
           "paused": false,
           "nativeMuted": true,
-          "t": 0.79,
+          "t": 0.74,
           "rate": 1.25,
           "vol": 0.75,
           "err": null,
@@ -62,9 +62,9 @@
         },
         "hLvl": {
           "inRange": 19.97,
-          "outRange": 7.22,
+          "outRange": 7.18,
           "nLoud": 245,
-          "nQuiet": 176
+          "nQuiet": 174
         }
       }
     },
@@ -75,7 +75,7 @@
         "el": {
           "paused": false,
           "nativeMuted": true,
-          "t": 0.23,
+          "t": 0.24,
           "rate": 1,
           "vol": 1,
           "err": null,
@@ -183,7 +183,7 @@
       "detail": {
         "status": "Redirect detected — CORS unconfirmed (playing original)",
         "inspectHidden": false,
-        "note": "CORS rule unavailable: redirect hides target host from page."
+        "note": "CORS rule unavailable until target host is checked safely."
       }
     },
     {
@@ -192,22 +192,32 @@
       "detail": {
         "uiAfter": "Read-only check: final response lacks Access-Control-Allow-Origin (1 redirect(s)).",
         "networkTrace": {
-          "active": true,
+          "active": false,
           "requestsCount": 2,
+          "mediaRequestsCount": 0,
+          "probeRequestsCount": 2,
           "hasRedirect": true,
           "redirectCount": 1,
           "originChanged": true,
           "distinctOriginsCount": 2,
+          "finalTargetRole": "third_party",
           "diagnosis": "no_acao_on_final_response",
-          "chains": [
+          "bridgeEligibility": "eligible_external_redirect",
+          "mediaChains": [],
+          "probeChains": [
             {
               "reqType": "probe",
               "method": "HEAD",
               "redirectsCount": 1,
               "originChanged": true,
+              "reqCookieOnPageOnly": false,
+              "reqCookieOnCrossOrigin": false,
+              "reqAuthPresent": false,
               "finalStatus": 200,
               "finalHasAcao": false,
               "finalAcaoMatch": "none",
+              "finalMediaKind": "media",
+              "finalTargetRole": "third_party",
               "errored": false,
               "hops": [
                 {
@@ -216,12 +226,15 @@
                   "originRole": "page",
                   "nextOriginRole": "third_party",
                   "originChanged": true,
+                  "reqHasCookie": false,
+                  "reqHasAuth": false,
                   "hasAcao": false,
                   "acaoMatch": "none",
                   "hasVaryOrigin": false,
                   "hasSetCookie": false,
                   "hasAuthChallenge": false,
                   "cachePrivate": false,
+                  "mediaKind": "unknown",
                   "isPrivateIp": true
                 },
                 {
@@ -230,12 +243,15 @@
                   "originRole": "third_party",
                   "nextOriginRole": null,
                   "originChanged": false,
+                  "reqHasCookie": false,
+                  "reqHasAuth": false,
                   "hasAcao": false,
                   "acaoMatch": "none",
                   "hasVaryOrigin": false,
                   "hasSetCookie": false,
                   "hasAuthChallenge": false,
                   "cachePrivate": false,
+                  "mediaKind": "media",
                   "isPrivateIp": false
                 }
               ]
@@ -245,9 +261,14 @@
               "method": "GET",
               "redirectsCount": 1,
               "originChanged": true,
+              "reqCookieOnPageOnly": false,
+              "reqCookieOnCrossOrigin": false,
+              "reqAuthPresent": false,
               "finalStatus": 200,
               "finalHasAcao": false,
               "finalAcaoMatch": "none",
+              "finalMediaKind": "media",
+              "finalTargetRole": "third_party",
               "errored": false,
               "hops": [
                 {
@@ -256,12 +277,15 @@
                   "originRole": "page",
                   "nextOriginRole": "third_party",
                   "originChanged": true,
+                  "reqHasCookie": false,
+                  "reqHasAuth": false,
                   "hasAcao": false,
                   "acaoMatch": "none",
                   "hasVaryOrigin": false,
                   "hasSetCookie": false,
                   "hasAuthChallenge": false,
                   "cachePrivate": false,
+                  "mediaKind": "unknown",
                   "isPrivateIp": true
                 },
                 {
@@ -270,12 +294,119 @@
                   "originRole": "third_party",
                   "nextOriginRole": null,
                   "originChanged": false,
+                  "reqHasCookie": false,
+                  "reqHasAuth": false,
                   "hasAcao": false,
                   "acaoMatch": "none",
                   "hasVaryOrigin": false,
                   "hasSetCookie": false,
                   "hasAuthChallenge": false,
                   "cachePrivate": false,
+                  "mediaKind": "media",
+                  "isPrivateIp": true
+                }
+              ]
+            }
+          ],
+          "chains": [
+            {
+              "reqType": "probe",
+              "method": "HEAD",
+              "redirectsCount": 1,
+              "originChanged": true,
+              "reqCookieOnPageOnly": false,
+              "reqCookieOnCrossOrigin": false,
+              "reqAuthPresent": false,
+              "finalStatus": 200,
+              "finalHasAcao": false,
+              "finalAcaoMatch": "none",
+              "finalMediaKind": "media",
+              "finalTargetRole": "third_party",
+              "errored": false,
+              "hops": [
+                {
+                  "kind": "redirect",
+                  "statusCode": 302,
+                  "originRole": "page",
+                  "nextOriginRole": "third_party",
+                  "originChanged": true,
+                  "reqHasCookie": false,
+                  "reqHasAuth": false,
+                  "hasAcao": false,
+                  "acaoMatch": "none",
+                  "hasVaryOrigin": false,
+                  "hasSetCookie": false,
+                  "hasAuthChallenge": false,
+                  "cachePrivate": false,
+                  "mediaKind": "unknown",
+                  "isPrivateIp": true
+                },
+                {
+                  "kind": "response",
+                  "statusCode": 200,
+                  "originRole": "third_party",
+                  "nextOriginRole": null,
+                  "originChanged": false,
+                  "reqHasCookie": false,
+                  "reqHasAuth": false,
+                  "hasAcao": false,
+                  "acaoMatch": "none",
+                  "hasVaryOrigin": false,
+                  "hasSetCookie": false,
+                  "hasAuthChallenge": false,
+                  "cachePrivate": false,
+                  "mediaKind": "media",
+                  "isPrivateIp": false
+                }
+              ]
+            },
+            {
+              "reqType": "probe",
+              "method": "GET",
+              "redirectsCount": 1,
+              "originChanged": true,
+              "reqCookieOnPageOnly": false,
+              "reqCookieOnCrossOrigin": false,
+              "reqAuthPresent": false,
+              "finalStatus": 200,
+              "finalHasAcao": false,
+              "finalAcaoMatch": "none",
+              "finalMediaKind": "media",
+              "finalTargetRole": "third_party",
+              "errored": false,
+              "hops": [
+                {
+                  "kind": "redirect",
+                  "statusCode": 302,
+                  "originRole": "page",
+                  "nextOriginRole": "third_party",
+                  "originChanged": true,
+                  "reqHasCookie": false,
+                  "reqHasAuth": false,
+                  "hasAcao": false,
+                  "acaoMatch": "none",
+                  "hasVaryOrigin": false,
+                  "hasSetCookie": false,
+                  "hasAuthChallenge": false,
+                  "cachePrivate": false,
+                  "mediaKind": "unknown",
+                  "isPrivateIp": true
+                },
+                {
+                  "kind": "response",
+                  "statusCode": 200,
+                  "originRole": "third_party",
+                  "nextOriginRole": null,
+                  "originChanged": false,
+                  "reqHasCookie": false,
+                  "reqHasAuth": false,
+                  "hasAcao": false,
+                  "acaoMatch": "none",
+                  "hasVaryOrigin": false,
+                  "hasSetCookie": false,
+                  "hasAuthChallenge": false,
+                  "cachePrivate": false,
+                  "mediaKind": "media",
                   "isPrivateIp": true
                 }
               ]

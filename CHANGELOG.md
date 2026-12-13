@@ -4,6 +4,32 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.3.3] — 2026-12-14 (Firefox)
+
+### Changed & Fixed
+- **Session redirect bridge for `302` (`Set-Cookie` on 302 only, `?query`, missing `ACAO` on final CDN):**
+  - Reviewed and narrowed overly broad bridge heuristics across [src/sites.js](src/sites.js),
+    [src/background.js](src/background.js), [src/core/capture.js](src/core/capture.js),
+    and [src/popup/popup.js](src/popup/popup.js):
+    - Separated **redirect `Set-Cookie`** (allowed on the intermediate same-origin `302` hop)
+      and **first-party same-origin `Cookie` headers** from **cross-origin request `Cookie`**,
+      `Authorization`, `WWW-Authenticate`, `Cache-Control: private`, final `200/206 Set-Cookie`,
+      and non-media (`text/*`, `application/json`, `application/xml`) responses (all remain strictly rejected).
+    - Added explicit `allowRedirect: true` strictly for **session-only (`storage.session`)**
+      `exact` URL rules targeting a verified `cdn` origin after explicit click-only read-only
+      inspection; permanent (`storage.local`) rules continue to reject page-origin redirects and queries.
+    - Tracks verified final redirect URLs per tab session (`approvedFinalUrls`) so `206` Range seeks stay compressed.
+- **Separated read-only `media` vs `probe` traces and cookie/auth booleans:**
+  - Read-only network diagnostics (`Check redirect (read-only)`, visible directly in the popup when
+    `nosignal` occurs) now uses non-blocking `onBeforeSendHeaders` (`['requestHeaders']`) booleans
+    to distinguish `redirect_set_cookie_only`, `cookie_in_cross_origin_request`, `auth_in_request`,
+    `set_cookie_on_final_response`, and `document_or_private_response`, reports `mediaChains` vs `probeChains`,
+    clears `active: false` reliably on finish, and surfaces **Allow once** (`session`) when safe without touching URL leaks in **Copy diagnostics**.
+
+### Verification & report
+- Targeted `mock-cubeb` verification: `ace233_check.mjs` (`10/10 PASS`), `ace232_check.mjs` (`7/7 PASS`),
+  `ace22_check.mjs` (`14/14 PASS`), `ace2_unit.mjs` (`ALL PASS`), `web-ext lint` (`0` errors/warnings).
+
 ## [2.3.2] — 2026-12-14 (Firefox)
 
 ### Changed & Fixed

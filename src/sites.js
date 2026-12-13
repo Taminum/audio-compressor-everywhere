@@ -310,6 +310,7 @@ const AceSites = (() => {
     if (!url) return null;
     const urlOrig = originOf(url);
     if (urlOrig !== cdn && urlOrig !== page) return null;
+    if (persistence === 'local' && urlOrig === page) return null;
     let u;
     try {
       u = new URL(url);
@@ -319,7 +320,10 @@ const AceSites = (() => {
     if (hasSignedQuery(url) || isSensitivePath(u.pathname)) return null;
     if (persistence === 'local' && !isStablePublicExactUrl(url)) return null;
 
-    return { page, cdn, scope: 'exact', action, persistence, url };
+    const allowRedirect = persistence === 'session' && urlOrig === page;
+    return allowRedirect
+      ? { page, cdn, scope: 'exact', action, persistence, url, allowRedirect: true }
+      : { page, cdn, scope: 'exact', action, persistence, url };
   }
 
   function ruleTargetKey(r) {

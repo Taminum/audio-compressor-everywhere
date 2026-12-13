@@ -197,6 +197,7 @@ try {
   };
 
   await r.evaluate(extPage, `(async () => { await browser.storage.sync.set({ lang: 'en' }); })()`);
+  await waitFor('options loaded', () => r.evaluate(extPage, `document.querySelectorAll('#exclList .site').length > 0 && document.querySelector('#optLangSel')?.value === 'en'`), 5000);
   await scrollClick(extPage, '.mode-btn[data-mode="global"]');
   await waitFor('global mode enabled', () => r.evaluate(extPage, `browser.storage.sync.get('mode').then(v => v.mode === 'global')`), 6000);
   // Включить autoCors на сайте A (конфиг: mode=global, autoCompat=site)
@@ -258,10 +259,9 @@ try {
     sOpq.diag);
 
   const popOpq = await openPopup(pOpq);
-  await scrollClick(popOpq, '#more summary');
   const uiBefore = await r.evaluate(popOpq, `({
     status: document.querySelector('#statusText').textContent,
-    inspectHidden: document.querySelector('#inspectNetBtn').hidden,
+    inspectHidden: document.querySelector('#inspectNetBtn').hidden || document.querySelector('#redirectDiagRow').hidden,
     note: document.querySelector('#netDiagNote').textContent,
   })`);
   check('3.2 popup shows honest "Redirect detected — CORS unconfirmed", opaque bridge note, and read-only button',
@@ -272,6 +272,7 @@ try {
   await waitFor('read-only netdiag finished', () => r.evaluate(popOpq, `!document.querySelector('#inspectNetBtn').disabled && /Read-only check:/.test(document.querySelector('#netDiagNote').textContent)`), 8000);
   const uiAfter = await r.evaluate(popOpq, `document.querySelector('#netDiagNote').textContent`);
 
+  await scrollClick(popOpq, '#more summary');
   await r.evaluate(popOpq, `(() => {
     window.__copied = null;
     navigator.clipboard.writeText = async t => { window.__copied = t; };

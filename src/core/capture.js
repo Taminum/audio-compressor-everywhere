@@ -944,7 +944,7 @@ function acCorsReloadElement(el, explicitUrl, mode) {
   if (!acArmed || !acAllowed) return false;
   const url = explicitUrl || acMediaHttpUrl(el);
   if (!url || acCorsReloading.has(el)) return false;
-  if (mode !== 'manual' && acCorsFailedUrls.has(url)) return false;
+  if (mode !== 'manual' && mode !== 'bridge' && acCorsFailedUrls.has(url)) return false;
   const key = acSrcKey(el);
   if (mode === 'auto') {
     if (acAutoCorsAttempted.get(el) === key) return false;
@@ -1335,15 +1335,17 @@ function acApplySettings() {
   if (want && !acArmed) acArm();
   else if (!want && acArmed) acDisarm();
   else if (want) {
-    if (acAutoCorsHere()) {
-      for (const el of acAllKnownMedia()) {
-        const v = acVerdict.get(el);
-        const key = acSrcKey(el);
-        if (v && v.key === key && (v.why === 'corsavailable' || v.why === 'nosignal')) {
-          const url = acMediaHttpUrl(el);
-          const meta = url ? acCorsProbeMeta.get(url) : null;
-          if (meta && meta.ok && meta.crossOrigin && acAutoCorsAttempted.get(el) !== key) acVerdict.delete(el);
-        }
+    for (const el of acAllKnownMedia()) {
+      const v = acVerdict.get(el);
+      const key = acSrcKey(el);
+      const url = acMediaHttpUrl(el);
+      if (url && acBridgeRuleForUrl(url)) {
+        acCorsFailedUrls.delete(url);
+        acAutoCorsFailedUrls.delete(url);
+        if (v && v.key === key && (v.why === 'nosignal' || v.why === 'corsavailable')) acVerdict.delete(el);
+      } else if (acAutoCorsHere() && v && v.key === key && (v.why === 'corsavailable' || v.why === 'nosignal')) {
+        const meta = url ? acCorsProbeMeta.get(url) : null;
+        if (meta && meta.ok && meta.crossOrigin && acAutoCorsAttempted.get(el) !== key) acVerdict.delete(el);
       }
     }
     acSyncHooks();
@@ -1528,9 +1530,9 @@ function acPushStatus() {
   let bridgeSkipReason = 'none';
   if (sourceKind !== 'http') bridgeSkipReason = 'non_http_source';
   else if (originRelation === 'same-origin') bridgeSkipReason = 'same_origin_url';
+  else if (dUrl && acHasSignedQuery(dUrl)) bridgeSkipReason = 'signed_query_blocked';
   else if (originRelation === 'unknown_after_redirect') bridgeSkipReason = 'opaque_redirect_unknown_target';
   else if (dUrl && !acEligibleBridgeCdn(dUrl)) bridgeSkipReason = 'excluded_or_private_target';
-  else if (dUrl && acHasSignedQuery(dUrl)) bridgeSkipReason = 'signed_query_blocked';
   else if (hasQuery) bridgeSkipReason = 'query_session_only';
   else bridgeSkipReason = 'eligible';
 
@@ -1568,10 +1570,16 @@ function acPushStatus() {
     stats: { ...acStats },
   };
 
+  const normRedirectUrl =
+    !rrDiag && originRelation === 'unknown_after_redirect' && dUrl && !acHasSignedQuery(dUrl)
+      ? acNormalizeBridgeUrl(dUrl)
+      : null;
+
   acLastStatus = {
     reason,
     detailReason,
     diag,
+    redirectCandidateUrl: normRedirectUrl,
     legacy: acLegacy,
     media,
     noCorsResources: [...noCorsMap.values()],

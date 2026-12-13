@@ -98,8 +98,16 @@ class Stand(http.server.SimpleHTTPRequestHandler):
                 self.send_header('Content-Length', '0')
                 if 'cors' in prefix:
                     self.send_header('Access-Control-Allow-Origin', '*')
+                if prefix == '/redir-cookie/':
+                    self.send_header('Set-Cookie', 'edge_affinity=1; Path=/')
                 self.end_headers()
                 return
+        if p.startswith('/redir-doc/'):
+            self.send_response(302)
+            self.send_header('Location', f'http://{HOST_B}/embed.html' + qs)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
         if p.startswith('/cors-head-only/'):
             media = (ROOT / 'media').resolve()
             f = (media / p[len('/cors-head-only/'):]).resolve()
@@ -181,6 +189,9 @@ def main():
             (HOST_A, PORT),
             handler(ROOT / 'site', {
                 '/redir/': f'http://{HOST_B}/media/',
+                '/redir-cookie/': f'http://{HOST_B}/range/',
+                '/redir-final-setcookie/': f'http://{HOST_B}/setcookie/',
+                '/redir-private/': f'http://{HOST_B}/private/',
                 '/redir-same/': f'http://{HOST_A}/media/',
                 '/redir-cors/': f'http://{HOST_B}/cors/',
                 '/redir-cors-no-head/': f'http://{HOST_B}/cors-no-head/',
