@@ -32,6 +32,8 @@ class Stand(http.server.SimpleHTTPRequestHandler):
 
     def __init__(self, req, addr, server, base, redirects):
         self.acao = False
+        self.extra_headers = []
+        self.allow_range = False
         self.redirects = redirects
         super().__init__(req, addr, server, directory=str(base))
 
@@ -41,18 +43,47 @@ class Stand(http.server.SimpleHTTPRequestHandler):
         except OSError:
             self.send_error(404)
             return
-        self.send_response(200)
+        total = len(data)
+        start, end = 0, total - 1
+        status = 200
+        rng = self.headers.get('Range') if self.allow_range else None
+        if rng and rng.startswith('bytes='):
+            parts = rng[6:].split(',')[0].split('-')
+            try:
+                if parts[0]:
+                    start = int(parts[0])
+                    end = int(parts[1]) if len(parts) > 1 and parts[1] else total - 1
+                elif len(parts) > 1 and parts[1]:
+                    start = max(0, total - int(parts[1]))
+                    end = total - 1
+                end = min(end, total - 1)
+                if start < 0 or start > end or start >= total:
+                    self.send_response(416)
+                    self.send_header('Content-Range', f'bytes */{total}')
+                    self.end_headers()
+                    return
+                status = 206
+            except ValueError:
+                start, end = 0, total - 1
+        chunk = data[start : end + 1]
+        self.send_response(status)
         if self.acao:
             self.send_header('Access-Control-Allow-Origin', '*')
             self.send_header('Vary', 'Origin')
+        if self.allow_range:
+            self.send_header('Accept-Ranges', 'bytes')
+        if status == 206:
+            self.send_header('Content-Range', f'bytes {start}-{end}/{total}')
+        for k, v in self.extra_headers:
+            self.send_header(k, v)
         self.send_header('Content-Type', MIME.get(path.suffix.lower(), 'application/octet-stream'))
-        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Content-Length', str(len(chunk)))
         self.send_header('Last-Modified', self.date_time_string(path.stat().st_mtime))
         self.end_headers()
         if self.command == 'HEAD':
             return
         try:
-            self.wfile.write(data)
+            self.wfile.write(chunk)
         except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
             pass
 
@@ -76,7 +107,14 @@ class Stand(http.server.SimpleHTTPRequestHandler):
             self.acao = (self.command == 'HEAD')
             self.send_file(f)
             return
-        for prefix, acao in (('/media/', False), ('/cors/', True)):
+        for prefix, acao, rng, extra in (
+            ('/media/', False, False, []),
+            ('/cors/', True, False, []),
+            ('/range/', False, True, []),
+            ('/cache/', False, True, [('Cache-Control', 'public, max-age=3600')]),
+            ('/private/', False, False, [('Cache-Control', 'private, max-age=60')]),
+            ('/setcookie/', False, False, [('Set-Cookie', 'priv=1; Path=/')]),
+        ):
             if p.startswith(prefix):
                 media = (ROOT / 'media').resolve()
                 f = (media / p[len(prefix):]).resolve()
@@ -84,6 +122,8 @@ class Stand(http.server.SimpleHTTPRequestHandler):
                     self.send_error(403)
                     return
                 self.acao = acao
+                self.allow_range = rng
+                self.extra_headers = extra
                 self.send_file(f)
                 return
         super().do_GET()
@@ -108,6 +148,7 @@ def main():
             handler(ROOT / 'site', {
                 '/redir/': f'http://{HOST_B}/media/',
                 '/redir-cors/': f'http://{HOST_B}/cors/',
+                '/redir-range/': f'http://{HOST_B}/range/',
             }),
         )
         b = http.server.ThreadingHTTPServer((HOST_B, PORT), handler(ROOT / 'cdn', {}))

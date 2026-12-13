@@ -54,6 +54,17 @@ check('isExcluded matches exact and subdomains, not substring', AceSites.isExclu
 const batch = AceSites.parseBatchOrigins('example.com, http://127.0.0.1:8080\n*.bad.com chrome://x');
 check('parseBatchOrigins splits valid and invalid without wildcards', eq(batch.origins, ['https://example.com', 'http://127.0.0.1:8080']) && eq(batch.invalid, ['*.bad.com', 'chrome://x']));
 
+/* --- CORS-мост (2.2): приватные сети, подписанные URL, пары --- */
+check('isPrivateOrLocalHost blocks loopback/RFC1918/local', AceSites.isPrivateOrLocalHost('127.0.0.1') && AceSites.isPrivateOrLocalHost('192.168.1.1') && AceSites.isPrivateOrLocalHost('10.0.0.5') && AceSites.isPrivateOrLocalHost('localhost') && !AceSites.isPrivateOrLocalHost('cdn.example.com'));
+check('hasSignedQuery catches token/sig/X-Amz-Signature', AceSites.hasSignedQuery('https://cdn.example.com/a.mp4?token=123') && AceSites.hasSignedQuery('https://cdn.example.com/a.mp4?X-Amz-Signature=abc') && !AceSites.hasSignedQuery('https://cdn.example.com/a.mp4?v=1'));
+const pairs = AceSites.cleanPairs([
+  { page: 'https://example.com', cdn: 'https://cdn.example.net' },
+  { page: 'https://example.com', cdn: 'http://127.0.0.1' },
+  { page: 'https://example.com', cdn: 'https://youtube.com' },
+  { page: 'http://127.0.0.1', cdn: 'http://127.0.0.2' },
+]);
+check('cleanPairs blocks public→private and excluded origins, keeps valid pairs', pairs.length === 2 && pairs[0].cdn === 'https://cdn.example.net' && pairs[1].cdn === 'http://127.0.0.2', pairs);
+
 /* --- сборка: в Firefox-движке нет element-hook, манифест без <all_urls> --- */
 const dist = path.join(ROOT, 'dist', 'firefox');
 if (fs.existsSync(path.join(dist, 'manifest.json'))) {
@@ -63,7 +74,7 @@ if (fs.existsSync(path.join(dist, 'manifest.json'))) {
   check('engine bundle has no settings fallback to defaults', !/acSetSettings\(\{\}\)/.test(eng));
   // устаревший mozCaptureStream*() отключает элементу собственный звук — только стандартный API
   check('engine uses standard captureStream() only', eng.includes("? 'captureStream' : null") && !/'mozCaptureStream'/.test(eng) && !/mozCaptureStreamUntilEnded/.test(eng));
-  check('manifest: no host permissions, optional *://*/*, no static content scripts', eq(mf.permissions, ['storage', 'scripting', 'webNavigation']) && eq(mf.optional_permissions, ['*://*/*']) && !('content_scripts' in mf));
+  check('manifest: no host permissions, optional *://*/* + webRequestBlocking, no static content scripts', eq(mf.permissions, ['storage', 'scripting', 'webNavigation']) && eq(mf.optional_permissions, ['*://*/*', 'webRequest', 'webRequestBlocking']) && !('content_scripts' in mf));
   check('manifest: background loads sites.js first', eq(mf.background.scripts, ['sites.js', 'background.js']));
   check('extension id preserved', mf.browser_specific_settings.gecko.id === 'audio-compressor-everywhere@taminum.addons');
   // стандартный captureStream() включён по умолчанию с Firefox 149 (баг 2017708)

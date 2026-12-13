@@ -1,0 +1,23 @@
+{
+  "manifest_version": 2,
+  "name": "ACE 2.2 CORS Lab Prototype",
+  "version": "0.1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ace22-proto@taminum.addons",
+      "strict_min_version": "149.0"
+    }
+  },
+  "permissions": [
+    "webRequest",
+    "webRequestBlocking",
+    "webNavigation",
+    "tabs",
+    "http://127.0.0.1/*",
+    "http://127.0.0.2/*"
+  ],
+  "background": {
+    "scripts": ["background.js"],
+    "persistent": true
+  }
+}

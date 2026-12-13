@@ -1,0 +1,277 @@
+{
+  "date": "2026-12-13T13:55:34.343Z",
+  "checks": [
+    {
+      "name": "0. isolation proven before play",
+      "ok": true,
+      "detail": {
+        "hasServices": true,
+        "mock": true,
+        "mockIsUser": true,
+        "volumeScale": "0.0",
+        "volumeScaleIsUser": true,
+        "prompts": false,
+        "version": "162.0"
+      }
+    },
+    {
+      "name": "P1 direct MP4 without ACAO: compressed via webRequest+captureStream",
+      "ok": true,
+      "detail": {
+        "r1": {
+          "error": null,
+          "t": 2.57,
+          "maxIn": 0.5136,
+          "maxOut": 0.3645,
+          "inLoud": -5.95,
+          "inQuiet": -25.95,
+          "outLoud": -8.9,
+          "outQuiet": -15.76,
+          "inRange": 20,
+          "outRange": 6.86,
+          "nLoud": 191,
+          "nQuiet": 124
+        },
+        "logs1": [
+          {
+            "id": "9",
+            "status": 200,
+            "url": "http://127.0.0.2/media/tone.mp4?p1=1",
+            "docOrigin": "http://127.0.0.1",
+            "fromCache": false,
+            "modified": true,
+            "skip": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "P2 206 Range + seek without ACAO: compressed and 206 modified",
+      "ok": true,
+      "detail": {
+        "r2": {
+          "error": null,
+          "t": 3.93,
+          "maxIn": 0.5103,
+          "maxOut": 0.3614,
+          "inLoud": -6.02,
+          "inQuiet": -25.96,
+          "outLoud": -8.92,
+          "outQuiet": -15.76,
+          "inRange": 19.94,
+          "outRange": 6.84,
+          "nLoud": 105,
+          "nQuiet": 188
+        },
+        "logs2": [
+          {
+            "id": "76",
+            "status": 206,
+            "url": "http://127.0.0.2/range/tone.mp4?p2=1",
+            "docOrigin": "http://127.0.0.1",
+            "fromCache": false,
+            "modified": true,
+            "skip": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "P3 302 redirect without ACAO: compressed",
+      "ok": true,
+      "detail": {
+        "r3": {
+          "error": null,
+          "t": 2.57,
+          "maxIn": 0.5136,
+          "maxOut": 0.3645,
+          "inLoud": -5.95,
+          "inQuiet": -25.96,
+          "outLoud": -8.9,
+          "outQuiet": -15.76,
+          "inRange": 20.01,
+          "outRange": 6.86,
+          "nLoud": 192,
+          "nQuiet": 126
+        },
+        "logs3": [
+          {
+            "id": "77",
+            "status": 302,
+            "url": "http://127.0.0.1/redir-range/tone.mp4?p3=1",
+            "docOrigin": "http://127.0.0.1",
+            "fromCache": false,
+            "modified": true,
+            "skip": null
+          },
+          {
+            "id": "77",
+            "status": 206,
+            "url": "http://127.0.0.2/range/tone.mp4",
+            "docOrigin": "http://127.0.0.1",
+            "fromCache": false,
+            "modified": true,
+            "skip": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "P5a fetch/XHR untouched by types:[media]",
+      "ok": true,
+      "detail": {
+        "blocked": true,
+        "err": "TypeError: NetworkError when attempting to fetch resource."
+      }
+    },
+    {
+      "name": "P5b Cache-Control: private skipped",
+      "ok": true,
+      "detail": {
+        "privSkip": {
+          "error": "NotSupportedError: The media resource indicated by the src attribute or assigned media provider object was not suitable."
+        },
+        "logs5": [
+          {
+            "id": "91",
+            "status": 200,
+            "url": "http://127.0.0.2/private/tone.mp4?p5=1",
+            "docOrigin": "http://127.0.0.1",
+            "fromCache": false,
+            "modified": false,
+            "skip": "private-or-set-cookie"
+          },
+          {
+            "id": "92",
+            "status": 200,
+            "url": "http://127.0.0.2/setcookie/tone.mp4?p5=1",
+            "docOrigin": "http://127.0.0.1",
+            "fromCache": false,
+            "modified": false,
+            "skip": "private-or-set-cookie"
+          }
+        ]
+      }
+    },
+    {
+      "name": "P5c Set-Cookie skipped",
+      "ok": true,
+      "detail": {
+        "cookieSkip": {
+          "error": "NotSupportedError: The media resource indicated by the src attribute or assigned media provider object was not suitable."
+        },
+        "logs5": [
+          {
+            "id": "91",
+            "status": 200,
+            "url": "http://127.0.0.2/private/tone.mp4?p5=1",
+            "docOrigin": "http://127.0.0.1",
+            "fromCache": false,
+            "modified": false,
+            "skip": "private-or-set-cookie"
+          },
+          {
+            "id": "92",
+            "status": 200,
+            "url": "http://127.0.0.2/setcookie/tone.mp4?p5=1",
+            "docOrigin": "http://127.0.0.1",
+            "fromCache": false,
+            "modified": false,
+            "skip": "private-or-set-cookie"
+          }
+        ]
+      }
+    }
+  ],
+  "findings": {
+    "p4a_nocors_cached_then_cors": {
+      "r4pre": {
+        "ok": true
+      },
+      "r4a": {
+        "error": null,
+        "t": 1.58,
+        "maxIn": 0.5136,
+        "maxOut": 0.3645,
+        "inLoud": -5.95,
+        "inQuiet": "NaN",
+        "outLoud": -8.9,
+        "outQuiet": "NaN",
+        "inRange": "NaN",
+        "outRange": "NaN",
+        "nLoud": 194,
+        "nQuiet": 0
+      },
+      "logs4a": [
+        {
+          "id": "79",
+          "status": 206,
+          "url": "http://127.0.0.2/cache/tone.mp4?p4a=1",
+          "docOrigin": "http://127.0.0.1",
+          "fromCache": false,
+          "modified": true,
+          "skip": null
+        }
+      ]
+    },
+    "p4b_poison_default": {
+      "rLoadOk": true,
+      "afterFetchFresh": {
+        "leakedToFetch": false,
+        "err": "TypeError: NetworkError when attempting to fetch resource."
+      },
+      "afterVideoSameTab": {
+        "error": null,
+        "t": 0.95,
+        "maxIn": 0.5136,
+        "maxOut": 0.3622,
+        "inLoud": -5.95,
+        "inQuiet": "NaN",
+        "outLoud": -8.9,
+        "outQuiet": "NaN",
+        "inRange": "NaN",
+        "outRange": "NaN",
+        "nLoud": 109,
+        "nQuiet": 0
+      },
+      "afterVideoFreshTab": {
+        "error": null,
+        "t": 0.96,
+        "maxIn": 0.5136,
+        "maxOut": 0.3622,
+        "inLoud": -5.93,
+        "inQuiet": "NaN",
+        "outLoud": -8.9,
+        "outQuiet": "NaN",
+        "inRange": "NaN",
+        "outRange": "NaN",
+        "nLoud": 109,
+        "nQuiet": 0
+      }
+    },
+    "p4b_poison_nostore": {
+      "rLoadOk": true,
+      "afterFetchFresh": {
+        "leakedToFetch": false,
+        "err": "TypeError: NetworkError when attempting to fetch resource."
+      },
+      "afterVideoSameTab": {
+        "error": null,
+        "t": 0.96,
+        "maxIn": 0.5136,
+        "maxOut": 0.3622,
+        "inLoud": -5.95,
+        "inQuiet": "NaN",
+        "outLoud": -8.9,
+        "outQuiet": "NaN",
+        "inRange": "NaN",
+        "outRange": "NaN",
+        "nLoud": 109,
+        "nQuiet": 0
+      },
+      "afterVideoFreshTab": {
+        "error": "NotSupportedError: The media resource indicated by the src attribute or assigned media provider object was not suitable."
+      }
+    }
+  }
+}

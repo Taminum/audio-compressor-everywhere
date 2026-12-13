@@ -1,0 +1,204 @@
+{
+  "date": "2026-12-13T14:03:53.778Z",
+  "version": "2.2.0",
+  "checks": [
+    {
+      "name": "0. isolation proven before play",
+      "ok": true,
+      "detail": {
+        "hasServices": true,
+        "mock": true,
+        "mockIsUser": true,
+        "volumeScale": "0.0",
+        "volumeScaleIsUser": true,
+        "prompts": false,
+        "version": "162.0"
+      }
+    },
+    {
+      "name": "0b. install 2.2.0: zero host/webRequest perms at install",
+      "ok": true,
+      "detail": {
+        "uuid": "2c998f69-51cd-4e37-9f96-09dfcb6e7b08",
+        "version": "2.2.0",
+        "perms": [],
+        "optional": [
+          "*://*/*"
+        ]
+      }
+    },
+    {
+      "name": "1.1 off by default: native plays untouched, bridge pair offered in popup",
+      "ok": true,
+      "detail": {
+        "status": "nosignal",
+        "noCorsOrigins": [
+          "http://127.0.0.2"
+        ]
+      }
+    },
+    {
+      "name": "1.2 206 Range MP4 without ACAO compressed after explicit pair consent",
+      "ok": true,
+      "detail": {
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": true,
+          "t": 1.89,
+          "err": null,
+          "crossOrigin": "anonymous",
+          "src": "http://127.0.0.2/range/tone.mp4?m=1"
+        },
+        "rng1": {
+          "inRange": 19.96,
+          "outRange": 6.86,
+          "nLoud": 192,
+          "nQuiet": 140
+        }
+      }
+    },
+    {
+      "name": "1.3 302 redirect without ACAO compressed for consented pair",
+      "ok": true,
+      "detail": {
+        "paused": false,
+        "muted": false,
+        "nativeMuted": true,
+        "t": 0.1,
+        "err": null,
+        "crossOrigin": "anonymous",
+        "src": "http://127.0.0.1/redir-range/tone.mp4?m=2"
+      }
+    },
+    {
+      "name": "2.1 fetch() from page still blocked by CORS (types:[media] + no-store)",
+      "ok": true,
+      "detail": {
+        "blocked": true,
+        "err": "TypeError: NetworkError when attempting to fetch resource."
+      }
+    },
+    {
+      "name": "2.2 signed URL (?token=) skipped, not offered, original plays natively",
+      "ok": true,
+      "detail": {
+        "sSigned": {
+          "status": "nosignal",
+          "noCorsOrigins": [],
+          "ctxStates": [
+            "running"
+          ],
+          "el": {
+            "paused": false,
+            "muted": false,
+            "nativeMuted": false,
+            "t": 1.07,
+            "err": null,
+            "crossOrigin": null,
+            "src": "http://127.0.0.2/range/tone.mp4?token=secret123"
+          },
+          "idx": {
+            "in": 8,
+            "outs": [
+              1,
+              3,
+              5,
+              7,
+              9
+            ]
+          }
+        },
+        "psSigned": {
+          "status": "Ищу звук…",
+          "bridgeHidden": true,
+          "bridgeLabel": "Эксперимент CORS-мост: 127.0.0.2"
+        }
+      }
+    },
+    {
+      "name": "2.3 Cache-Control: private skipped and reverted natively",
+      "ok": true,
+      "detail": {
+        "paused": false,
+        "muted": false,
+        "nativeMuted": false,
+        "t": 1.09,
+        "err": null,
+        "crossOrigin": null,
+        "src": "http://127.0.0.2/private/tone.mp4"
+      }
+    },
+    {
+      "name": "2.4 Set-Cookie skipped and reverted natively",
+      "ok": true,
+      "detail": {
+        "paused": false,
+        "muted": false,
+        "nativeMuted": false,
+        "t": 1.07,
+        "err": null,
+        "crossOrigin": null,
+        "src": "http://127.0.0.2/setcookie/tone.mp4"
+      }
+    },
+    {
+      "name": "3.1 bridge removal restores native audio and revokes webRequestBlocking + CDN host perm",
+      "ok": true,
+      "detail": {
+        "sRev": {
+          "status": "nosignal",
+          "noCorsOrigins": [
+            "http://127.0.0.2"
+          ],
+          "ctxStates": [
+            "running"
+          ],
+          "el": {
+            "paused": false,
+            "muted": false,
+            "nativeMuted": false,
+            "t": 1.2,
+            "err": null,
+            "crossOrigin": null,
+            "src": "http://127.0.0.2/cache/tone.mp4?k=rev"
+          },
+          "idx": {
+            "in": 18,
+            "outs": [
+              1,
+              3,
+              5,
+              7,
+              9,
+              11,
+              13,
+              15,
+              17,
+              19
+            ]
+          }
+        },
+        "permsAfter": {
+          "origins": [
+            "http://127.0.0.1/*"
+          ],
+          "data_collection": [],
+          "permissions": [
+            "storage",
+            "scripting",
+            "webNavigation"
+          ]
+        }
+      }
+    },
+    {
+      "name": "3.2 fresh tab after bridge removal gets no poisoned CORS cache",
+      "ok": true,
+      "detail": {
+        "err": 4,
+        "t": 0
+      }
+    }
+  ]
+}
