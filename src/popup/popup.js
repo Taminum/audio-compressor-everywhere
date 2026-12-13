@@ -21,6 +21,10 @@
   const DEFAULTS = {
     enabled: true,
     allowedSites: [],
+    mode: null,
+    lastMode: 'allowlist',
+    excludedSites: null,
+    autoCorsSites: [],
     preset: 'ffz',
     threshold: -50,
     knee: 40,
@@ -69,9 +73,12 @@
     abRow: $('#abRow'),
     abBtn: $('#abBtn'),
     forceBtn: $('#forceBtn'),
+    corsReloadBtn: $('#corsReloadBtn'),
     notice: $('#notice'),
     noticeOk: $('#noticeOk'),
     optBtn: $('#optBtn'),
+    autoCorsRow: $('#autoCorsRow'),
+    autoCorsSw: $('#autoCorsSw'),
     preset: $('#preset'),
     sliders: $('#sliders'),
     status: $('#status'),
@@ -171,6 +178,17 @@
         ? settings.userPresets
         : {};
     settings.allowedSites = AceSites.clean(settings.allowedSites);
+    settings.autoCorsSites = AceSites.clean(settings.autoCorsSites);
+    settings.excludedSites =
+      settings.excludedSites === null || !Array.isArray(settings.excludedSites)
+        ? [...AceSites.DEFAULT_EXCLUSIONS]
+        : AceSites.cleanHosts(settings.excludedSites);
+    settings.mode =
+      settings.mode === 'allowlist' || settings.mode === 'global' || settings.mode === 'disabled'
+        ? settings.mode
+        : (settings.enabled === false ? 'disabled' : 'allowlist');
+    settings.lastMode = settings.lastMode === 'global' ? 'global' : 'allowlist';
+    settings.enabled = settings.mode !== 'disabled';
     settings.forceSites = Array.isArray(settings.forceSites) ? settings.forceSites : [];
   }
 
@@ -197,9 +215,10 @@
   const originOf = AceSites.originOf;
   const allowedSites = () => AceSites.clean(settings.allowedSites);
   const hasAccess = o => api.permissions.contains({ origins: [AceSites.patternFor(o)] }).catch(() => false);
-  // действует ли host-доступ Firefox на текущий сайт: в списке согласий сайт
-  // может оказаться и без доступа (например, список пришёл синхронизацией)
+  const hasAllAccess = () => api.permissions.contains({ origins: ['*://*/*'] }).catch(() => false);
+  // действует ли host-доступ Firefox на текущий сайт / глобально
   let permHere = false;
+  let permAll = false;
 
   // URL вкладки: без host-доступа и разрешения «tabs» tab.url пуст —
   // берём верхний фрейм из webNavigation
@@ -217,7 +236,16 @@
     return { origin, host: origin ? AceSites.hostOf(origin) : null };
   }
 
-  const allowedHere = () => !!(origin && allowedSites().includes(origin) && permHere);
+  const effectiveScopeMode = () => {
+    const m = settings.mode === 'disabled' ? settings.lastMode : settings.mode;
+    return m === 'global' && permAll ? 'global' : 'allowlist';
+  };
+  const excludedHere = () => !!(origin && AceSites.isExcluded(origin, settings.excludedSites));
+  const allowedHere = () => {
+    if (!origin) return false;
+    if (effectiveScopeMode() === 'global') return !excludedHere();
+    return !!(allowedSites().includes(origin) && permHere);
+  };
 
   const flash = msg => {
     flashMsg = msg;
@@ -226,22 +254,31 @@
     setTimeout(renderStatus, 3100);
   };
 
-  // согласие меняет только background; здесь — запросить доступ и передать волю
-  async function consent(op, o) {
-    const r = await api.runtime.sendMessage({ type: 'ac-consent', op, origin: o });
-    if (!r || !r.ok || !Array.isArray(r.allowedSites)) throw new Error((r && r.error) || 'consent failed');
-    settings.allowedSites = AceSites.clean(r.allowedSites);
+  // согласие/режим меняет только background; здесь — запросить доступ и передать волю
+  async function consent(op, payload) {
+    const r = await api.runtime.sendMessage({ type: 'ac-consent', op, payload });
+    if (!r || !r.ok) throw new Error((r && r.error) || 'consent failed');
+    if (Array.isArray(r.allowedSites)) settings.allowedSites = AceSites.clean(r.allowedSites);
+    if (Array.isArray(r.excludedSites)) settings.excludedSites = AceSites.cleanHosts(r.excludedSites);
+    if (Array.isArray(r.autoCorsSites)) settings.autoCorsSites = AceSites.clean(r.autoCorsSites);
+    if (r.mode) {
+      settings.mode = r.mode;
+      settings.enabled = r.mode !== 'disabled';
+    }
+    if (r.lastMode) settings.lastMode = r.lastMode;
   }
 
-  // запросить доступ (из клика пользователя) и занести точный origin в список согласий
-  async function allowOrigin(o) {
+  // запросить доступ на один или несколько точных origin и занести в список согласий
+  async function allowOrigins(origins) {
+    const list = AceSites.clean(origins);
+    if (!list.length) return false;
     try {
-      const granted = await api.permissions.request({ origins: [AceSites.patternFor(o)] });
+      const granted = await api.permissions.request({ origins: list.map(AceSites.patternFor) });
       if (!granted) {
         flash(acT('permDenied'));
         return false;
       }
-      await consent('add', o);
+      await consent(list.length > 1 ? 'addBatch' : 'add', list.length > 1 ? list : list[0]);
       return true;
     } catch (e) {
       flash(String((e && e.message) || e));
@@ -253,7 +290,10 @@
     if (!origin) return;
     els.siteBtn.disabled = true;
     try {
-      if (allowedHere()) {
+      if (effectiveScopeMode() === 'global') {
+        const h = AceSites.hostEntry(origin);
+        if (h) await consent(excludedHere() ? 'excludeRemove' : 'excludeAdd', h);
+      } else if (allowedHere()) {
         // «Отключить на этом сайте»: снять согласие (background отзовёт и host-доступ)
         try {
           await consent('remove', origin);
@@ -261,8 +301,9 @@
           flash(String((e && e.message) || e));
         }
       } else {
-        await allowOrigin(origin);
+        await allowOrigins([origin]);
       }
+      permAll = await hasAllAccess();
       permHere = origin ? await hasAccess(origin) : false;
       renderControls();
       renderFrames();
@@ -272,11 +313,12 @@
   });
 
   els.frameBtn.addEventListener('click', async () => {
-    const o = framePending[0];
-    if (!o) return;
+    const list = [...framePending];
+    if (!list.length) return;
     els.frameBtn.disabled = true;
     try {
-      await allowOrigin(o);
+      await allowOrigins(list);
+      permHere = origin ? await hasAccess(origin) : false;
       renderControls();
       renderFrames();
     } finally {
@@ -285,9 +327,10 @@
   });
 
   /* Встроенные плееры: сторонние origin вкладки, не входящие в список.
-   * Разрешение родительской страницы их не разрешает — только отдельное. */
+   * Разрешение родительской страницы их не разрешает — только отдельное.
+   * В глобальном режиме отдельные запросы на сторонние фреймы не нужны. */
   async function renderFrames() {
-    if (!origin || !allowedHere() || !tab || tab.id < 0 || !api.webNavigation) {
+    if (!origin || !allowedHere() || effectiveScopeMode() === 'global' || !tab || tab.id < 0 || !api.webNavigation) {
       els.frameRow.hidden = true;
       framePending = [];
       return;
@@ -307,7 +350,13 @@
     els.frameRow.hidden = !pending.length;
     renderStatus(); // «на странице нет медиа» может означать неразрешённый встроенный плеер
     if (pending.length) {
-      els.frameLabel.textContent = acT(pending.length > 1 ? 'frameEmbedN' : 'frameEmbed', { h: AceSites.hostOf(pending[0]), n: pending.length - 1 });
+      const hosts = pending.map(AceSites.hostOf);
+      els.frameLabel.textContent =
+        hosts.length === 1
+          ? acT('frameEmbed', { h: hosts[0] })
+          : acT('frameEmbedList', { list: hosts.slice(0, 2).join(', ') + (hosts.length > 2 ? ` +${hosts.length - 2}` : '') });
+      els.frameLabel.title = hosts.join(', ');
+      els.frameBtn.textContent = pending.length > 1 ? acT('frameAllowAll', { n: pending.length }) : acT('allowBtnShort');
     }
   }
 
@@ -324,17 +373,29 @@
     els.preset.value = settings.preset;
 
     const ok = allowedHere();
+    const isGlobal = effectiveScopeMode() === 'global';
+    const isExcl = isGlobal && excludedHere();
     if (origin) {
       els.siteRow.hidden = false;
       els.siteHost.textContent = host;
-      els.siteBtn.textContent = acT(ok ? 'denyBtn' : 'allowBtn');
-      els.siteBtn.classList.toggle('on', ok);
-      els.siteBtn.title = acT(ok ? 'denyTitle' : 'allowTitle');
+      if (isGlobal) {
+        els.siteBtn.textContent = acT(isExcl ? 'unexcludeBtn' : 'excludeBtn');
+        els.siteBtn.classList.toggle('on', !isExcl);
+        els.siteBtn.title = '';
+      } else {
+        els.siteBtn.textContent = acT(ok ? 'denyBtn' : 'allowBtn');
+        els.siteBtn.classList.toggle('on', ok);
+        els.siteBtn.title = acT(ok ? 'denyTitle' : 'allowTitle');
+      }
     } else {
       els.siteRow.hidden = true;
     }
     els.profRow.hidden = !ok;
     els.abRow.hidden = !ok;
+    els.autoCorsRow.hidden = !ok;
+    if (ok && origin) {
+      els.autoCorsSw.checked = !!(settings.autoCorsSites && settings.autoCorsSites.includes(origin));
+    }
 
     renderProf();
     renderLimiter();
@@ -363,12 +424,14 @@
       if (!f.status) continue;
       const r =
         {
-          active: 5,
+          active: 6,
+          corsavailable: 5,
           conflict: 4,
           nosignal: 3,
           probing: 2,
           unsupported: 2,
-          block: 1,
+          excluded: 1.5,
+          block: 1.5,
           ab: 1,
           idle: 1,
           boot: 1,
@@ -386,8 +449,12 @@
     if (!settings) return;
     let [key, cls] = ['noData', 'off'];
     let params;
+    const isGlobal = effectiveScopeMode() === 'global';
+    const isExcl = isGlobal && excludedHere();
     if (!origin) {
       [key, cls] = ['noSite', 'off'];
+    } else if (isExcl) {
+      [key, cls] = ['excludedStatus', 'off'];
     } else if (!allowedHere()) {
       [key, cls] = ['notAllowed', 'off'];
     } else if (!settings.enabled) {
@@ -400,9 +467,11 @@
       }
       if (st) {
         const r = st.reason;
-        if (r === 'block') [key, cls] = ['drmSkip', 'off'];
+        if (r === 'excluded') [key, cls] = ['excludedStatus', 'off'];
+        else if (r === 'block') [key, cls] = ['drmSkip', 'off'];
         else if (r === 'ab') [key, cls] = ['abStatus', 'warn'];
         else if (r === 'conflict') [key, cls] = [st.legacy ? 'legacyConflict' : 'conflict', 'warn'];
+        else if (r === 'corsavailable') [key, cls] = ['corsAvailable', 'warn'];
         else if (r === 'nosignal') [key, cls] = ['noSignal', 'warn'];
         else if (r === 'unsupported') [key, cls] = ['unsupported', 'warn'];
         else if (r === 'active') [key, cls, params] = ['working', 'on', { n: st.stats.active, f: ['плеер', 'плеера', 'плееров'] }];
@@ -426,8 +495,20 @@
     els.status.className = `status ${cls}`;
     const st = bestFrame();
     els.forceBtn.hidden = !(st && st.reason === 'block');
+    const canCorsReload =
+      allowedHere() &&
+      settings.enabled &&
+      !!st &&
+      (st.reason === 'corsavailable' || (st.stats && st.stats.corsAvailable > 0));
+    els.corsReloadBtn.hidden = !canCorsReload;
     // обходить нечего: на странице ни один плеер не обрабатывается
-    const noDsp = !!st && (st.reason === 'nosignal' || st.reason === 'conflict' || st.reason === 'unsupported');
+    const noDsp =
+      !!st &&
+      (st.reason === 'nosignal' ||
+        st.reason === 'corsavailable' ||
+        st.reason === 'conflict' ||
+        st.reason === 'unsupported' ||
+        st.reason === 'excluded');
     els.abRow.hidden = !allowedHere() || noDsp;
   }
 
@@ -473,10 +554,30 @@
 
   /* --- события контролов --- */
 
-  els.master.addEventListener('change', () => {
-    settings.enabled = els.master.checked;
-    save({ enabled: settings.enabled });
+  els.master.addEventListener('change', async () => {
+    const on = els.master.checked;
+    const nextMode = on ? (settings.lastMode === 'global' && permAll ? 'global' : 'allowlist') : 'disabled';
+    settings.enabled = on;
+    settings.mode = nextMode;
+    try {
+      await consent('setMode', nextMode);
+    } catch {
+      save({ enabled: on, mode: nextMode });
+    }
     renderControls();
+  });
+
+  els.corsReloadBtn.addEventListener('click', () => {
+    if (tab && tab.id >= 0) api.tabs.sendMessage(tab.id, { type: 'ac-cors-reload' }).catch(() => {});
+  });
+
+  els.autoCorsSw.addEventListener('change', async () => {
+    if (!origin) return;
+    try {
+      await consent('autoCors', { origin, enabled: els.autoCorsSw.checked });
+    } catch (e) {
+      flash(String((e && e.message) || e));
+    }
   });
 
   /* A/B: сессионный обход эффектов во всех фреймах вкладки */
@@ -681,13 +782,14 @@
       els.langSel.value = settings.lang || 'auto';
       applyStaticI18n();
     }
-    if (!('allowedSites' in ch)) {
+    if (!('allowedSites' in ch || 'mode' in ch || 'excludedSites' in ch)) {
       renderControls();
       return;
     }
-    hasAccess(origin)
-      .then(v => {
-        permHere = v;
+    Promise.all([hasAllAccess(), origin ? hasAccess(origin) : Promise.resolve(false)])
+      .then(([all, here]) => {
+        permAll = all;
+        permHere = here;
         renderControls();
         renderFrames();
       })
@@ -731,6 +833,7 @@
       ({ origin, host } = siteOf(await urlOfTab(tab)));
     }
 
+    permAll = await hasAllAccess();
     permHere = origin ? await hasAccess(origin) : false;
     renderControls();
     renderFrames();

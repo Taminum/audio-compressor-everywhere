@@ -1,8 +1,6 @@
 /*
- * Audio Compressor Everywhere 2.0 — настройки: список разрешённых сайтов.
- * Тот же storage.sync.allowedSites, что и в попапе. Список страница сама не
- * пишет: изменения просит background (единый писатель), он же при удалении
- * отзывает выданный Firefox host-доступ. Всё остальное настраивается в попапе.
+ * Audio Compressor Everywhere 2.1 — настройки: режимы, белый список, исключения, auto-CORS.
+ * Все списки меняет background (единый писатель), он же запрашивает/отзывает host-доступ.
  */
 (() => {
   'use strict';
@@ -11,8 +9,33 @@
   const $ = s => document.querySelector(s);
 
   async function load() {
-    const v = await api.storage.sync.get({ allowedSites: [], lang: 'auto', theme: 'dark' });
+    const v = await api.storage.sync.get({
+      allowedSites: [],
+      mode: null,
+      lastMode: 'allowlist',
+      enabled: true,
+      excludedSites: null,
+      autoCorsSites: [],
+      lang: 'auto',
+      theme: 'dark',
+    });
     v.allowedSites = AceSites.clean(v.allowedSites);
+    v.autoCorsSites = AceSites.clean(v.autoCorsSites);
+    v.excludedSites =
+      v.excludedSites === null || !Array.isArray(v.excludedSites)
+        ? [...AceSites.DEFAULT_EXCLUSIONS]
+        : AceSites.cleanHosts(v.excludedSites);
+    let mode =
+      v.mode === 'allowlist' || v.mode === 'global' || v.mode === 'disabled'
+        ? v.mode
+        : v.enabled === false
+          ? 'disabled'
+          : 'allowlist';
+    if (mode === 'global') {
+      const hasAll = await api.permissions.contains({ origins: ['*://*/*'] }).catch(() => false);
+      if (!hasAll) mode = 'allowlist';
+    }
+    v.mode = mode;
     return v;
   }
 
@@ -30,18 +53,26 @@
     }
   }
 
-  async function render() {
-    const v = await load();
-    const list = $('#siteList');
+  function showErr(sel, msg) {
+    const el = $(sel);
+    el.textContent = msg;
+    el.hidden = !msg;
+  }
+
+  async function sendConsent(op, payload) {
+    const r = await api.runtime.sendMessage({ type: 'ac-consent', op, payload });
+    if (!r || !r.ok) throw new Error((r && r.error) || 'consent failed');
+    return r;
+  }
+
+  function renderOriginRows(containerSel, emptySel, origins, onRemove) {
+    const list = $(containerSel);
     list.textContent = '';
-    for (const o of v.allowedSites) {
-      const scheme = (() => {
-        try {
-          return new URL(o).protocol.replace(':', '');
-        } catch {
-          return '';
-        }
-      })();
+    for (const o of origins) {
+      let scheme = '';
+      try {
+        scheme = new URL(o).protocol.replace(':', '');
+      } catch {}
       const host = AceSites.hostOf(o);
       const row = document.createElement('div');
       row.className = 'site';
@@ -54,71 +85,178 @@
       const btn = document.createElement('button');
       btn.className = 'mini';
       btn.textContent = acT('optRemove');
-      btn.addEventListener('click', () => remove(o));
+      btn.addEventListener('click', () => onRemove(o));
       row.append(label, btn);
       list.appendChild(row);
     }
-    $('#siteEmpty').hidden = v.allowedSites.length > 0;
+    $(emptySel).hidden = origins.length > 0;
+  }
+
+  function renderExclRows(hosts) {
+    const list = $('#exclList');
+    list.textContent = '';
+    for (const h of hosts) {
+      const row = document.createElement('div');
+      row.className = 'site';
+      const label = document.createElement('span');
+      label.className = 'host';
+      label.textContent = h;
+      const btn = document.createElement('button');
+      btn.className = 'mini';
+      btn.textContent = acT('optRemove');
+      btn.addEventListener('click', () => removeExcl(h));
+      row.append(label, btn);
+      list.appendChild(row);
+    }
+    $('#exclEmpty').hidden = hosts.length > 0;
+  }
+
+  async function render() {
+    const v = await load();
+    for (const btn of document.querySelectorAll('#modeGroup .mode-btn')) {
+      btn.classList.toggle('active', btn.dataset.mode === v.mode);
+    }
+    renderOriginRows('#siteList', '#siteEmpty', v.allowedSites, removeSite);
+    renderExclRows(v.excludedSites);
+    renderOriginRows('#autoCorsList', '#autoCorsEmpty', v.autoCorsSites, removeAutoCors);
     applyTheme(v.theme);
   }
 
-  function showError(msg) {
-    const err = $('#addError');
-    err.textContent = msg;
-    err.hidden = false;
-  }
-
-  async function remove(origin) {
-    // согласие снимает background — он же отзовёт host-доступ, если тот больше никому не нужен
+  async function removeSite(origin) {
     try {
-      const r = await api.runtime.sendMessage({ type: 'ac-consent', op: 'remove', origin });
-      if (!r || !r.ok) throw new Error((r && r.error) || 'consent failed');
+      await sendConsent('remove', origin);
     } catch (e) {
-      showError(String((e && e.message) || e));
+      showErr('#addError', String((e && e.message) || e));
     }
     render();
   }
 
+  async function removeExcl(host) {
+    try {
+      await sendConsent('excludeRemove', host);
+    } catch (e) {
+      showErr('#exclError', String((e && e.message) || e));
+    }
+    render();
+  }
+
+  async function removeAutoCors(origin) {
+    try {
+      await sendConsent('autoCors', { origin, enabled: false });
+    } catch {}
+    render();
+  }
+
+  $('#modeGroup').addEventListener('click', async e => {
+    const btn = e.target.closest('.mode-btn');
+    if (!btn) return;
+    const target = btn.dataset.mode;
+    showErr('#modeError', '');
+    if (target === 'global') {
+      let granted = false;
+      try {
+        granted = await api.permissions.request({ origins: ['*://*/*'] });
+      } catch (ex) {
+        showErr('#modeError', String((ex && ex.message) || ex));
+        return;
+      }
+      if (!granted) {
+        showErr('#modeError', acT('modeAllUrlsDenied'));
+        return;
+      }
+    }
+    try {
+      await sendConsent('setMode', target);
+    } catch (ex) {
+      showErr('#modeError', String((ex && ex.message) || ex));
+    }
+    render();
+  });
+
+  $('#addInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      $('#addForm').requestSubmit();
+    }
+  });
+
   $('#addForm').addEventListener('submit', async e => {
     e.preventDefault();
-    const err = $('#addError');
     const input = $('#addInput');
-    const o = AceSites.fromUserInput(input.value);
-    err.hidden = true;
-    if (!o) {
-      err.textContent = acT('optBadOrigin');
-      err.hidden = false;
+    showErr('#addError', '');
+    const { origins, invalid } = AceSites.parseBatchOrigins(input.value);
+    if (!origins.length || invalid.length) {
+      showErr('#addError', acT('optBadOrigin', { list: (invalid.length ? invalid : [input.value.trim()]).join(', ') }));
       return;
     }
-    // запрос доступа — из клика пользователя, иначе Firefox не покажет диалог
     let granted = false;
     try {
-      granted = await api.permissions.request({ origins: [AceSites.patternFor(o)] });
+      granted = await api.permissions.request({ origins: origins.map(AceSites.patternFor) });
     } catch (ex) {
-      err.textContent = String((ex && ex.message) || ex);
-      err.hidden = false;
+      showErr('#addError', String((ex && ex.message) || ex));
       return;
     }
     if (!granted) {
-      err.textContent = acT('permDenied');
-      err.hidden = false;
+      showErr('#addError', acT('permDenied'));
       return;
     }
     try {
-      const r = await api.runtime.sendMessage({ type: 'ac-consent', op: 'add', origin: o });
-      if (!r || !r.ok) throw new Error((r && r.error) || 'consent failed');
+      await sendConsent(origins.length > 1 ? 'addBatch' : 'add', origins.length > 1 ? origins : origins[0]);
     } catch (ex) {
-      showError(String((ex && ex.message) || ex));
+      showErr('#addError', String((ex && ex.message) || ex));
       return;
     }
     input.value = '';
     render();
   });
 
-  // список, язык и тему меняют и из попапа: открытая страница не должна отставать
+  $('#exclForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const input = $('#exclInput');
+    showErr('#exclError', '');
+    const tokens = String(input.value || '')
+      .split(/[\r\n,;\s]+/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    const hosts = [];
+    const bad = [];
+    for (const t of tokens) {
+      const h = AceSites.hostEntry(t);
+      if (h) {
+        if (!hosts.includes(h)) hosts.push(h);
+      } else {
+        bad.push(t);
+      }
+    }
+    if (!hosts.length || bad.length) {
+      showErr('#exclError', acT('optExclBad', { list: (bad.length ? bad : [input.value.trim()]).join(', ') }));
+      return;
+    }
+    try {
+      await sendConsent('excludeAdd', hosts);
+    } catch (ex) {
+      showErr('#exclError', String((ex && ex.message) || ex));
+      return;
+    }
+    input.value = '';
+    render();
+  });
+
+  $('#exclResetBtn').addEventListener('click', async () => {
+    showErr('#exclError', '');
+    try {
+      await sendConsent('excludeReset', null);
+    } catch (ex) {
+      showErr('#exclError', String((ex && ex.message) || ex));
+    }
+    render();
+  });
+
   api.storage.onChanged.addListener((ch, area) => {
     if (area !== 'sync') return;
-    if (ch.allowedSites) render().catch(showError);
+    if (ch.allowedSites || ch.mode || ch.excludedSites || ch.autoCorsSites) {
+      render().catch(e => showErr('#addError', String(e)));
+    }
     if (ch.lang || ch.theme) {
       load()
         .then(v => {
@@ -126,11 +264,10 @@
           applyStaticI18n();
           applyTheme(v.theme);
         })
-        .catch(showError);
+        .catch(e => showErr('#addError', String(e)));
     }
   });
 
-  /* уведомление миграции — то же, что в попапе */
   async function renderNotice() {
     let v = {};
     try {
@@ -148,8 +285,5 @@
     applyStaticI18n();
     await render();
     renderNotice();
-  })().catch(e => {
-    $('#addError').textContent = String((e && e.message) || e);
-    $('#addError').hidden = false;
-  });
+  })().catch(e => showErr('#addError', String((e && e.message) || e)));
 })();

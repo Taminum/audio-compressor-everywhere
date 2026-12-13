@@ -40,6 +40,12 @@ const AC_DEFAULTS = {
   // отдельной записью. После миграции с 1.x остаётся пустым: прежние
   // глобальные разрешения не равнозначны явно выданному согласию.
   allowedSites: [],
+  // 2.1: режим ('allowlist' | 'global' | 'disabled'), предыдущий активный режим,
+  // исключения глобального режима (hostname) и экспериментальный auto-CORS по origin.
+  mode: 'allowlist',
+  lastMode: 'allowlist',
+  excludedSites: null,
+  autoCorsSites: [],
 };
 
 // встроенные пресеты неизменяемы (ТЗ §3 P1)
@@ -134,6 +140,27 @@ function acNormalizeSettings(raw) {
       } catch {}
     }
     s.allowedSites = [...seen];
+  }
+  if (src.mode === 'allowlist' || src.mode === 'global' || src.mode === 'disabled') {
+    s.mode = src.mode;
+  } else {
+    s.mode = s.enabled ? 'allowlist' : 'disabled';
+  }
+  s.enabled = s.mode !== 'disabled';
+  if (src.lastMode === 'allowlist' || src.lastMode === 'global') s.lastMode = src.lastMode;
+  if (Array.isArray(src.excludedSites)) {
+    s.excludedSites = src.excludedSites.filter(x => typeof x === 'string' && x).map(x => x.toLowerCase());
+  }
+  if (Array.isArray(src.autoCorsSites)) {
+    const seenCors = new Set();
+    for (const x of src.autoCorsSites) {
+      if (typeof x !== 'string') continue;
+      try {
+        const u = new URL(x);
+        if (u.origin !== 'null' && (u.protocol === 'http:' || u.protocol === 'https:')) seenCors.add(u.origin);
+      } catch {}
+    }
+    s.autoCorsSites = [...seenCors];
   }
   s.schemaVersion = 2;
   return s;

@@ -24,6 +24,7 @@
   const api = globalThis.browser || globalThis.chrome;
 
   let armed = false; // движку дано согласие
+  let excluded = false; // сайт/фрейм в исключениях глобального режима
   let engineUp = false; // MAIN-движок загрузился и представился
   let settings = null;
   let lastStatus = null;
@@ -46,6 +47,7 @@
         return 'block';
       case 'conflict':
         return 'conflict';
+      case 'corsavailable':
       case 'nosignal':
         return 'cors';
       case 'active':
@@ -90,20 +92,26 @@
 
   /* --- согласие --- */
 
-  // расширение больше не отвечает: погасить движок и замолчать
-  function lost() {
+  function lost(isExcluded) {
     armed = false;
+    excluded = !!isExcluded;
     toEngine({ type: 'teardown' });
-    lastStatus = null;
-    lastBadge = null;
+    lastStatus = excluded ? { reason: 'excluded', legacy: false, media: 0, stats: {} } : null;
+    lastBadge = excluded ? 'offsite' : null;
+    if (excluded) api.runtime.sendMessage({ type: 'badge', state: 'offsite' }).catch(() => {});
   }
 
-  function apply(ok, s) {
+  function apply(ok, s, isExcluded) {
     settings = s || settings;
-    if (ok) armed = true;
-    else if (armed) {
-      lost();
-      return;
+    if (ok) {
+      armed = true;
+      excluded = false;
+    } else {
+      if (armed || isExcluded) {
+        lost(isExcluded);
+        return;
+      }
+      excluded = false;
     }
     if (armed && settings) toEngine({ type: 'settings', allowed: true, settings });
   }
@@ -116,11 +124,15 @@
     }
     checking = true;
     try {
-      const r = await api.runtime.sendMessage({ type: 'ac-check', engine: engineUp });
+      const r = await api.runtime.sendMessage({
+        type: 'ac-check',
+        engine: engineUp,
+        frameOrigin: window.origin,
+      });
       if (!r || !r.ok) throw new Error('no answer');
-      apply(r.allowed === true, r.settings);
+      apply(r.allowed === true, r.settings, r.excluded === true);
     } catch {
-      lost();
+      lost(false);
     } finally {
       const again = checking === 'again';
       checking = false;
@@ -155,10 +167,19 @@
       popupUntil = Date.now() + 2500;
       ensureForwarding();
       if (armed) setMeter(true);
-      sendResponse({ ok: true, armed, engine: engineUp, reason: armed && lastStatus ? lastStatus.reason : null });
+      sendResponse({
+        ok: true,
+        armed,
+        excluded,
+        engine: engineUp,
+        reason: excluded ? 'excluded' : armed && lastStatus ? lastStatus.reason : null,
+      });
     } else if (msg.type === 'ac-ab') {
       // A/B из попапа → движок этого фрейма
       toEngine({ type: 'ab', value: !!msg.value });
+      sendResponse({ ok: true });
+    } else if (msg.type === 'ac-cors-reload') {
+      toEngine({ type: 'cors-reload' });
       sendResponse({ ok: true });
     } else if (msg.type === 'ac-recheck') {
       // background: изменились согласие или разрешения — перепроверить немедленно

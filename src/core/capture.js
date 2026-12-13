@@ -34,6 +34,7 @@ const AC_HOST = location.hostname;
 
 const AC_SIGNAL_EPS = 1e-4; // −80 dBFS: ниже считается «сигнала нет»
 const AC_PROBE_MS = 120; // такт проверки сигнала (только у probe-элементов)
+const AC_CORS_PROBE_MS = 400; // когда при тишине проверяем сервер на поддержку CORS через HEAD
 const AC_NO_SIGNAL_MS = 1500; // столько играем нативно, прежде чем признать «нет сигнала»
 const AC_GIVEUP_MS = 30000; // столько держим пробу без сигнала, затем освобождаем (до следующего playing)
 // Живость расширения. При удалении/отключении Firefox уничтожает релей
@@ -60,7 +61,12 @@ const acRetried = new WeakMap(); // el → srcKey: «нет сигнала» у�
 const acSkip = new WeakMap(); // el → srcKey: не пытаться до смены источника
 const acObjIds = new WeakMap(); // srcObject → id (для ключа источника)
 let acObjSeq = 0;
-const acStats = { total: 0, active: 0, probing: 0, noSignal: 0, conflicts: 0, unsupported: 0 };
+const acCorsProbeCache = new Map(); // exactUrl → 'pending' | 'ok' | 'fail'
+const acCorsFailedUrls = new Set(); // exactUrl: загрузка с crossOrigin='anonymous' провалилась
+const acCorsReloading = new WeakMap(); // el → savedState во время явной CORS-перезагрузки
+const acDetachedSeen = new WeakSet(); // detached-элементы, на которые уже повешен локальный слушатель
+const acKnownDetached = new Set(); // Set<WeakRef<HTMLMediaElement>> для учёта статуса detached-элементов
+const acStats = { total: 0, active: 0, probing: 0, noSignal: 0, corsAvailable: 0, conflicts: 0, unsupported: 0 };
 let acLastStatus = null;
 let acOnStatus = null;
 let acOnMeter = null;
@@ -70,14 +76,17 @@ let acPingTimer = 0;
 let acPongTimer = 0;
 const acLegacy = window.__acEngine === true; // на странице ещё жив старый ACE 1.x
 
-/* Сайты из встроенного DRM-списка пропускаются, ЕСЛИ владелец явно не
- * добавил их в forceSites («Попробовать всё равно») — как в 1.x. */
+/* Сайты из встроенного DRM-списка пропускаются в allowlist-режиме, ЕСЛИ
+ * владелец явно не добавил их в forceSites («Попробовать всё равно»).
+ * В global-режиме исключения (включая DRM) проверяет background через excludedSites. */
 function acSiteBlocked() {
+  if (s && s.mode === 'global') return false;
   if (!AC_BLOCKLIST.some(h => AC_HOST === h || AC_HOST.endsWith('.' + h))) return false;
   return !(s && Array.isArray(s.forceSites) && s.forceSites.includes(AC_HOST));
 }
 
 const acActiveHere = () => !!s && s.enabled && !acSiteBlocked();
+const acAutoCorsHere = () => !!(s && Array.isArray(s.autoCorsSites) && s.autoCorsSites.includes(location.origin));
 
 /* --- примитивы --- */
 
@@ -136,6 +145,62 @@ function acEachMedia(root, fn) {
 function acPeakOf(an) {
   an.getFloatTimeDomainData(acMeterBuf);
   return acPeak(acMeterBuf);
+}
+
+function acResolveHttpUrl(raw) {
+  if (typeof raw !== 'string' || !raw) return null;
+  try {
+    const u = new URL(raw, location.href);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+function acMediaHttpUrl(el) {
+  if (!el || el.srcObject) return null;
+  return acResolveHttpUrl(el.currentSrc || el.getAttribute('src') || '');
+}
+
+function acIsCrossOriginHttp(url) {
+  if (!url) return false;
+  try {
+    return new URL(url).origin !== location.origin;
+  } catch {
+    return false;
+  }
+}
+
+function acAllKnownMedia() {
+  const seen = new Set();
+  const out = [];
+  const add = el => {
+    if (el instanceof HTMLMediaElement && !seen.has(el)) {
+      seen.add(el);
+      out.push(el);
+    }
+  };
+  const walk = root => {
+    acEachMedia(root, add);
+    try {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
+        acceptNode: n => (n.shadowRoot ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
+      });
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) walk(n.shadowRoot);
+    } catch {}
+  };
+  walk(document);
+  for (const st of acStates.values()) add(st.el);
+  for (const ref of [...acKnownDetached]) {
+    const el = ref.deref();
+    if (!el) {
+      acKnownDetached.delete(ref);
+      continue;
+    }
+    add(el);
+  }
+  return out;
 }
 
 /* --- контекст --- */
@@ -280,6 +345,9 @@ function acMaybeAttach(el) {
     virtual: false,
     nativeMuted: null,
     noSignal: false,
+    corsProbed: false,
+    corsAvailable: false,
+    wasConnected: el.isConnected,
     zeroFor: 0,
     dead: false,
   };
@@ -373,6 +441,39 @@ function acBindTrack(st, track) {
 
 /* --- probe: элемент играет нативно, ищем сигнал в захвате --- */
 
+function acProbeCorsHead(st, el, url) {
+  if (!acArmed || !acAllowed || st.dead) return;
+  const checkMark = () => {
+    if (!st.dead && st.el === el && acMediaHttpUrl(el) === url && !el.hasAttribute('crossorigin')) {
+      st.corsAvailable = true;
+      acPushStatus();
+    } else if (st.dead && acPlaying(el) && acMediaHttpUrl(el) === url && !el.hasAttribute('crossorigin')) {
+      const v = acVerdict.get(el);
+      if (v && v.key === acSrcKey(el) && v.why === 'nosignal') {
+        acSetVerdict(el, 'corsavailable');
+        acPushStatus();
+      }
+    }
+  };
+  const cached = acCorsProbeCache.get(url);
+  if (cached === 'ok') {
+    checkMark();
+    return;
+  }
+  if (cached === 'fail' || cached === 'pending') return;
+  acCorsProbeCache.set(url, 'pending');
+  fetch(url, { method: 'HEAD', mode: 'cors', credentials: 'omit' })
+    .then(res => {
+      const isCross = acIsCrossOriginHttp(url) || !!(res && (res.redirected || acIsCrossOriginHttp(res.url)));
+      const ok = !!(res && res.ok && isCross);
+      acCorsProbeCache.set(url, ok ? 'ok' : 'fail');
+      if (ok) checkMark();
+    })
+    .catch(() => {
+      acCorsProbeCache.set(url, 'fail');
+    });
+}
+
 function acProbe(st) {
   if (st.dead) return;
   const el = st.el;
@@ -380,7 +481,8 @@ function acProbe(st) {
     acRelease(st, 'stopped');
     return;
   }
-  if (!el.isConnected) {
+  if (el.isConnected) st.wasConnected = true;
+  if (st.wasConnected && !el.isConnected) {
     acSkip.set(el, acSrcKey(el));
     acRelease(st, 'removed');
     return;
@@ -395,10 +497,17 @@ function acProbe(st) {
     // — не одно и то же, по амплитуде CORS не классифицируем. Оригинал играет.
     st.zeroFor = st.zeroFor || performance.now();
     const zeroMs = performance.now() - st.zeroFor;
+    if (!st.corsProbed && zeroMs >= AC_CORS_PROBE_MS) {
+      st.corsProbed = true;
+      const url = acMediaHttpUrl(el);
+      if (url && !el.hasAttribute('crossorigin') && !acCorsFailedUrls.has(url)) {
+        acProbeCorsHead(st, el, url);
+      }
+    }
     if (zeroMs >= AC_GIVEUP_MS) {
       // сигнала нет слишком долго: отпустить захват, оригинал продолжает играть;
       // новая проба — при следующем playing (пауза/возобновление, смена источника)
-      acRelease(st, 'nosignal');
+      acRelease(st, st.corsAvailable ? 'corsavailable' : 'nosignal');
       return;
     }
     if (zeroMs >= AC_NO_SIGNAL_MS && !st.noSignal) {
@@ -409,6 +518,7 @@ function acProbe(st) {
     return;
   }
   st.zeroFor = 0;
+  st.corsAvailable = false;
   acActivate(st);
 }
 
@@ -511,13 +621,116 @@ function acRelease(st, why) {
   }
   if (st.dsp || st.srcNode) setTimeout(() => acDispose(st), 60);
   acMaybeCloseCtx();
-  if (why === 'srcchange' || why === 'track') acVerdict.delete(el);
-  else if (why === 'noaudio' || why === 'nosignal') acSetVerdict(el, why);
+  if (why === 'srcchange' || why === 'track' || why === 'corsreload') acVerdict.delete(el);
+  else if (why === 'noaudio' || why === 'nosignal' || why === 'corsavailable') acSetVerdict(el, why);
   else if (why === 'conflict') {
     acStats.conflicts++;
     acSetVerdict(el, why);
   }
   acPushStatus();
+}
+
+/* --- явная CORS-перезагрузка элемента с сохранением позиции и состояния --- */
+
+function acRestoreElState(el, saved) {
+  try {
+    el.volume = saved.volume;
+    el.muted = saved.muted;
+  } catch {}
+  if (saved.time > 0) {
+    try {
+      if (!Number.isFinite(el.duration) || el.duration > saved.time) el.currentTime = saved.time;
+    } catch {}
+  }
+  if (saved.wasPlaying) {
+    try {
+      el.play().catch(() => {});
+    } catch {}
+  }
+}
+
+function acRevertCorsElement(el, saved) {
+  acCorsReloading.delete(el);
+  acCorsFailedUrls.add(saved.url);
+  try {
+    if (saved.hadAttr && saved.prevAttr !== null) el.setAttribute('crossorigin', saved.prevAttr);
+    else el.removeAttribute('crossorigin');
+  } catch {}
+  const onMeta = () => acRestoreElState(el, saved);
+  el.addEventListener('loadedmetadata', onMeta, { once: true });
+  acSetVerdict(el, 'nosignal');
+  acPushStatus();
+  try {
+    el.load();
+  } catch {}
+}
+
+function acAttachCorsReloadGuards(el, saved) {
+  const clean = () => {
+    el.removeEventListener('loadedmetadata', onMeta);
+    el.removeEventListener('playing', onPlay);
+    el.removeEventListener('error', onErr);
+  };
+  const onMeta = () => {
+    acRestoreElState(el, saved);
+  };
+  const onPlay = () => {
+    clean();
+    acCorsReloading.delete(el);
+    acMaybeAttach(el);
+  };
+  const onErr = () => {
+    clean();
+    acRevertCorsElement(el, saved);
+  };
+  el.addEventListener('loadedmetadata', onMeta, { once: true });
+  el.addEventListener('playing', onPlay, { once: true });
+  el.addEventListener('error', onErr, { once: true });
+}
+
+function acCorsReload() {
+  if (!acArmed || !acAllowed) return false;
+  let triggered = false;
+  const candidates = new Set();
+  for (const st of acStates.values()) {
+    if (st.corsAvailable) candidates.add(st.el);
+  }
+  for (const el of acAllKnownMedia()) {
+    const v = acVerdict.get(el);
+    if (acPlaying(el) && v && v.key === acSrcKey(el) && v.why === 'corsavailable') candidates.add(el);
+  }
+  for (const el of candidates) {
+    const url = acMediaHttpUrl(el);
+    if (!url || acCorsFailedUrls.has(url) || acCorsReloading.has(el)) continue;
+    const saved = {
+      url,
+      time: Number.isFinite(el.currentTime) ? el.currentTime : 0,
+      wasPlaying: !el.paused && !el.ended,
+      volume: el.volume,
+      muted: el.muted,
+      hadAttr: el.hasAttribute('crossorigin'),
+      prevAttr: el.getAttribute('crossorigin'),
+    };
+    const st = acStates.get(el);
+    if (st) acRelease(st, 'corsreload');
+    acVerdict.delete(el);
+    acCorsReloading.set(el, saved);
+    try {
+      el.crossOrigin = 'anonymous';
+    } catch {
+      acCorsReloading.delete(el);
+      continue;
+    }
+    acAttachCorsReloadGuards(el, saved);
+    try {
+      el.load();
+      triggered = true;
+    } catch {
+      acRevertCorsElement(el, saved);
+    }
+  }
+  acPushStatus();
+  return triggered;
 }
 
 function acReleaseAll(why) {
@@ -555,7 +768,7 @@ function acOnPlaying(e) {
   if (!(el instanceof HTMLMediaElement)) return;
   // «нет сигнала» / потеря трека — вердикт до следующего playing, а не навсегда
   const v = acVerdict.get(el);
-  if (v && (v.why === 'track' || v.why === 'nosignal')) acVerdict.delete(el);
+  if (v && (v.why === 'track' || v.why === 'nosignal' || v.why === 'corsavailable')) acVerdict.delete(el);
   acMaybeAttach(el);
 }
 
@@ -564,16 +777,184 @@ function acOnDocVolume(e) {
   if (el instanceof HTMLMediaElement) acMaybeAttach(el);
 }
 
+/* --- detached new Audio() + экспериментальный auto-CORS перед загрузкой --- */
+
+const AC_MEDIA_PROTO = HTMLMediaElement.prototype;
+const AC_ORIG_PLAY = AC_MEDIA_PROTO.play;
+const AC_ORIG_LOAD = AC_MEDIA_PROTO.load;
+const AC_ORIG_SET_ATTR = AC_MEDIA_PROTO.setAttribute;
+const AC_SRC_DESC = Object.getOwnPropertyDescriptor(AC_MEDIA_PROTO, 'src');
+let acPlayHooked = false;
+let acAutoCorsHooked = false;
+const acAutoCorsTagged = new WeakMap(); // el → url (auto-CORS поставлен перед загрузкой)
+const acAceOwnedCors = new WeakSet(); // el: crossorigin='anonymous' поставлен именно ACE (не страницей)
+const acAutoCorsPlayWanted = new WeakSet(); // el: страница вызывала play() на auto-CORS источнике
+
+function acOnDetachedPlaying() {
+  if (!acArmed) return;
+  const v = acVerdict.get(this);
+  if (v && (v.why === 'track' || v.why === 'nosignal' || v.why === 'corsavailable')) acVerdict.delete(this);
+  acMaybeAttach(this);
+}
+
+function acOnDetachedVolume() {
+  if (!acArmed) return;
+  acMaybeAttach(this);
+}
+
+function acRegisterDetached(el) {
+  if (!(el instanceof HTMLMediaElement) || el.isConnected) return;
+  if (!acDetachedSeen.has(el)) {
+    acDetachedSeen.add(el);
+    el.addEventListener('playing', acOnDetachedPlaying);
+    el.addEventListener('volumechange', acOnDetachedVolume);
+    acKnownDetached.add(new WeakRef(el));
+  }
+}
+
+function acCandidateUrlForAutoCors(el, explicitRaw) {
+  const raw =
+    typeof explicitRaw === 'string'
+      ? explicitRaw
+      : el.getAttribute('src') || (el.querySelector && el.querySelector('source[src]')?.getAttribute('src')) || '';
+  const url = acResolveHttpUrl(raw);
+  if (!url || !acIsCrossOriginHttp(url) || acCorsFailedUrls.has(url)) return null;
+  return url;
+}
+
+function acApplyAutoCorsGuard(el, url) {
+  if (acAutoCorsTagged.get(el) === url) return;
+  if (acCorsReloading.has(el)) return;
+  if (el.hasAttribute('crossorigin') && !acAceOwnedCors.has(el)) return;
+  try {
+    if (!el.hasAttribute('crossorigin')) {
+      el.crossOrigin = 'anonymous';
+      acAceOwnedCors.add(el);
+    }
+  } catch {
+    return;
+  }
+  acAutoCorsTagged.set(el, url);
+  const cleanup = () => {
+    el.removeEventListener('playing', ok);
+    el.removeEventListener('loadedmetadata', ok);
+    el.removeEventListener('error', onErr);
+  };
+  const ok = () => {
+    cleanup();
+    acAutoCorsTagged.delete(el);
+    acAutoCorsPlayWanted.delete(el);
+  };
+  const onErr = () => {
+    cleanup();
+    const taggedUrl = acAutoCorsTagged.get(el);
+    acAutoCorsTagged.delete(el);
+    const resume = acAutoCorsPlayWanted.has(el) || el.autoplay || (!el.paused && !el.ended);
+    acAutoCorsPlayWanted.delete(el);
+    if (!taggedUrl) return;
+    acCorsFailedUrls.add(taggedUrl);
+    acAceOwnedCors.delete(el);
+    try {
+      el.removeAttribute('crossorigin');
+      if (resume) {
+        el.addEventListener('loadedmetadata', () => el.play().catch(() => {}), { once: true });
+      }
+      AC_ORIG_LOAD.call(el);
+    } catch {}
+  };
+  el.addEventListener('playing', ok, { once: true });
+  el.addEventListener('loadedmetadata', ok, { once: true });
+  el.addEventListener('error', onErr, { once: true });
+}
+
+function acPrepAutoCors(el, rawUrl) {
+  const url = acCandidateUrlForAutoCors(el, rawUrl);
+  if (url) {
+    acApplyAutoCorsGuard(el, url);
+    return;
+  }
+  // если на элементе остался наш прошлый auto-CORS, а новый источник другой/провальный — убрать его
+  if (acAceOwnedCors.has(el)) {
+    acAceOwnedCors.delete(el);
+    acAutoCorsTagged.delete(el);
+    try {
+      el.removeAttribute('crossorigin');
+    } catch {}
+  }
+}
+
+function acSyncHooks() {
+  const wantPlay = acArmed && !acLegacy;
+  if (wantPlay && !acPlayHooked) {
+    acPlayHooked = true;
+    AC_MEDIA_PROTO.play = function () {
+      if (acArmed && !acAbBypass && !acLegacy && this instanceof HTMLMediaElement && acAutoCorsTagged.has(this)) {
+        acAutoCorsPlayWanted.add(this);
+      }
+      const res = AC_ORIG_PLAY.apply(this, arguments);
+      if (acArmed && !acAbBypass && !acLegacy && this instanceof HTMLMediaElement) {
+        if (!this.isConnected) {
+          acRegisterDetached(this);
+          if (res && typeof res.then === 'function') res.then(() => acMaybeAttach(this), () => {});
+        }
+        acMaybeAttach(this);
+      }
+      return res;
+    };
+  } else if (!wantPlay && acPlayHooked) {
+    acPlayHooked = false;
+    AC_MEDIA_PROTO.play = AC_ORIG_PLAY;
+  }
+
+  const wantAutoCors = acArmed && !acLegacy && acAutoCorsHere();
+  if (wantAutoCors && !acAutoCorsHooked) {
+    acAutoCorsHooked = true;
+    if (AC_SRC_DESC && AC_SRC_DESC.set) {
+      Object.defineProperty(AC_MEDIA_PROTO, 'src', {
+        configurable: true,
+        enumerable: AC_SRC_DESC.enumerable,
+        get: AC_SRC_DESC.get,
+        set(val) {
+          if (acArmed && acAutoCorsHere() && this instanceof HTMLMediaElement) {
+            acPrepAutoCors(this, String(val || ''));
+          }
+          return AC_SRC_DESC.set.call(this, val);
+        },
+      });
+    }
+    AC_MEDIA_PROTO.setAttribute = function (name, val) {
+      const k = String(name).toLowerCase();
+      if (k === 'crossorigin' && this instanceof HTMLMediaElement) {
+        acAceOwnedCors.delete(this);
+      } else if (acArmed && acAutoCorsHere() && this instanceof HTMLMediaElement && k === 'src') {
+        acPrepAutoCors(this, String(val || ''));
+      }
+      return AC_ORIG_SET_ATTR.apply(this, arguments);
+    };
+    AC_MEDIA_PROTO.load = function () {
+      if (acArmed && acAutoCorsHere() && this instanceof HTMLMediaElement) {
+        acPrepAutoCors(this, null);
+      }
+      return AC_ORIG_LOAD.apply(this, arguments);
+    };
+  } else if (!wantAutoCors && acAutoCorsHooked) {
+    acAutoCorsHooked = false;
+    if (AC_SRC_DESC) Object.defineProperty(AC_MEDIA_PROTO, 'src', AC_SRC_DESC);
+    AC_MEDIA_PROTO.setAttribute = AC_ORIG_SET_ATTR;
+    AC_MEDIA_PROTO.load = AC_ORIG_LOAD;
+  }
+}
+
 // Вкладка вернулась на передний план: «нет сигнала» мог быть следствием фона.
 // Перепроверяем один раз на источник, чтобы честно неподдающийся источник
 // не пробовался заново при каждом переключении вкладок.
 function acOnVisible() {
   if (document.visibilityState !== 'visible' || !acArmed) return;
   try {
-    for (const el of document.querySelectorAll('audio, video')) {
+    for (const el of acAllKnownMedia()) {
       const v = acVerdict.get(el);
       const key = acSrcKey(el);
-      if (v && v.key === key && (v.why === 'nosignal' || v.why === 'noaudio') && acRetried.get(el) !== key) {
+      if (v && v.key === key && (v.why === 'nosignal' || v.why === 'corsavailable' || v.why === 'noaudio') && acRetried.get(el) !== key) {
         acRetried.set(el, key);
         acVerdict.delete(el);
       }
@@ -597,12 +978,18 @@ function acScanPlaying() {
   } catch {
     acEachMedia(document, el => acMaybeAttach(el));
   }
+  for (const ref of [...acKnownDetached]) {
+    const el = ref.deref();
+    if (!el) acKnownDetached.delete(ref);
+    else acMaybeAttach(el);
+  }
 }
 
 /* --- вооружение --- */
 
 function acArm() {
   acArmed = true;
+  acSyncHooks();
   document.addEventListener('playing', acOnPlaying, true);
   document.addEventListener('volumechange', acOnDocVolume, true);
   document.addEventListener('visibilitychange', acOnVisible);
@@ -611,11 +998,13 @@ function acArm() {
 
 function acDisarm() {
   acArmed = false;
+  acSyncHooks();
   document.removeEventListener('playing', acOnPlaying, true);
   document.removeEventListener('volumechange', acOnDocVolume, true);
   document.removeEventListener('visibilitychange', acOnVisible);
   acDisarmGesture();
   acReleaseAll('disarm');
+  acKnownDetached.clear();
 }
 
 function acApplySettings() {
@@ -623,7 +1012,10 @@ function acApplySettings() {
   const want = acAllowed && acActiveHere();
   if (want && !acArmed) acArm();
   else if (!want && acArmed) acDisarm();
-  else if (want) acScanPlaying();
+  else if (want) {
+    acSyncHooks();
+    acScanPlaying();
+  }
   acPingSync();
   acPushStatus();
 }
@@ -658,11 +1050,13 @@ function acPushStatus() {
   let active = 0;
   let probing = 0;
   let noSignal = 0;
+  let corsAvailable = 0;
   for (const st of acStates.values()) {
     if (st.phase === 'active') active++;
     else {
       probing++;
-      if (st.noSignal) noSignal++;
+      if (st.corsAvailable) corsAvailable++;
+      else if (st.noSignal) noSignal++;
     }
   }
   // элементы, играющие с вердиктом (захват отпущен): статус не должен выдавать их за паузу
@@ -670,17 +1064,19 @@ function acPushStatus() {
   let unsupported = 0;
   let media = 0;
   try {
-    for (const el of document.querySelectorAll('audio, video')) {
+    for (const el of acAllKnownMedia()) {
       media++;
       const v = acVerdict.get(el);
       if (!acPlaying(el) || !v || v.key !== acSrcKey(el)) continue;
-      if (v.why === 'nosignal') noSignal++;
+      if (v.why === 'corsavailable') corsAvailable++;
+      else if (v.why === 'nosignal') noSignal++;
       else if (v.why === 'conflict') conflict++;
       else if (v.why === 'noaudio' || v.why === 'unsupported') unsupported++;
     }
   } catch {}
   acStats.active = active;
   acStats.probing = probing;
+  acStats.corsAvailable = corsAvailable;
   const reason = !s
     ? 'boot'
     : acLegacy
@@ -695,15 +1091,17 @@ function acPushStatus() {
               ? 'ab'
               : active
                 ? 'active'
-                : noSignal
-                  ? 'nosignal'
-                  : probing
-                    ? 'probing'
-                    : conflict
-                      ? 'conflict'
-                      : unsupported
-                        ? 'unsupported'
-                        : 'idle';
+                : corsAvailable
+                  ? 'corsavailable'
+                  : noSignal
+                    ? 'nosignal'
+                    : probing
+                      ? 'probing'
+                      : conflict
+                        ? 'conflict'
+                        : unsupported
+                          ? 'unsupported'
+                          : 'idle';
   acLastStatus = { reason, legacy: acLegacy, media, stats: { ...acStats } };
   if (acOnStatus) acOnStatus(acLastStatus);
 }

@@ -16,18 +16,43 @@
     <button class="mini" id="noticeOk" data-i18n="dismissBtn"></button>
   </div>
 
+  <h2 class="lbl" data-i18n="modeLabel"></h2>
+  <div class="modes" id="modeGroup">
+    <button type="button" class="mini mode-btn" data-mode="allowlist" data-i18n="modeAllowlist"></button>
+    <button type="button" class="mini mode-btn" data-mode="global" data-i18n="modeGlobal"></button>
+    <button type="button" class="mini mode-btn" data-mode="disabled" data-i18n="modeDisabled"></button>
+  </div>
+  <p class="sub" data-i18n="modeGlobalHint"></p>
+  <p class="err" id="modeError" hidden></p>
+
   <h2 class="lbl" data-i18n="optAllowed"></h2>
   <p class="sub" data-i18n="optAllowedSub"></p>
   <div id="siteList"></div>
   <div class="empty" id="siteEmpty" hidden data-i18n="optEmpty"></div>
 
   <form class="row add" id="addForm">
-    <input id="addInput" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="optAddTip" aria-labelledby="addBtn">
+    <textarea id="addInput" rows="2" spellcheck="false" autocomplete="off" data-i18n-placeholder="optAddTip" aria-labelledby="addBtn"></textarea>
     <button class="mini" id="addBtn" type="submit" data-i18n="optAdd"></button>
   </form>
   <p class="err" id="addError" hidden></p>
 
   <p class="hint" data-i18n="optHint"></p>
+
+  <h2 class="lbl" data-i18n="optExclTitle"></h2>
+  <p class="sub" data-i18n="optExclSub"></p>
+  <div id="exclList"></div>
+  <div class="empty" id="exclEmpty" hidden data-i18n="optExclEmpty"></div>
+  <form class="row add" id="exclForm">
+    <input id="exclInput" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="optExclTip" aria-labelledby="exclBtn">
+    <button class="mini" id="exclBtn" type="submit" data-i18n="optExclAdd"></button>
+    <button class="mini" id="exclResetBtn" type="button" data-i18n="optExclReset"></button>
+  </form>
+  <p class="err" id="exclError" hidden></p>
+
+  <h2 class="lbl" data-i18n="optAutoCorsTitle"></h2>
+  <p class="sub" data-i18n="optAutoCorsSub"></p>
+  <div id="autoCorsList"></div>
+  <div class="empty" id="autoCorsEmpty" hidden data-i18n="optAutoCorsEmpty"></div>
 
   <script src="../sites.js"></script>
   <script src="i18n.js"></script>

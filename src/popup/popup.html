@@ -23,6 +23,7 @@
     <span class="dot"></span>
     <span id="statusText">…</span>
     <button class="mini" id="forceBtn" hidden data-i18n-title="forceTitle" data-i18n="forceBtn"></button>
+    <button class="mini" id="corsReloadBtn" hidden data-i18n="corsReloadBtn"></button>
   </div>
 
   <div class="row" id="siteRow" hidden>
@@ -120,6 +121,13 @@
       <option value="light" data-i18n="themeLight"></option>
       <option value="system" data-i18n="themeSystem"></option>
     </select>
+    <div class="row" id="autoCorsRow" hidden>
+      <span class="prof-label" data-i18n="autoCorsLabel" data-i18n-title="autoCorsTitle"></span>
+      <label class="switch" data-i18n-title="autoCorsTitle">
+        <input type="checkbox" id="autoCorsSw">
+        <span></span>
+      </label>
+    </div>
     <button class="mini wide" id="optBtn" data-i18n="optBtn"></button>
   </details>
 

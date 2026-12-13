@@ -4,6 +4,41 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] — 2026-12-13 (Firefox, unreleased)
+
+### Added
+- **CORS CDN recovery without page `crossorigin`:** when a cross-origin or
+  redirected media element produces silence (`nosignal`) on an allowed site,
+  ACE performs a single credential-less CORS `HEAD` probe (zero media body
+  downloaded). If the server allows CORS, the popup offers an explicit
+  **Reload** action («Сервер разрешает CORS — перезагрузить плеер со сжатием»)
+  that preserves playback position, state, volume, and mute, and reverts to
+  native playback without loops if `GET`/range CORS fails.
+- **Experimental per-site auto-CORS (off by default):** optional toggle in the
+  popup («More») that sets `crossorigin="anonymous"` before media loads on that
+  site and automatically rolls back to native playback on error.
+- **`about:blank` / `about:srcdoc` iframe support:** `relay.js` registers with
+  `matchOriginAsFallback: true` and `background.js` verifies the real inherited
+  ancestor origin, while strictly rejecting sandboxed iframes with opaque
+  (`'null'`) origins.
+- **Detached `new Audio()` support:** lightweight `HTMLMediaElement.prototype.play`
+  hook (active only on armed allowed sites) captures detached audio elements and
+  distinguishes them from DOM-removed players, releasing resources on
+  `pause`/`ended`.
+- **Operation modes & global exclusions:** explicit `allowlist` (default),
+  `global` (`*://*/*` requested only on explicit owner action), and `disabled`
+  modes, plus a user-editable exclusion list seeded with YouTube, Twitch, and
+  known DRM services (enforced on both top pages and nested iframes).
+- **Batch permissions:** popup allows all detected third-party embedded players
+  on a tab in one click with host display; options page supports batch
+  newline/comma-separated origin additions (without wildcards).
+
+### Known limitations
+- Cross-origin media whose server refuses CORS (`Access-Control-Allow-Origin`
+  absent) cannot be captured in Firefox 162 (`tabCapture` Bug 1391223,
+  `getDisplayMedia` tab audio Bug 2102404, and `audioipc` tab capture
+  Bug 2103539 are not yet shipped); native playback remains intact.
+
 ## [2.0.0] — 2026-12-07 (Firefox, unreleased)
 
 ### Changed

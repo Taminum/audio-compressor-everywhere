@@ -34,6 +34,9 @@ function acOnIn(e) {
     case 'meter':
       acMeter(d.value);
       break;
+    case 'cors-reload':
+      acCorsReload();
+      break;
     // pong: релей жив (acNoteMessage выше)
   }
 }

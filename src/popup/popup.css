@@ -90,6 +90,7 @@ header img { width: 24px; height: 24px; }
 /* --- статус --- */
 .status {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 7px;
   padding: 7px 10px;
@@ -98,6 +99,7 @@ header img { width: 24px; height: 24px; }
   margin-bottom: 8px;
   min-height: 32px;
 }
+#statusText { flex: 1; min-width: 140px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--off); flex: none; }
 .status.on .dot { background: var(--ok); }
 .status.warn .dot { background: var(--warn); }
