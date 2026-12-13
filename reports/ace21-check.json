@@ -1,0 +1,357 @@
+{
+  "date": "2026-12-13T13:34:33.201Z",
+  "version": "2.1.0",
+  "checks": [
+    {
+      "name": "0. isolation proven before play",
+      "ok": true,
+      "detail": {
+        "hasServices": true,
+        "mock": true,
+        "mockIsUser": true,
+        "volumeScale": "0.0",
+        "volumeScaleIsUser": true,
+        "prompts": false,
+        "version": "162.0"
+      }
+    },
+    {
+      "name": "1.1 direct cross-origin MP4 without crossorigin (server ACAO): detected via HEAD, native intact",
+      "ok": true,
+      "detail": {
+        "status": "corsavailable",
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": false,
+          "volume": 1,
+          "t": 1.25,
+          "adv": 1.3,
+          "err": null,
+          "crossOrigin": null,
+          "src": "http://127.0.0.2/cors/tone.mp4",
+          "rs": 4
+        }
+      }
+    },
+    {
+      "name": "1.2 explicit CORS reload: compressed, volume preserved, crossOrigin=anonymous",
+      "ok": true,
+      "detail": {
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": true,
+          "volume": 0.6,
+          "t": 1.41,
+          "adv": 2.7,
+          "err": null,
+          "crossOrigin": "anonymous",
+          "src": "http://127.0.0.2/cors/tone.mp4",
+          "rs": 4
+        },
+        "rng1": {
+          "inRange": 19.94,
+          "outRange": 6.84,
+          "nLoud": 163,
+          "nQuiet": 189
+        }
+      }
+    },
+    {
+      "name": "1.3 same-origin -> 302 (ACAO) -> cross-origin without crossorigin: reloaded & active",
+      "ok": true,
+      "detail": {
+        "status": "active",
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": true,
+          "volume": 1,
+          "t": 0.57,
+          "adv": 1,
+          "err": null,
+          "crossOrigin": "anonymous",
+          "src": "http://127.0.0.1/redir-cors/tone.mp4",
+          "rs": 4
+        }
+      }
+    },
+    {
+      "name": "1.4 HEAD ACAO + GET no-ACAO: reverts crossorigin, restores native, no loop",
+      "ok": true,
+      "detail": {
+        "status": "nosignal",
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": false,
+          "volume": 1,
+          "t": 1.56,
+          "adv": 2,
+          "err": null,
+          "crossOrigin": null,
+          "src": "http://127.0.0.2/cors-head-only/tone.mp4",
+          "rs": 4
+        },
+        "psAfterFail": {
+          "status": "Источник не поддерживается — играет оригинал",
+          "siteBtn": "Отключить на этом сайте",
+          "corsReloadHidden": true,
+          "autoCorsHidden": false,
+          "autoCorsChecked": false,
+          "frameRowHidden": true,
+          "frameLabel": "",
+          "frameBtn": "Разрешить"
+        }
+      }
+    },
+    {
+      "name": "1.5 experimental auto-CORS is OFF by default",
+      "ok": true,
+      "detail": {
+        "status": "Нет данных (перезагрузи страницу после установки)",
+        "siteBtn": "Отключить на этом сайте",
+        "corsReloadHidden": true,
+        "autoCorsHidden": false,
+        "autoCorsChecked": false,
+        "frameRowHidden": true,
+        "frameLabel": "",
+        "frameBtn": "Разрешить"
+      }
+    },
+    {
+      "name": "1.6 auto-CORS enabled: sets crossorigin before load → compresses without manual reload",
+      "ok": true,
+      "detail": {
+        "paused": false,
+        "muted": false,
+        "nativeMuted": true,
+        "volume": 1,
+        "t": 0.12,
+        "adv": 0.5,
+        "err": null,
+        "crossOrigin": "anonymous",
+        "src": "http://127.0.0.2/cors/tone.mp4",
+        "rs": 4
+      }
+    },
+    {
+      "name": "1.7 auto-CORS fallback on non-CORS URL: strips crossorigin and plays natively",
+      "ok": true,
+      "detail": {
+        "paused": false,
+        "muted": false,
+        "nativeMuted": false,
+        "volume": 1,
+        "t": 1.07,
+        "adv": 1.6,
+        "err": null,
+        "crossOrigin": null,
+        "src": "http://127.0.0.2/media/tone.mp4",
+        "rs": 4
+      }
+    },
+    {
+      "name": "2.1 about:srcdoc iframe on allowed site: compressed",
+      "ok": true,
+      "detail": {
+        "url": "about:srcdoc",
+        "origin": "http://127.0.0.1",
+        "ace": true,
+        "relay": false,
+        "nativeMuted": true,
+        "ownMuted": true,
+        "t": 0.1,
+        "paused": false
+      }
+    },
+    {
+      "name": "2.1b about:blank iframe on allowed site: compressed",
+      "ok": true,
+      "detail": {
+        "ace": true,
+        "nativeMuted": true,
+        "origin": "http://127.0.0.1"
+      }
+    },
+    {
+      "name": "2.2 sandboxed srcdoc (opaque origin): NOT injected, native untouched",
+      "ok": true,
+      "detail": {
+        "origin": "null",
+        "ace": false,
+        "nativeMuted": false,
+        "paused": false
+      }
+    },
+    {
+      "name": "2.3 detached new Audio(): compressed without DOM attachment",
+      "ok": true,
+      "detail": {
+        "paused": false,
+        "muted": false,
+        "nativeMuted": true,
+        "volume": 1,
+        "t": 0.23,
+        "adv": 0.2,
+        "err": null,
+        "crossOrigin": null,
+        "src": "http://127.0.0.1/media/tone.mp4",
+        "rs": 4
+      }
+    },
+    {
+      "name": "2.4 detached new Audio() pause: context closed and released",
+      "ok": true,
+      "detail": {
+        "status": "idle",
+        "stats": {
+          "total": 1,
+          "active": 0,
+          "probing": 0,
+          "noSignal": 0,
+          "corsAvailable": 0,
+          "conflicts": 0,
+          "unsupported": 0
+        },
+        "ctx": 1,
+        "cap": 1,
+        "capStd": 1,
+        "capMoz": 0,
+        "inLive": 0,
+        "outLive": 0,
+        "ctxStates": [
+          "closed"
+        ],
+        "ace": true,
+        "el": {
+          "paused": true,
+          "muted": false,
+          "nativeMuted": false,
+          "volume": 1,
+          "t": 0.26,
+          "adv": 0.3,
+          "err": null,
+          "crossOrigin": null,
+          "src": "http://127.0.0.1/media/tone.mp4",
+          "rs": 4
+        },
+        "taps": [
+          {
+            "kind": "in",
+            "type": "MediaStreamAudioSourceNode",
+            "last": 0,
+            "max": 0.5096
+          },
+          {
+            "kind": "out",
+            "type": "GainNode",
+            "last": 0,
+            "max": 0.361
+          }
+        ],
+        "idx": {
+          "in": 0,
+          "outs": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "3.1 default global exclusions include youtube.com, twitch.tv, netflix.com",
+      "ok": true,
+      "detail": [
+        "youtube.comУдалить",
+        "youtu.beУдалить",
+        "youtube-nocookie.comУдалить",
+        "twitch.tvУдалить",
+        "netflix.comУдалить",
+        "primevideo.comУдалить",
+        "disneyplus.comУдалить",
+        "hulu.comУдалить",
+        "max.comУдалить",
+        "peacocktv.comУдалить",
+        "hotstar.comУдалить",
+        "crunchyroll.comУдалить"
+      ]
+    },
+    {
+      "name": "3.2 global mode: processes un-allowlisted site B",
+      "ok": true,
+      "detail": {
+        "paused": false,
+        "muted": false,
+        "nativeMuted": true,
+        "volume": 1,
+        "t": 0.1,
+        "adv": 0.1,
+        "err": null,
+        "crossOrigin": null,
+        "src": "http://127.0.0.2/media/tone.mp4",
+        "rs": 4
+      }
+    },
+    {
+      "name": "3.3 excluding site in global mode stops DSP & shows excluded status",
+      "ok": true,
+      "detail": {
+        "status": "Сайт в списке исключений",
+        "siteBtn": "Убрать исключение",
+        "corsReloadHidden": true,
+        "autoCorsHidden": true,
+        "autoCorsChecked": false,
+        "frameRowHidden": true,
+        "frameLabel": "",
+        "frameBtn": "Разрешить"
+      }
+    },
+    {
+      "name": "3.4 excluded origin inside iframe on allowed top page: NOT processed",
+      "ok": true,
+      "detail": {
+        "status": null,
+        "stats": null,
+        "ctx": 0,
+        "cap": 0,
+        "capStd": 0,
+        "capMoz": 0,
+        "inLive": 0,
+        "outLive": 0,
+        "ctxStates": [],
+        "ace": false,
+        "el": {
+          "paused": false,
+          "muted": false,
+          "nativeMuted": false,
+          "volume": 1,
+          "t": 0.96,
+          "adv": 1,
+          "err": null,
+          "crossOrigin": null,
+          "src": "http://127.0.0.2/media/tone.mp4",
+          "rs": 4
+        },
+        "taps": [],
+        "idx": {
+          "in": -1,
+          "outs": []
+        }
+      }
+    },
+    {
+      "name": "3.5 switching back to allowlist revokes *://*/*",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "3.6 batch add in options adds both origins",
+      "ok": true,
+      "detail": [
+        "http127.0.0.1",
+        "http127.0.0.2"
+      ]
+    }
+  ]
+}

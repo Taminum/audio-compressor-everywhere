@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-06T21:35:46.334Z",
+  "date": "2026-12-13T13:21:26.843Z",
   "steps": [
     {
       "name": "stand",
@@ -23,7 +23,7 @@
           "volumeScale": "0.0",
           "volumeScaleIsUser": true,
           "prompts": false,
-          "version": "161.0.1"
+          "version": "162.0"
         },
         "devices": [
           {
@@ -41,17 +41,17 @@
           {
             "kind": "audioinput",
             "label": "Fake Audio Input 2 (PREFERRED)",
-            "id": "I4CcTML3YdYmsRzTY4NZjC7mubR671Yco6aLZlOIZJA="
+            "id": "y95GacHUn5YBkNBuz1hnKXTLoKbIaToVqeTew7x1BaY="
           },
           {
             "kind": "audioinput",
             "label": "Fake Audio Input 1",
-            "id": "rO46fHQ+7sGnYKlXHVG6J/5pHKTcNmSyG6eZ2080qhU="
+            "id": "PIN9pi4k2DCZhi1NxXnoJVLxeFfEp9EOLrQgWvHSaGA="
           },
           {
             "kind": "audioinput",
             "label": "Fake Audio Input 3",
-            "id": "IiTs59Xz8sJW2RUNIk0Y4UIlH6UX4vKCtp1BhCc69bc="
+            "id": "r6fz1TRbLlAbut4tGamWYNPjdWD5k0/7MtdwB5FIQI0="
           },
           {
             "kind": "videoinput",
@@ -61,12 +61,12 @@
           {
             "kind": "audiooutput",
             "label": "Fake Audio Output 1 (PREFERRED)",
-            "id": "2ZZYaW1Vc5CwfY4w/0QQp8aYcK+J/IWhXPGme0i6wSM="
+            "id": "EiTuL5hIXiq1/afDmv8Wvb/UBPDQnhJBaM2Tm9RLiC0="
           },
           {
             "kind": "audiooutput",
             "label": "Fake Audio Output 2",
-            "id": "NV4B/Nd2zL2osgNH2R6k+ZXKCveSYSGPeJdieJ9dLZM="
+            "id": "/tZyptURPbfoq7B9sQ31UjgTkS5EAAJF6rVeMaQZWlg="
           }
         ],
         "gum": "ok 1",
@@ -87,7 +87,7 @@
     {
       "name": "uuid",
       "ok": true,
-      "note": "{\"uuid\":\"5bb9eef3-6051-4062-9c08-9d71ad7fd85f\",\"version\":\"2.0.0\",\"perms\":[],\"optional\":[\"*://*/*\"]}"
+      "note": "{\"uuid\":\"a5f47b1d-d16f-4b00-af7d-aeb2400cf2aa\",\"version\":\"2.1.0\",\"perms\":[],\"optional\":[\"*://*/*\"]}"
     },
     {
       "name": "tabId",
@@ -110,7 +110,7 @@
         "volumeScale": "0.0",
         "volumeScaleIsUser": true,
         "prompts": false,
-        "version": "161.0.1"
+        "version": "162.0"
       },
       "devices": [
         {
@@ -128,17 +128,17 @@
         {
           "kind": "audioinput",
           "label": "Fake Audio Input 2 (PREFERRED)",
-          "id": "I4CcTML3YdYmsRzTY4NZjC7mubR671Yco6aLZlOIZJA="
+          "id": "y95GacHUn5YBkNBuz1hnKXTLoKbIaToVqeTew7x1BaY="
         },
         {
           "kind": "audioinput",
           "label": "Fake Audio Input 1",
-          "id": "rO46fHQ+7sGnYKlXHVG6J/5pHKTcNmSyG6eZ2080qhU="
+          "id": "PIN9pi4k2DCZhi1NxXnoJVLxeFfEp9EOLrQgWvHSaGA="
         },
         {
           "kind": "audioinput",
           "label": "Fake Audio Input 3",
-          "id": "IiTs59Xz8sJW2RUNIk0Y4UIlH6UX4vKCtp1BhCc69bc="
+          "id": "r6fz1TRbLlAbut4tGamWYNPjdWD5k0/7MtdwB5FIQI0="
         },
         {
           "kind": "videoinput",
@@ -148,12 +148,12 @@
         {
           "kind": "audiooutput",
           "label": "Fake Audio Output 1 (PREFERRED)",
-          "id": "2ZZYaW1Vc5CwfY4w/0QQp8aYcK+J/IWhXPGme0i6wSM="
+          "id": "EiTuL5hIXiq1/afDmv8Wvb/UBPDQnhJBaM2Tm9RLiC0="
         },
         {
           "kind": "audiooutput",
           "label": "Fake Audio Output 2",
-          "id": "NV4B/Nd2zL2osgNH2R6k+ZXKCveSYSGPeJdieJ9dLZM="
+          "id": "/tZyptURPbfoq7B9sQ31UjgTkS5EAAJF6rVeMaQZWlg="
         }
       ],
       "gum": "ok 1",
@@ -165,13 +165,13 @@
       "fakeInputSeen": true,
       "fakeOutputSeen": true
     },
-    "ctx": "88bc9d0f-5d62-49cc-8a2d-c7fd8274d42f",
-    "page": "d7197697-c550-4b93-889a-1ae5d57a237d"
+    "ctx": "da6add48-2d79-4e11-bc4d-d587f95260b7",
+    "page": "94fc245c-d8cd-4d00-97e4-d4728ae0c640"
   },
   "extensionId": "audio-compressor-everywhere@taminum.addons",
   "extensionInfo": {
-    "uuid": "5bb9eef3-6051-4062-9c08-9d71ad7fd85f",
-    "version": "2.0.0",
+    "uuid": "a5f47b1d-d16f-4b00-af7d-aeb2400cf2aa",
+    "version": "2.1.0",
     "perms": [],
     "optional": [
       "*://*/*"

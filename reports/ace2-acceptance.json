@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-06T21:33:16.989Z",
+  "date": "2026-12-13T13:35:09.901Z",
   "steps": [
     {
       "name": "isolation.proven-before-play",
@@ -12,7 +12,7 @@
           "volumeScale": "0.0",
           "volumeScaleIsUser": true,
           "prompts": false,
-          "version": "161.0.1"
+          "version": "162.0"
         },
         "devices": [
           {
@@ -30,17 +30,17 @@
           {
             "kind": "audioinput",
             "label": "Fake Audio Input 2 (PREFERRED)",
-            "id": "bwMCiFGKWXzKVKOFbqhYtuMqAnD+/jd1PCYAB6XT55g="
+            "id": "nGcykgj25w+bNKqC3AmmTAgdL9AOPQmt73hRUzRhEqU="
           },
           {
             "kind": "audioinput",
             "label": "Fake Audio Input 1",
-            "id": "moyKxJiX5NfcDMktt0QKqDpd5c/+6dssp763nNu87to="
+            "id": "+xmMwdsuDWE3bKxIk5ZAPC9u3rs7DV1rFzSwTnI7kgY="
           },
           {
             "kind": "audioinput",
             "label": "Fake Audio Input 3",
-            "id": "mvqSfQpmJXrjXsRwt339H81JimcAWYx78akJp9avH80="
+            "id": "5TolsiPpK97tkTSVTgqq2ZJbukQ3DaI4Z3LkWEgD4qY="
           },
           {
             "kind": "videoinput",
@@ -50,12 +50,12 @@
           {
             "kind": "audiooutput",
             "label": "Fake Audio Output 1 (PREFERRED)",
-            "id": "OaEdGZvCp9tpBvv4NWEyLZcMnTRULjG+LsNYItCu7tw="
+            "id": "Kl0G7ngPMXv1uDX2aEHADPRzvy0bx/HkiAwLKVN1iyU="
           },
           {
             "kind": "audiooutput",
             "label": "Fake Audio Output 2",
-            "id": "pd+tspMHe3RnrIKuH2chjGKqwrZwVcKMEzMu4Zdfc8k="
+            "id": "WcGkVlfFThYTUwLDvk+5mf3eJvzHYautB0pczkBFE8M="
           }
         ],
         "gum": "ok 1",
@@ -72,9 +72,9 @@
       "name": "install.final-zip",
       "ok": true,
       "detail": {
-        "zip": "audio-compressor-everywhere-2.0.0-firefox.zip",
-        "sha256": "65d697feeea7ff2f40d6767327e56c446e66bf17ec5c39a94509f356590905be",
-        "version": "2.0.0",
+        "zip": "audio-compressor-everywhere-2.1.0-firefox.zip",
+        "sha256": "062e0bbc704d1ead81257b5cc18e939b018dbc5105772699cf0ad16a4adfa31a",
+        "version": "2.1.0",
         "hostPermissionsAtInstall": [],
         "optional": [
           "*://*/*"
@@ -119,8 +119,8 @@
           "nativeMuted": true,
           "ownMuted": true,
           "volume": 1,
-          "t": 3.87,
-          "adv": 3.9,
+          "t": 4.04,
+          "adv": 4,
           "err": null,
           "captured": false,
           "src": "http://127.0.0.1/media/tone.mp4",
@@ -128,7 +128,7 @@
         },
         "capStd": 1,
         "capMoz": 0,
-        "outPeak": 0.2553
+        "outPeak": 0.358
       }
     },
     {
@@ -164,7 +164,7 @@
           "nativeMuted": false,
           "ownMuted": false,
           "volume": 1,
-          "t": 2.09,
+          "t": 2.05,
           "adv": 2.1,
           "err": null,
           "captured": true,
@@ -206,8 +206,8 @@
           "nativeMuted": true,
           "ownMuted": true,
           "volume": 1,
-          "t": 2.72,
-          "adv": 2.7,
+          "t": 2.76,
+          "adv": 2.8,
           "err": null,
           "captured": false,
           "src": "http://127.0.0.2/media/tone.mp4",
@@ -234,8 +234,8 @@
           "nativeMuted": false,
           "ownMuted": false,
           "volume": 1,
-          "t": 3.29,
-          "adv": 12.3,
+          "t": 3.42,
+          "adv": 12.4,
           "err": null,
           "captured": false,
           "src": "http://127.0.0.1/media/tone.mp4",
@@ -258,8 +258,8 @@
       "name": "s1.14 playback keeps running natively after teardown",
       "ok": true,
       "detail": {
-        "t0": 3.29,
-        "t1": 4.27
+        "t0": 3.42,
+        "t1": 4.39
       }
     },
     {
@@ -278,8 +278,8 @@
           "nativeMuted": false,
           "ownMuted": false,
           "volume": 1,
-          "t": 5.83,
-          "adv": 5.8,
+          "t": 5.72,
+          "adv": 5.7,
           "err": null,
           "captured": false,
           "src": "http://127.0.0.2/media/tone.mp4",
@@ -326,7 +326,7 @@
           "nativeMuted": false,
           "ownMuted": false,
           "volume": 1,
-          "t": 2.29,
+          "t": 2.3,
           "adv": 29.2,
           "err": null,
           "captured": false,
@@ -351,7 +351,7 @@
           "nativeMuted": false,
           "ownMuted": false,
           "volume": 1,
-          "t": 3.95,
+          "t": 3.94,
           "adv": 30.9,
           "err": null,
           "captured": false,
@@ -397,8 +397,8 @@
       "name": "s2.1 dynamic range reduced with default preset (in ≈20 dB → out ≤ 8 dB)",
       "ok": true,
       "detail": {
-        "nLoud": 288,
-        "nQuiet": 208,
+        "nLoud": 280,
+        "nQuiet": 213,
         "inLoud": -6.01,
         "inQuiet": -25.94,
         "outLoud": -8.92,
@@ -411,18 +411,18 @@
       "name": "s2.2 no double playback / no dropout / no clipping while active",
       "ok": true,
       "detail": {
-        "samples": 636,
+        "samples": 631,
         "doubleSamples": 0,
         "mutedSilentMaxMs": 0,
         "clipSamples": 0,
-        "outPeak": 0.3661
+        "outPeak": 0.3658
       }
     },
     {
       "name": "s2.2b makeup +24 dB with limiter: no clipping (ceiling −1 dBFS), audible",
       "ok": true,
       "detail": {
-        "samples": 440,
+        "samples": 437,
         "doubleSamples": 0,
         "mutedSilentMaxMs": 0,
         "clipSamples": 0,
@@ -506,8 +506,8 @@
           "nativeMuted": false,
           "ownMuted": false,
           "volume": 1,
-          "t": 8.97,
-          "adv": 53.8,
+          "t": 8.65,
+          "adv": 53.5,
           "err": null,
           "captured": false,
           "src": "http://127.0.0.1/media/tone.mp4",
@@ -540,8 +540,8 @@
           "nativeMuted": false,
           "ownMuted": false,
           "volume": 1,
-          "t": 2.07,
-          "adv": 56,
+          "t": 2.05,
+          "adv": 55.8,
           "err": null,
           "captured": false,
           "src": "http://127.0.0.1/redir/tone.mp4",
@@ -583,7 +583,7 @@
           "nativeMuted": false,
           "ownMuted": false,
           "volume": 1,
-          "t": 3.03,
+          "t": 3.02,
           "adv": 3,
           "err": null,
           "captured": false,
@@ -602,8 +602,8 @@
         "status": "nosignal",
         "inLive": 0,
         "outLive": 0,
-        "playedDuringProbe": 17.7,
-        "wallMs": 25465
+        "playedDuringProbe": 17.4,
+        "wallMs": 25591
       }
     },
     {
@@ -617,7 +617,7 @@
           "nativeMuted": false,
           "ownMuted": false,
           "volume": 1,
-          "t": 2.06,
+          "t": 2.03,
           "adv": 2,
           "err": null,
           "captured": false,
@@ -650,8 +650,8 @@
           "nativeMuted": false,
           "ownMuted": false,
           "volume": 1,
-          "t": 4.46,
-          "adv": 4.5,
+          "t": 4.42,
+          "adv": 4.4,
           "err": null,
           "captured": false,
           "src": "http://127.0.0.1/media/tone.mp4",
@@ -671,7 +671,7 @@
           "nativeMuted": true,
           "ownMuted": true,
           "volume": 1,
-          "t": 0.9,
+          "t": 0.94,
           "adv": 0.9,
           "err": null,
           "captured": false,
@@ -700,7 +700,7 @@
           "nativeMuted": true,
           "ownMuted": true,
           "volume": 1,
-          "t": 0.9,
+          "t": 0.91,
           "adv": 0.9,
           "err": null,
           "captured": false,
@@ -743,7 +743,7 @@
             "nativeMuted": false,
             "ownMuted": false,
             "volume": 1,
-            "t": 1.83,
+            "t": 1.86,
             "adv": 1.8,
             "err": null,
             "captured": false,
@@ -812,6 +812,7 @@
           "active": 1,
           "probing": 0,
           "noSignal": 0,
+          "corsAvailable": 0,
           "conflicts": 0,
           "unsupported": 0
         },
@@ -836,7 +837,7 @@
           "nativeMuted": true,
           "ownMuted": true,
           "volume": 1,
-          "t": 3.87,
+          "t": 3.91,
           "adv": 3.9,
           "err": null,
           "captured": false,
@@ -847,14 +848,14 @@
           {
             "kind": "in",
             "type": "MediaStreamAudioSourceNode",
-            "last": 0.5013,
+            "last": 0.5004,
             "max": 0.5013
           },
           {
             "kind": "out",
             "type": "GainNode",
-            "last": 0.2553,
-            "max": 0.2553
+            "last": 0,
+            "max": 0
           }
         ],
         "idx": {
@@ -875,6 +876,7 @@
             "active": 0,
             "probing": 0,
             "noSignal": 0,
+            "corsAvailable": 0,
             "conflicts": 1,
             "unsupported": 0
           },
@@ -899,7 +901,7 @@
             "nativeMuted": false,
             "ownMuted": false,
             "volume": 1,
-            "t": 2.09,
+            "t": 2.05,
             "adv": 2.1,
             "err": null,
             "captured": true,
@@ -910,7 +912,7 @@
             {
               "kind": "out",
               "type": "AnalyserNode",
-              "last": 0.0504,
+              "last": 0.0505,
               "max": 0.5136
             }
           ],
@@ -943,7 +945,7 @@
           "nativeMuted": false,
           "ownMuted": false,
           "volume": 1,
-          "t": 1.69,
+          "t": 1.67,
           "adv": 1.7,
           "err": null,
           "captured": false,
@@ -976,6 +978,7 @@
           "active": 1,
           "probing": 0,
           "noSignal": 0,
+          "corsAvailable": 0,
           "conflicts": 0,
           "unsupported": 0
         },
@@ -1000,8 +1003,8 @@
           "nativeMuted": true,
           "ownMuted": true,
           "volume": 1,
-          "t": 2.72,
-          "adv": 2.7,
+          "t": 2.76,
+          "adv": 2.8,
           "err": null,
           "captured": false,
           "src": "http://127.0.0.2/media/tone.mp4",
@@ -1011,14 +1014,14 @@
           {
             "kind": "in",
             "type": "MediaStreamAudioSourceNode",
-            "last": 0.0502,
-            "max": 0.0502
+            "last": 0.0503,
+            "max": 0.0503
           },
           {
             "kind": "out",
             "type": "GainNode",
-            "last": 0,
-            "max": 0
+            "last": 0.0588,
+            "max": 0.0588
           }
         ],
         "idx": {
@@ -1035,6 +1038,7 @@
           "active": 0,
           "probing": 0,
           "noSignal": 0,
+          "corsAvailable": 0,
           "conflicts": 0,
           "unsupported": 0
         },
@@ -1059,8 +1063,8 @@
           "nativeMuted": false,
           "ownMuted": false,
           "volume": 1,
-          "t": 3.29,
-          "adv": 12.3,
+          "t": 3.42,
+          "adv": 12.4,
           "err": null,
           "captured": false,
           "src": "http://127.0.0.1/media/tone.mp4",
@@ -1077,7 +1081,7 @@
             "kind": "out",
             "type": "GainNode",
             "last": 0,
-            "max": 0.3642
+            "max": 0.3644
           }
         ],
         "idx": {
@@ -1095,8 +1099,8 @@
     },
     "s2_normal": {
       "levelsDefault": {
-        "nLoud": 288,
-        "nQuiet": 208,
+        "nLoud": 280,
+        "nQuiet": 213,
         "inLoud": -6.01,
         "inQuiet": -25.94,
         "outLoud": -8.92,
@@ -1105,15 +1109,15 @@
         "outRange": 6.83
       },
       "auditDefault": {
-        "samples": 636,
+        "samples": 631,
         "doubleSamples": 0,
         "mutedSilentMaxMs": 0,
         "clipSamples": 0,
-        "outPeak": 0.3661
+        "outPeak": 0.3658
       },
       "levelsLimiter": {
-        "nLoud": 194,
-        "nQuiet": 141,
+        "nLoud": 197,
+        "nQuiet": 138,
         "inLoud": -6.01,
         "inQuiet": -26.01,
         "outLoud": -2.85,
@@ -1122,7 +1126,7 @@
         "outRange": 0
       },
       "auditLimiter": {
-        "samples": 440,
+        "samples": 437,
         "doubleSamples": 0,
         "mutedSilentMaxMs": 0,
         "clipSamples": 0,
@@ -1138,6 +1142,7 @@
             "active": 0,
             "probing": 1,
             "noSignal": 1,
+            "corsAvailable": 0,
             "conflicts": 0,
             "unsupported": 0
           },
@@ -1162,438 +1167,11 @@
             "nativeMuted": false,
             "ownMuted": false,
             "volume": 1,
-            "t": 3.03,
+            "t": 3.02,
             "adv": 3,
             "err": null,
             "captured": false,
             "src": "http://127.0.0.2/media/tone.mp4",
-            "rs": 4
-          },
-          "taps": [
-            {
-              "kind": "in",
-              "type": "MediaStreamAudioSourceNode",
-              "last": 0,
-              "max": 0
-            },
-            {
-              "kind": "out",
-              "type": "GainNode",
-              "last": 0,
-              "max": 0
-            }
-          ],
-          "idx": {
-            "in": 0,
-            "outs": [
-              1
-            ]
-          }
-        },
-        "audit": {
-          "samples": 147,
-          "doubleSamples": 0,
-          "mutedSilentMaxMs": 0,
-          "clipSamples": 0,
-          "outPeak": 0
-        }
-      },
-      "giveUpTrace": [
-        {
-          "wall": 2,
-          "adv": 4,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 512,
-          "adv": 4.4,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 1017,
-          "adv": 4.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 1521,
-          "adv": 5,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 2024,
-          "adv": 5.4,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 2541,
-          "adv": 5.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 3044,
-          "adv": 6,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 3547,
-          "adv": 6.3,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 4063,
-          "adv": 6.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 4566,
-          "adv": 7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 5069,
-          "adv": 7.4,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 5572,
-          "adv": 7.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 6088,
-          "adv": 8,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 6593,
-          "adv": 8.4,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 7096,
-          "adv": 8.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 7611,
-          "adv": 9,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 8126,
-          "adv": 9.3,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 8632,
-          "adv": 9.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 9137,
-          "adv": 10,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 9639,
-          "adv": 10.3,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 10144,
-          "adv": 10.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 10661,
-          "adv": 11,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 11176,
-          "adv": 11.3,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 11680,
-          "adv": 11.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 12195,
-          "adv": 12,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 12697,
-          "adv": 12.4,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 13199,
-          "adv": 12.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 13715,
-          "adv": 13,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 14231,
-          "adv": 13.3,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 14749,
-          "adv": 13.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 15265,
-          "adv": 14,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 15782,
-          "adv": 14.4,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 16297,
-          "adv": 14.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 16800,
-          "adv": 15,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 17303,
-          "adv": 15.4,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 17809,
-          "adv": 15.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 18325,
-          "adv": 16,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 18842,
-          "adv": 16.4,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 19358,
-          "adv": 16.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 19862,
-          "adv": 17.1,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 20369,
-          "adv": 17.4,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 20886,
-          "adv": 17.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 21390,
-          "adv": 18,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 21893,
-          "adv": 18.4,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 22397,
-          "adv": 18.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 22913,
-          "adv": 19,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 23429,
-          "adv": 19.3,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 23932,
-          "adv": 19.7,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 24448,
-          "adv": 20,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 24962,
-          "adv": 20.4,
-          "inLive": 1,
-          "outLive": 1,
-          "status": "nosignal"
-        },
-        {
-          "wall": 25465,
-          "adv": 20.7,
-          "inLive": 0,
-          "outLive": 0,
-          "status": "nosignal"
-        }
-      ],
-      "same-origin URL → 302 → cross-origin, no CORS": {
-        "snap": {
-          "status": "nosignal",
-          "stats": {
-            "total": 1,
-            "active": 0,
-            "probing": 1,
-            "noSignal": 1,
-            "conflicts": 0,
-            "unsupported": 0
-          },
-          "ctx": 1,
-          "cap": 1,
-          "mo": 0,
-          "vc": 0,
-          "mes": 0,
-          "dest": 1,
-          "capStd": 1,
-          "capMoz": 0,
-          "inLive": 1,
-          "outLive": 1,
-          "capLive": 1,
-          "ctxStates": [
-            "running"
-          ],
-          "ace": true,
-          "el": {
-            "paused": false,
-            "muted": false,
-            "nativeMuted": false,
-            "ownMuted": false,
-            "volume": 1,
-            "t": 2.06,
-            "adv": 2,
-            "err": null,
-            "captured": false,
-            "src": "http://127.0.0.1/redir/tone.mp4",
             "rs": 4
           },
           "taps": [
@@ -1625,6 +1203,434 @@
           "outPeak": 0
         }
       },
+      "giveUpTrace": [
+        {
+          "wall": 3,
+          "adv": 4,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 520,
+          "adv": 4.3,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 1030,
+          "adv": 4.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 1543,
+          "adv": 5,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 2053,
+          "adv": 5.3,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 2566,
+          "adv": 5.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 3076,
+          "adv": 6,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 3587,
+          "adv": 6.3,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 4100,
+          "adv": 6.7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 4614,
+          "adv": 7,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 5125,
+          "adv": 7.3,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 5636,
+          "adv": 7.6,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 6148,
+          "adv": 8,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 6659,
+          "adv": 8.3,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 7169,
+          "adv": 8.6,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 7680,
+          "adv": 9,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 8196,
+          "adv": 9.2,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 8706,
+          "adv": 9.6,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 9217,
+          "adv": 9.9,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 9729,
+          "adv": 10.3,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 10244,
+          "adv": 10.6,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 10757,
+          "adv": 10.9,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 11269,
+          "adv": 11.2,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 11787,
+          "adv": 11.6,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 12291,
+          "adv": 11.9,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 12802,
+          "adv": 12.2,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 13315,
+          "adv": 12.5,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 13825,
+          "adv": 12.9,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 14337,
+          "adv": 13.2,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 14849,
+          "adv": 13.5,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 15365,
+          "adv": 13.9,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 15874,
+          "adv": 14.2,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 16387,
+          "adv": 14.5,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 16902,
+          "adv": 14.9,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 17413,
+          "adv": 15.2,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 17924,
+          "adv": 15.5,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 18438,
+          "adv": 15.8,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 18951,
+          "adv": 16.2,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 19462,
+          "adv": 16.5,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 19972,
+          "adv": 16.8,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 20484,
+          "adv": 17.2,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 20995,
+          "adv": 17.5,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 21503,
+          "adv": 17.8,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 22014,
+          "adv": 18.1,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 22526,
+          "adv": 18.5,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 23036,
+          "adv": 18.8,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 23550,
+          "adv": 19.1,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 24058,
+          "adv": 19.5,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 24570,
+          "adv": 19.8,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 25082,
+          "adv": 20.1,
+          "inLive": 1,
+          "outLive": 1,
+          "status": "nosignal"
+        },
+        {
+          "wall": 25591,
+          "adv": 20.4,
+          "inLive": 0,
+          "outLive": 0,
+          "status": "nosignal"
+        }
+      ],
+      "same-origin URL → 302 → cross-origin, no CORS": {
+        "snap": {
+          "status": "nosignal",
+          "stats": {
+            "total": 1,
+            "active": 0,
+            "probing": 1,
+            "noSignal": 1,
+            "corsAvailable": 0,
+            "conflicts": 0,
+            "unsupported": 0
+          },
+          "ctx": 1,
+          "cap": 1,
+          "mo": 0,
+          "vc": 0,
+          "mes": 0,
+          "dest": 1,
+          "capStd": 1,
+          "capMoz": 0,
+          "inLive": 1,
+          "outLive": 1,
+          "capLive": 1,
+          "ctxStates": [
+            "running"
+          ],
+          "ace": true,
+          "el": {
+            "paused": false,
+            "muted": false,
+            "nativeMuted": false,
+            "ownMuted": false,
+            "volume": 1,
+            "t": 2.03,
+            "adv": 2,
+            "err": null,
+            "captured": false,
+            "src": "http://127.0.0.1/redir/tone.mp4",
+            "rs": 4
+          },
+          "taps": [
+            {
+              "kind": "in",
+              "type": "MediaStreamAudioSourceNode",
+              "last": 0,
+              "max": 0
+            },
+            {
+              "kind": "out",
+              "type": "GainNode",
+              "last": 0,
+              "max": 0
+            }
+          ],
+          "idx": {
+            "in": 0,
+            "outs": [
+              1
+            ]
+          }
+        },
+        "audit": {
+          "samples": 147,
+          "doubleSamples": 0,
+          "mutedSilentMaxMs": 0,
+          "clipSamples": 0,
+          "outPeak": 0
+        }
+      },
       "direct cross-origin MP4 + crossorigin=anonymous (ACAO)": {
         "status": "active",
         "stats": {
@@ -1632,6 +1638,7 @@
           "active": 1,
           "probing": 0,
           "noSignal": 0,
+          "corsAvailable": 0,
           "conflicts": 0,
           "unsupported": 0
         },
@@ -1656,7 +1663,7 @@
           "nativeMuted": true,
           "ownMuted": true,
           "volume": 1,
-          "t": 0.9,
+          "t": 0.94,
           "adv": 0.9,
           "err": null,
           "captured": false,
@@ -1691,6 +1698,7 @@
           "active": 1,
           "probing": 0,
           "noSignal": 0,
+          "corsAvailable": 0,
           "conflicts": 0,
           "unsupported": 0
         },
@@ -1715,7 +1723,7 @@
           "nativeMuted": true,
           "ownMuted": true,
           "volume": 1,
-          "t": 0.9,
+          "t": 0.91,
           "adv": 0.9,
           "err": null,
           "captured": false,
@@ -1745,7 +1753,7 @@
       }
     }
   },
-  "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:161.0) Gecko/20100101 Firefox/161.0",
+  "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0",
   "isolation": {
     "ok": true,
     "proof": {
@@ -1756,7 +1764,7 @@
         "volumeScale": "0.0",
         "volumeScaleIsUser": true,
         "prompts": false,
-        "version": "161.0.1"
+        "version": "162.0"
       },
       "devices": [
         {
@@ -1774,17 +1782,17 @@
         {
           "kind": "audioinput",
           "label": "Fake Audio Input 2 (PREFERRED)",
-          "id": "bwMCiFGKWXzKVKOFbqhYtuMqAnD+/jd1PCYAB6XT55g="
+          "id": "nGcykgj25w+bNKqC3AmmTAgdL9AOPQmt73hRUzRhEqU="
         },
         {
           "kind": "audioinput",
           "label": "Fake Audio Input 1",
-          "id": "moyKxJiX5NfcDMktt0QKqDpd5c/+6dssp763nNu87to="
+          "id": "+xmMwdsuDWE3bKxIk5ZAPC9u3rs7DV1rFzSwTnI7kgY="
         },
         {
           "kind": "audioinput",
           "label": "Fake Audio Input 3",
-          "id": "mvqSfQpmJXrjXsRwt339H81JimcAWYx78akJp9avH80="
+          "id": "5TolsiPpK97tkTSVTgqq2ZJbukQ3DaI4Z3LkWEgD4qY="
         },
         {
           "kind": "videoinput",
@@ -1794,12 +1802,12 @@
         {
           "kind": "audiooutput",
           "label": "Fake Audio Output 1 (PREFERRED)",
-          "id": "OaEdGZvCp9tpBvv4NWEyLZcMnTRULjG+LsNYItCu7tw="
+          "id": "Kl0G7ngPMXv1uDX2aEHADPRzvy0bx/HkiAwLKVN1iyU="
         },
         {
           "kind": "audiooutput",
           "label": "Fake Audio Output 2",
-          "id": "pd+tspMHe3RnrIKuH2chjGKqwrZwVcKMEzMu4Zdfc8k="
+          "id": "WcGkVlfFThYTUwLDvk+5mf3eJvzHYautB0pczkBFE8M="
         }
       ],
       "gum": "ok 1",
@@ -1811,13 +1819,13 @@
       "fakeInputSeen": true,
       "fakeOutputSeen": true
     },
-    "ctx": "d6d8135a-880b-4ff8-9e34-a90c8aefdbb9",
-    "page": "b4755bff-167c-4821-b2ad-e1ec2bc660fc"
+    "ctx": "93fc6107-bef7-4c37-bdbe-2f423fcc65f4",
+    "page": "28b8b5e6-2577-4d30-a602-c3aef6c5f33e"
   },
   "build": {
-    "zip": "audio-compressor-everywhere-2.0.0-firefox.zip",
-    "sha256": "65d697feeea7ff2f40d6767327e56c446e66bf17ec5c39a94509f356590905be",
-    "version": "2.0.0",
+    "zip": "audio-compressor-everywhere-2.1.0-firefox.zip",
+    "sha256": "062e0bbc704d1ead81257b5cc18e939b018dbc5105772699cf0ad16a4adfa31a",
+    "version": "2.1.0",
     "hostPermissionsAtInstall": [],
     "optional": [
       "*://*/*"

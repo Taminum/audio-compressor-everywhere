@@ -67,6 +67,15 @@ class Stand(http.server.SimpleHTTPRequestHandler):
                     self.send_header('Access-Control-Allow-Origin', '*')
                 self.end_headers()
                 return
+        if p.startswith('/cors-head-only/'):
+            media = (ROOT / 'media').resolve()
+            f = (media / p[len('/cors-head-only/'):]).resolve()
+            if media not in f.parents:
+                self.send_error(403)
+                return
+            self.acao = (self.command == 'HEAD')
+            self.send_file(f)
+            return
         for prefix, acao in (('/media/', False), ('/cors/', True)):
             if p.startswith(prefix):
                 media = (ROOT / 'media').resolve()

@@ -47,6 +47,13 @@ check('hostOf', AceSites.hostOf('http://127.0.0.1:8810') === '127.0.0.1:8810' &&
 const list = AceSites.clean(['https://example.com']);
 check('subdomain is NOT covered by parent entry', !list.includes('https://player.example.com') && AceSites.originOf('https://player.example.com/x') === 'https://player.example.com');
 
+/* --- исключения и пакетный разбор (2.1) --- */
+check('DEFAULT_EXCLUSIONS includes youtube and twitch', AceSites.DEFAULT_EXCLUSIONS.includes('youtube.com') && AceSites.DEFAULT_EXCLUSIONS.includes('twitch.tv'));
+check('hostEntry normalizes URL/host and rejects wildcards', AceSites.hostEntry('https://www.YouTube.com/watch') === 'www.youtube.com' && AceSites.hostEntry('*.youtube.com') === null && AceSites.hostEntry('chrome://x') === null);
+check('isExcluded matches exact and subdomains, not substring', AceSites.isExcluded('https://music.youtube.com', ['youtube.com']) && !AceSites.isExcluded('https://notyoutube.com', ['youtube.com']));
+const batch = AceSites.parseBatchOrigins('example.com, http://127.0.0.1:8080\n*.bad.com chrome://x');
+check('parseBatchOrigins splits valid and invalid without wildcards', eq(batch.origins, ['https://example.com', 'http://127.0.0.1:8080']) && eq(batch.invalid, ['*.bad.com', 'chrome://x']));
+
 /* --- сборка: в Firefox-движке нет element-hook, манифест без <all_urls> --- */
 const dist = path.join(ROOT, 'dist', 'firefox');
 if (fs.existsSync(path.join(dist, 'manifest.json'))) {

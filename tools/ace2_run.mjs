@@ -30,7 +30,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { launch, proveIsolation, extensionUuid, trustedClick, flushLog as log, killOwnFirefox } from './ace2_lib.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ZIP = path.join(ROOT, 'dist-release', 'audio-compressor-everywhere-2.0.0-firefox.zip');
+const VER = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'version.json'), 'utf8')).version;
+const ZIP = path.join(ROOT, 'dist-release', `audio-compressor-everywhere-${VER}-firefox.zip`);
 const OUT = path.join(ROOT, 'reports', 'ace2-acceptance.json');
 const PORT = 9454;
 const A = 'http://127.0.0.1'; // origin стенда без порта: Firefox не матчит host-паттерны с портом
@@ -858,7 +859,7 @@ async function main() {
     ext.id = inst.extension;
     const info = await extensionUuid(run, ext.chrome, ext.id);
     out.build = { zip: path.basename(ZIP), sha256: sha, version: info.version, hostPermissionsAtInstall: info.perms, optional: info.optional };
-    check('install.final-zip', !!info.uuid && info.version === '2.0.0' && info.perms.length === 0, out.build);
+    check('install.final-zip', !!info.uuid && info.version === VER && info.perms.length === 0, out.build);
     ext.uuid = info.uuid;
     ext.base = `moz-extension://${info.uuid}/popup/popup.html`;
 

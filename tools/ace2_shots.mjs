@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { launch, proveIsolation, extensionUuid, trustedClick, flushLog as log, killOwnFirefox } from './ace2_lib.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ZIP = path.join(ROOT, 'dist-release', 'audio-compressor-everywhere-2.0.0-firefox.zip');
+const VER = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'version.json'), 'utf8')).version;
+const ZIP = path.join(ROOT, 'dist-release', `audio-compressor-everywhere-${VER}-firefox.zip`);
 const OUTDIR = path.join(ROOT, 'reports', 'shots-ace2');
 const A = 'http://127.0.0.1';
 const B = 'http://127.0.0.2';

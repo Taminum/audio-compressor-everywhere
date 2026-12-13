@@ -67,7 +67,8 @@ try {
   out.isolation = iso;
   if (!iso.ok) throw new Error('изоляция физического вывода не доказана — воспроизведение запрещено');
 
-  const zip = path.join(ROOT, 'dist-release', 'audio-compressor-everywhere-2.0.0-firefox.zip');
+  const ver = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'version.json'), 'utf8')).version;
+  const zip = path.join(ROOT, 'dist-release', `audio-compressor-everywhere-${ver}-firefox.zip`);
   // XPI не удаляем до закрытия браузера: Firefox дочитывает из него файлы дополнения
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ace2-preflight-'));
   const xpi = path.join(workDir, 'ace2-preflight.xpi');
