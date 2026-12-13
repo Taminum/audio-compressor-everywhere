@@ -90,6 +90,18 @@ check('resolveBridgeRule respects block > allow and collection boundary', (() =>
   const rOut = AceSites.resolveBridgeRule(locRules, 'https://example.com', 'https://cdn.example.net/other/tone2.mp4');
   return rAllow && rAllow.action === 'allow' && rAllow.scope === 'collection' && rBlock && rBlock.action === 'block' && rOut === null;
 })());
+check('validateBridgeRule reports exact failure reasons without weakening validation', (() => {
+  const rSens = AceSites.validateBridgeRule({ page: 'https://example.com', cdn: 'https://cdn.example.net', scope: 'exact', action: 'allow', persistence: 'session', url: 'https://example.com/get_file/1/0123456789abcdef0123456789abcdef/1/clip.mp4', allowRedirect: true }, undefined, 'session');
+  const rMismatch = AceSites.validateBridgeRule({ page: 'https://example.com', cdn: 'https://cdn.example.net', scope: 'exact', action: 'allow', persistence: 'session', url: 'https://embed.example.com/clip.mp4', allowRedirect: true }, undefined, 'session');
+  const rSigned = AceSites.validateBridgeRule({ page: 'https://example.com', cdn: 'https://cdn.example.net', scope: 'exact', action: 'allow', persistence: 'session', url: 'https://cdn.example.net/clip.mp4?token=abc' }, undefined, 'session');
+  const rPriv = AceSites.validateBridgeRule({ page: 'https://example.com', cdn: 'http://127.0.0.1', scope: 'exact', action: 'allow', persistence: 'session', url: 'http://127.0.0.1/clip.mp4' }, undefined, 'session');
+  const rOk = AceSites.validateBridgeRule({ page: 'https://example.com', cdn: 'https://cdn.example.net', scope: 'exact', action: 'allow', persistence: 'session', url: 'https://example.com/redir/clip.mp4?file=pub1', allowRedirect: true }, undefined, 'session');
+  return !rSens.ok && rSens.reason === 'bridgeErrSensitivePath' &&
+    !rMismatch.ok && rMismatch.reason === 'bridgeErrOriginMismatch' &&
+    !rSigned.ok && rSigned.reason === 'bridgeErrSignedQuery' &&
+    !rPriv.ok && rPriv.reason === 'bridgeErrPrivateHost' &&
+    rOk.ok && rOk.rule.allowRedirect === true;
+})());
 
 /* --- сборка: в Firefox-движке нет element-hook, манифест без <all_urls> --- */
 const dist = path.join(ROOT, 'dist', 'firefox');
@@ -108,11 +120,13 @@ if (fs.existsSync(path.join(dist, 'manifest.json'))) {
   const settJs = fs.readFileSync(path.join(ROOT, 'src', 'core', 'settings.js'), 'utf8');
   check('autoCorsGlobal defaults to false', /autoCorsGlobal:\s*false/.test(settJs));
   const i18nSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'i18n.js'), 'utf8');
-  const i18nMod = new Function(i18nSrc + '; return { AC_I18N, acT, acSetLang };')();
+  const i18nMod = new Function(i18nSrc + '; return { AC_I18N, acT, acSetLang, acHasKey };')();
   i18nMod.acSetLang('en');
   const workingEn = i18nMod.acT('working', { n: 1, f: i18nMod.acT('playerForms') });
   const workingEn2 = i18nMod.acT('working', { n: 2, f: i18nMod.acT('playerForms') });
   check('EN working pluralization has no Russian words', workingEn === 'Working: 1 player' && workingEn2 === 'Working: 2 players' && !/[а-яё]/i.test(workingEn), { workingEn, workingEn2 });
+  const errKeys = ['invalidBridgeRule', 'bridgeErrSensitivePath', 'bridgeErrOriginMismatch', 'bridgeErrSignedQuery', 'bridgeErrExcluded', 'bridgeErrPrivateHost'];
+  check('Bridge error keys localized in EN and RU', errKeys.every(k => i18nMod.acHasKey(k) && typeof i18nMod.AC_I18N.en[k] === 'string' && !/[а-яё]/i.test(i18nMod.AC_I18N.en[k]) && typeof i18nMod.AC_I18N.ru[k] === 'string'));
   check('EN unexcludeBtn unified and detail keys present', i18nMod.AC_I18N.en.unexcludeBtn === 'Remove exclusion' && typeof i18nMod.AC_I18N.en.detailAutoFailed === 'string' && typeof i18nMod.AC_I18N.en.detailRedirectCorsUnconfirmed === 'string' && /Redirect detected — CORS unconfirmed/.test(i18nMod.AC_I18N.en.detailRedirectCorsUnconfirmed) && typeof i18nMod.AC_I18N.en.copyDiagBtn === 'string' && typeof i18nMod.AC_I18N.en.inspectNetBtn === 'string' && fs.existsSync(dist));
 } else {
   check('build exists (run python build.py first)', false);

@@ -217,6 +217,25 @@ function acEligibleBridgeCdn(url) {
   }
 }
 
+function acRedirectCandidateCheck(url) {
+  const norm = acNormalizeBridgeUrl(url);
+  if (!norm) return { ok: false, reason: 'invalid_url', url: null };
+  if (acHasSignedQuery(norm)) return { ok: false, reason: 'signed_query_blocked', url: null };
+  try {
+    const u = new URL(norm);
+    if (acIsSensitivePath(u.pathname)) return { ok: false, reason: 'sensitive_path_blocked', url: null };
+    if (!acIsPrivateHost(AC_HOST) && acIsPrivateHost(u.hostname)) {
+      return { ok: false, reason: 'excluded_or_private_target', url: null };
+    }
+    if (AC_BLOCKLIST.some(h => u.hostname === h || u.hostname.endsWith('.' + h))) {
+      return { ok: false, reason: 'excluded_or_private_target', url: null };
+    }
+    return { ok: true, reason: null, url: norm };
+  } catch {
+    return { ok: false, reason: 'invalid_url', url: null };
+  }
+}
+
 /* --- примитивы --- */
 
 function acCapFn(el) {
@@ -1527,12 +1546,16 @@ function acPushStatus() {
     bridgeRuleStatus = 'outside_scope';
   }
 
+  const redirCheck = dUrl ? acRedirectCandidateCheck(dUrl) : null;
   let bridgeSkipReason = 'none';
   if (sourceKind !== 'http') bridgeSkipReason = 'non_http_source';
   else if (originRelation === 'same-origin') bridgeSkipReason = 'same_origin_url';
   else if (dUrl && acHasSignedQuery(dUrl)) bridgeSkipReason = 'signed_query_blocked';
-  else if (originRelation === 'unknown_after_redirect') bridgeSkipReason = 'opaque_redirect_unknown_target';
-  else if (dUrl && !acEligibleBridgeCdn(dUrl)) bridgeSkipReason = 'excluded_or_private_target';
+  else if (originRelation === 'unknown_after_redirect') {
+    bridgeSkipReason = redirCheck && !redirCheck.ok ? redirCheck.reason : 'opaque_redirect_unknown_target';
+  } else if (redirCheck && redirCheck.reason === 'sensitive_path_blocked') {
+    bridgeSkipReason = 'sensitive_path_blocked';
+  } else if (dUrl && !acEligibleBridgeCdn(dUrl)) bridgeSkipReason = 'excluded_or_private_target';
   else if (hasQuery) bridgeSkipReason = 'query_session_only';
   else bridgeSkipReason = 'eligible';
 
@@ -1571,8 +1594,8 @@ function acPushStatus() {
   };
 
   const normRedirectUrl =
-    !rrDiag && originRelation === 'unknown_after_redirect' && dUrl && !acHasSignedQuery(dUrl)
-      ? acNormalizeBridgeUrl(dUrl)
+    !rrDiag && originRelation === 'unknown_after_redirect' && redirCheck && redirCheck.ok
+      ? redirCheck.url
       : null;
 
   acLastStatus = {

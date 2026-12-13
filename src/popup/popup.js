@@ -272,10 +272,21 @@
     setTimeout(renderStatus, 3100);
   };
 
+  let lastBridgeError = null;
+  let lastRedirectBlockedReason = null;
+
+  const translateKey = key => (typeof acHasKey === 'function' && acHasKey(key) ? acT(key) : key);
+  const formatBridgeError = e => translateKey(String((e && (e.reason || e.code || e.message)) || 'consent failed'));
+
   // согласие/режим меняет только background; здесь — запросить доступ и передать волю
   async function consent(op, payload) {
     const r = await api.runtime.sendMessage({ type: 'ac-consent', op, payload });
-    if (!r || !r.ok) throw new Error((r && r.error) || 'consent failed');
+    if (!r || !r.ok) {
+      const err = new Error((r && (r.reason || r.error)) || 'consent failed');
+      err.code = (r && r.error) || null;
+      err.reason = (r && r.reason) || null;
+      throw err;
+    }
     if (Array.isArray(r.allowedSites)) settings.allowedSites = AceSites.clean(r.allowedSites);
     if (Array.isArray(r.excludedSites)) settings.excludedSites = AceSites.cleanHosts(r.excludedSites);
     if (Array.isArray(r.autoCorsSites)) settings.autoCorsSites = AceSites.clean(r.autoCorsSites);
@@ -285,6 +296,7 @@
       settings.enabled = r.mode !== 'disabled';
     }
     if (r.lastMode) settings.lastMode = r.lastMode;
+    return r;
   }
 
   // запросить доступ на один или несколько точных origin и занести в список согласий
@@ -479,6 +491,29 @@
   async function applyBridgeAction(action, persistence) {
     const cand = bridgeCandidate;
     if (!origin || !cand || !cand.cdn || !cand.url) return;
+    const effPers = action === 'forget'
+      ? persistence
+      : (cand.allowRedirect ? 'session' : persistence);
+    const rulePayload = action === 'forget'
+      ? null
+      : {
+          page: origin,
+          cdn: cand.cdn,
+          scope: 'exact',
+          action,
+          persistence: effPers,
+          url: cand.url,
+          allowRedirect: !!cand.allowRedirect,
+        };
+    if (rulePayload) {
+      const pre = AceSites.validateBridgeRule(rulePayload, settings.excludedSites, effPers);
+      if (!pre.ok) {
+        lastBridgeError = { url: cand.url, key: pre.reason };
+        flash(translateKey(pre.reason));
+        renderControls();
+        return;
+      }
+    }
     // ВАЖНО: permissions.request должен вызываться синхронно в клике ДО любого await!
     const permPromise = action === 'allow' ? requestBridgePermsGesture(origin, cand.cdn) : null;
     const btns = [els.bridgeBtn, els.bridgeAlwaysBtn, els.bridgeGrantBtn, els.bridgeBlockBtn, els.bridgeForgetBtn];
@@ -487,6 +522,7 @@
       if (action === 'forget') {
         const target = bridgeMatchedRule || { page: origin, cdn: cand.cdn, scope: 'exact', url: cand.url };
         await consent('bridgeRemove', target);
+        lastBridgeError = null;
       } else {
         if (permPromise) {
           const granted = await permPromise;
@@ -495,26 +531,20 @@
             return;
           }
         }
-        await consent('bridgeAdd', {
-          page: origin,
-          cdn: cand.cdn,
-          scope: 'exact',
-          action,
-          persistence: cand.allowRedirect ? 'session' : persistence,
-          url: cand.url,
-          allowRedirect: !!cand.allowRedirect,
-        });
+        await consent('bridgeAdd', rulePayload);
+        lastBridgeError = null;
       }
-      await refreshBridgeState();
-      renderControls();
       if (tab && tab.id >= 0) {
         api.tabs.sendMessage(tab.id, { type: 'ac-cors-reload' }).catch(() => {});
       }
     } catch (e) {
-      flash(String((e && e.message) || e));
+      const key = String((e && (e.reason || e.code || e.message)) || 'invalidBridgeRule');
+      lastBridgeError = { url: cand.url, key };
+      flash(formatBridgeError(e));
     } finally {
+      await refreshBridgeState().catch(() => {});
       btns.forEach(b => { b.disabled = false; });
-      renderStatus();
+      renderControls();
     }
   }
 
@@ -532,16 +562,19 @@
         flash(acT('permDenied'));
         return;
       }
-      await api.runtime.sendMessage({ type: 'ac-consent', op: 'bridgeAdd', payload: { ...r } }).catch(() => {});
-      await refreshBridgeState();
-      renderControls();
+      await consent('bridgeAdd', { ...r });
+      lastBridgeError = null;
       if (tab && tab.id >= 0) {
         api.tabs.sendMessage(tab.id, { type: 'ac-cors-reload' }).catch(() => {});
       }
     } catch (e) {
-      flash(String((e && e.message) || e));
+      const key = String((e && (e.reason || e.code || e.message)) || 'invalidBridgeRule');
+      lastBridgeError = { url: cand.url, key };
+      flash(formatBridgeError(e));
     } finally {
+      await refreshBridgeState().catch(() => {});
       els.bridgeGrantBtn.disabled = false;
+      renderControls();
     }
   });
   els.bridgeBlockBtn.addEventListener('click', () => {
@@ -609,7 +642,7 @@
     return 'noSignal';
   }
 
-  function renderNetDiag(st) {
+  function renderNetDiag(st, redirectBlockedReason) {
     const showInspect = !!(
       allowedHere() &&
       settings.enabled &&
@@ -620,9 +653,32 @@
       st.diag.sourceKind === 'http' &&
       (st.reason === 'nosignal' || !!netDiagTrace)
     );
+    const activeErrKey = lastBridgeError && (!bridgeCandidate || lastBridgeError.url === bridgeCandidate.url)
+      ? lastBridgeError.key
+      : null;
     let note = '';
-    if (netDiagTrace && netDiagTrace.diagnosis) {
-      note = acT(`netDiag_${netDiagTrace.diagnosis}`, { c: netDiagTrace.redirectCount || 0 });
+    if (activeErrKey) {
+      note = translateKey(activeErrKey);
+    } else if (redirectBlockedReason) {
+      note = translateKey(redirectBlockedReason);
+    } else if (netDiagTrace && netDiagTrace.ruleBlockReason) {
+      note = translateKey(netDiagTrace.ruleBlockReason);
+    } else if (st && st.diag && st.diag.bridgeSkipReason === 'sensitive_path_blocked') {
+      note = acT('bridgeErrSensitivePath');
+    } else if (st && st.diag && st.diag.bridgeSkipReason === 'signed_query_blocked') {
+      note = acT('bridgeErrSignedQuery');
+    } else if (netDiagTrace && netDiagTrace.diagnosis) {
+      if (netDiagTrace.diagnosis === 'redirect_set_cookie_only') {
+        if (bridgeMatchedRule && bridgeMatchedRule.action === 'allow') {
+          note = acT('netDiag_redirect_set_cookie_only_active', { c: netDiagTrace.redirectCount || 0 });
+        } else if (!bridgeCandidate) {
+          note = acT('netDiag_redirect_set_cookie_only_unavailable', { c: netDiagTrace.redirectCount || 0 });
+        } else {
+          note = acT('netDiag_redirect_set_cookie_only', { c: netDiagTrace.redirectCount || 0 });
+        }
+      } else {
+        note = acT(`netDiag_${netDiagTrace.diagnosis}`, { c: netDiagTrace.redirectCount || 0 });
+      }
     } else if (!bridgeCandidate && st && st.diag && st.diag.bridgeSkipReason === 'opaque_redirect_unknown_target') {
       note = acT('netDiagBridgeOpaque');
     }
@@ -669,6 +725,7 @@
       detailReason,
       bridgeRuleStatus,
       bridgeSkipReason: d.bridgeSkipReason || null,
+      bridgeBlockReason: (lastBridgeError && lastBridgeError.key) || lastRedirectBlockedReason || (netDiagTrace && netDiagTrace.ruleBlockReason) || null,
       permissions: {
         allUrls: !!permAll,
         siteGranted: !!permHere,
@@ -697,7 +754,9 @@
       ((st.reason === 'nosignal' && Array.isArray(st.noCorsResources) && st.noCorsResources[0]) ||
         (Array.isArray(st.bridgedResources) && st.bridgedResources[0])) ||
       null;
-    const redirectOfferCand =
+    let redirectOfferCand = null;
+    let redirectBlockedReason = null;
+    if (
       !cand &&
       allowedHere() &&
       settings.enabled &&
@@ -707,9 +766,33 @@
       netDiagOffer &&
       netDiagOffer.page === origin &&
       netDiagOffer.cdn
-        ? { cdn: netDiagOffer.cdn, url: st.redirectCandidateUrl, allowRedirect: true }
-        : null;
+    ) {
+      const checkRes = AceSites.validateBridgeRule(
+        {
+          page: origin,
+          cdn: netDiagOffer.cdn,
+          scope: 'exact',
+          action: 'allow',
+          persistence: 'session',
+          url: st.redirectCandidateUrl,
+          allowRedirect: true,
+        },
+        settings.excludedSites,
+        'session',
+      );
+      if (checkRes.ok) {
+        redirectOfferCand = { cdn: netDiagOffer.cdn, url: checkRes.rule.url, allowRedirect: true };
+      } else {
+        redirectBlockedReason = checkRes.reason;
+      }
+    }
+    lastRedirectBlockedReason = redirectBlockedReason;
     bridgeCandidate = (cand && cand.url ? cand : null) || redirectOfferCand;
+    if (lastBridgeError && bridgeCandidate && lastBridgeError.url !== bridgeCandidate.url) {
+      lastBridgeError = null;
+    } else if (!bridgeCandidate && (!st || st.reason !== 'nosignal')) {
+      lastBridgeError = null;
+    }
     bridgeMatchedRule =
       bridgeCandidate && origin
         ? AceSites.resolveBridgeRule(settings.corsBridgeRules, origin, bridgeCandidate.url, settings.excludedSites)
@@ -752,10 +835,10 @@
     if (flashUntil > Date.now()) {
       els.statusText.textContent = flashMsg;
       els.status.className = 'status warn';
-      return;
+    } else {
+      els.statusText.textContent = params ? acT(key, params) : acT(key);
+      els.status.className = `status ${cls}`;
     }
-    els.statusText.textContent = params ? acT(key, params) : acT(key);
-    els.status.className = `status ${cls}`;
     els.forceBtn.hidden = !(st && st.reason === 'block');
     const canCorsReload =
       allowedHere() &&
@@ -766,7 +849,14 @@
         (st.reason === 'nosignal' && st.detailReason === 'auto_cors_failed'));
     els.corsReloadBtn.hidden = !canCorsReload;
     els.bridgeRow.hidden = !bridgeCandidate;
-    if (bridgeCandidate) {
+    if (!bridgeCandidate) {
+      els.bridgeBtn.hidden = true;
+      els.bridgeAlwaysBtn.hidden = true;
+      els.bridgeGrantBtn.hidden = true;
+      els.bridgeBlockBtn.hidden = true;
+      els.bridgeForgetBtn.hidden = true;
+      els.bridgeEditBtn.hidden = true;
+    } else {
       els.bridgeLabel.textContent = acT('bridgeOffer', { h: formatResourceLabel(bridgeCandidate.url) });
       els.bridgeLabel.title = bridgeCandidate.url;
       const stable = AceSites.isStablePublicExactUrl(bridgeCandidate.url);
@@ -790,26 +880,29 @@
       }
 
       const isRedir = !!(bridgeCandidate.allowRedirect || (mr && mr.allowRedirect));
-      els.bridgeNote.hidden = stable && !isMissingPerms && !isRedir;
-      els.bridgeNote.textContent = isMissingPerms
-        ? acT('bridgeNoteNoPerm')
-        : isRedir
-          ? acT('bridgeNoteRedirect')
-          : !stable
-            ? acT('bridgeNoteQuery')
-            : '';
+      const errForCand = lastBridgeError && lastBridgeError.url === bridgeCandidate.url ? lastBridgeError.key : null;
+      els.bridgeNote.hidden = !errForCand && stable && !isMissingPerms && !isRedir;
+      els.bridgeNote.textContent = errForCand
+        ? translateKey(errForCand)
+        : isMissingPerms
+          ? acT('bridgeNoteNoPerm')
+          : isRedir
+            ? acT('bridgeNoteRedirect')
+            : !stable
+              ? acT('bridgeNoteQuery')
+              : '';
 
-      els.bridgeBtn.hidden = !!(mr && mr.action === 'allow' && mr.persistence === 'session' && !isMissingPerms);
-      els.bridgeAlwaysBtn.hidden = isRedir || !!(mr && mr.action === 'allow' && mr.persistence === 'local');
+      els.bridgeBtn.hidden = !!errForCand || !!(mr && mr.action === 'allow' && mr.persistence === 'session' && !isMissingPerms);
+      els.bridgeAlwaysBtn.hidden = !!errForCand || isRedir || !!(mr && mr.action === 'allow' && mr.persistence === 'local');
       els.bridgeAlwaysBtn.disabled = !stable || isRedir;
       if (!stable || isRedir) els.bridgeAlwaysBtn.title = isRedir ? acT('bridgeNoteRedirect') : acT('bridgeNoteQuery');
       else els.bridgeAlwaysBtn.title = acT('bridgeAlwaysTip');
       els.bridgeGrantBtn.hidden = !isMissingPerms;
       els.bridgeBlockBtn.hidden = isBlocked;
       els.bridgeForgetBtn.hidden = !mr;
-      els.bridgeEditBtn.hidden = isRedir || !stable || !origin || AceSites.isExcluded(origin, settings.excludedSites) || AceSites.isExcluded(bridgeCandidate.cdn, settings.excludedSites);
+      els.bridgeEditBtn.hidden = !!errForCand || isRedir || !stable || !origin || AceSites.isExcluded(origin, settings.excludedSites) || AceSites.isExcluded(bridgeCandidate.cdn, settings.excludedSites);
     }
-    renderNetDiag(st);
+    renderNetDiag(st, redirectBlockedReason);
     // обходить нечего: на странице ни один плеер не обрабатывается
     const noDsp =
       !!st &&
@@ -1073,6 +1166,7 @@
         flash(acT('permDenied'));
         return;
       }
+      lastBridgeError = null;
       await refreshBridgeState();
       const start = await api.runtime.sendMessage({ type: 'ac-netdiag-start', tabId: tab.id, pageOrigin: origin }).catch(() => null);
       if (!start || !start.ok) {

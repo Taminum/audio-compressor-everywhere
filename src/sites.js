@@ -275,55 +275,82 @@ const AceSites = (() => {
     }
   }
 
-  function bridgeHostsAllowed(page, cdn, excludedList) {
-    if (!page || !cdn || page === cdn) return false;
-    const excl = Array.isArray(excludedList) ? excludedList : DEFAULT_EXCLUSIONS;
-    if (isExcluded(page, excl) || isExcluded(cdn, excl)) return false;
+  function isSensitiveUrlPath(urlStr) {
+    if (typeof urlStr !== 'string') return true;
     try {
-      const ph = new URL(page).hostname;
-      const ch = new URL(cdn).hostname;
-      if (!isPrivateOrLocalHost(ph) && isPrivateOrLocalHost(ch)) return false;
-      return true;
+      return isSensitivePath(new URL(urlStr).pathname);
     } catch {
-      return false;
+      return true;
     }
   }
 
-  function normalizeBridgeRule(item, excludedList, forcePersistence) {
-    if (!item || typeof item !== 'object') return null;
+  function bridgeHostsReason(page, cdn, excludedList) {
+    if (!page || !cdn) return 'bridgeErrInvalidUrl';
+    if (page === cdn) return 'bridgeErrSameOrigin';
+    const excl = Array.isArray(excludedList) ? excludedList : DEFAULT_EXCLUSIONS;
+    if (isExcluded(page, excl) || isExcluded(cdn, excl)) return 'bridgeErrExcluded';
+    try {
+      const ph = new URL(page).hostname;
+      const ch = new URL(cdn).hostname;
+      if (!isPrivateOrLocalHost(ph) && isPrivateOrLocalHost(ch)) return 'bridgeErrPrivateHost';
+      return null;
+    } catch {
+      return 'bridgeErrInvalidUrl';
+    }
+  }
+
+  function bridgeHostsAllowed(page, cdn, excludedList) {
+    return bridgeHostsReason(page, cdn, excludedList) === null;
+  }
+
+  function validateBridgeRule(item, excludedList, forcePersistence) {
+    if (!item || typeof item !== 'object') return { ok: false, reason: 'bridgeErrBadPayload' };
     const page = originOf(item.page);
     const cdn = originOf(item.cdn);
-    if (!bridgeHostsAllowed(page, cdn, excludedList)) return null;
+    const hostErr = bridgeHostsReason(page, cdn, excludedList);
+    if (hostErr) return { ok: false, reason: hostErr };
 
+    const excl = Array.isArray(excludedList) ? excludedList : DEFAULT_EXCLUSIONS;
     const action = item.action === 'block' ? 'block' : 'allow';
     const scope = item.scope === 'collection' ? 'collection' : 'exact';
-    let persistence = forcePersistence || (item.persistence === 'local' ? 'local' : 'session');
+    const persistence = forcePersistence || (item.persistence === 'local' ? 'local' : 'session');
 
     if (scope === 'collection') {
-      if (persistence !== 'local') return null;
+      if (persistence !== 'local') return { ok: false, reason: 'bridgeErrCollectionSession' };
       const pathPrefix = normalizeCollectionPrefix(item.pathPrefix);
-      if (!pathPrefix) return null;
-      return { page, cdn, scope: 'collection', action, persistence: 'local', pathPrefix };
+      if (!pathPrefix) return { ok: false, reason: 'bridgeErrCollectionPrefix' };
+      return { ok: true, rule: { page, cdn, scope: 'collection', action, persistence: 'local', pathPrefix } };
     }
 
     const url = normalizeBridgeUrl(item.url);
-    if (!url) return null;
+    if (!url) return { ok: false, reason: 'bridgeErrInvalidUrl' };
     const urlOrig = originOf(url);
-    if (urlOrig !== cdn && urlOrig !== page) return null;
-    if (persistence === 'local' && urlOrig === page) return null;
+    if (!urlOrig) return { ok: false, reason: 'bridgeErrInvalidUrl' };
+    if (isExcluded(urlOrig, excl)) return { ok: false, reason: 'bridgeErrExcluded' };
+    if (urlOrig !== cdn && urlOrig !== page) return { ok: false, reason: 'bridgeErrOriginMismatch' };
+    if (persistence === 'local' && urlOrig === page) return { ok: false, reason: 'bridgeErrLocalRedirect' };
     let u;
     try {
       u = new URL(url);
+      const ph = new URL(page).hostname;
+      if (!isPrivateOrLocalHost(ph) && isPrivateOrLocalHost(u.hostname)) return { ok: false, reason: 'bridgeErrPrivateHost' };
     } catch {
-      return null;
+      return { ok: false, reason: 'bridgeErrInvalidUrl' };
     }
-    if (hasSignedQuery(url) || isSensitivePath(u.pathname)) return null;
-    if (persistence === 'local' && !isStablePublicExactUrl(url)) return null;
+    if (hasSignedQuery(url)) return { ok: false, reason: 'bridgeErrSignedQuery' };
+    if (isSensitivePath(u.pathname)) return { ok: false, reason: 'bridgeErrSensitivePath' };
+    if (persistence === 'local' && !isStablePublicExactUrl(url)) return { ok: false, reason: 'bridgeErrQueryPermanent' };
 
     const allowRedirect = persistence === 'session' && urlOrig === page;
-    return allowRedirect
+    const rule = allowRedirect
       ? { page, cdn, scope: 'exact', action, persistence, url, allowRedirect: true }
       : { page, cdn, scope: 'exact', action, persistence, url };
+    return { ok: true, rule };
+  }
+
+  function normalizeBridgeRule(item, excludedList, forcePersistence) {
+    const res = validateBridgeRule(item, excludedList, forcePersistence);
+    return res.ok ? res.rule : null;
   }
 
   function ruleTargetKey(r) {
@@ -414,10 +441,12 @@ const AceSites = (() => {
     isPrivateOrLocalHost,
     hasSignedQuery,
     isSensitivePath,
+    isSensitiveUrlPath,
     cleanPairs,
     normalizeBridgeUrl,
     normalizeCollectionPrefix,
     isStablePublicExactUrl,
+    validateBridgeRule,
     normalizeBridgeRule,
     ruleTargetKey,
     cleanBridgeRules,

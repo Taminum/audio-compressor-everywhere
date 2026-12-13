@@ -146,9 +146,16 @@
     el.hidden = !msg;
   }
 
+  const translateKey = key => (typeof acHasKey === 'function' && acHasKey(key) ? acT(key) : key);
+
   async function sendConsent(op, payload) {
     const r = await api.runtime.sendMessage({ type: 'ac-consent', op, payload });
-    if (!r || !r.ok) throw new Error((r && r.error) || 'consent failed');
+    if (!r || !r.ok) {
+      const err = new Error((r && (r.reason || r.error)) || 'consent failed');
+      err.code = (r && r.error) || null;
+      err.reason = (r && r.reason) || null;
+      throw err;
+    }
     return r;
   }
 
@@ -710,11 +717,12 @@
       url: scope === 'exact' ? rawTarget : undefined,
       pathPrefix: scope === 'collection' ? rawTarget : undefined,
     };
-    const norm = AceSites.normalizeBridgeRule(candidate, state.excludedSites, persistence);
-    if (!norm) {
-      showErr('#ruleError', acT('optRuleRiskNote'));
+    const vres = AceSites.validateBridgeRule(candidate, state.excludedSites, persistence);
+    if (!vres.ok) {
+      showErr('#ruleError', translateKey(vres.reason));
       return;
     }
+    const norm = vres.rule;
     try {
       if (norm.action === 'allow') {
         const granted = await ensurePerms({
@@ -729,7 +737,7 @@
       await sendConsent('bridgeAdd', norm);
       $('#ruleTargetIn').value = '';
     } catch (ex) {
-      showErr('#ruleError', String(ex.message || ex));
+      showErr('#ruleError', translateKey(String((ex && (ex.reason || ex.code || ex.message)) || 'invalidBridgeRule')));
       return;
     }
     render();

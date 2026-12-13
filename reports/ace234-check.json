@@ -1,0 +1,119 @@
+{
+  "date": "2026-12-13T23:55:29.487Z",
+  "version": "2.3.4",
+  "checks": [
+    {
+      "name": "0. mock-cubeb isolation proven before play",
+      "ok": true,
+      "detail": {
+        "hasServices": true,
+        "mock": true,
+        "mockIsUser": true,
+        "volumeScale": "0.0",
+        "volumeScaleIsUser": true,
+        "prompts": false,
+        "version": "162.0"
+      }
+    },
+    {
+      "name": "1.1 reopen popup before Allow once preserves Check redirect offer",
+      "ok": true,
+      "detail": {
+        "btnVisible": true,
+        "note": "Read-only check: 1 redirect(s) with Set-Cookie on 302 only; anonymous final response lacks ACAO — Allow once available below."
+      }
+    },
+    {
+      "name": "1.2 Allow once updates UI & diagnostics (badge=Session, button hidden, note updated) and persists across popup reopen",
+      "ok": true,
+      "detail": {
+        "postAllowUi": {
+          "badge": "Session",
+          "btnHidden": true,
+          "note": "Read-only check: 1 redirect(s) with Set-Cookie on 302 only — session bridge rule active."
+        },
+        "postAllowReopen": {
+          "badge": "Session",
+          "btnHidden": true,
+          "forgetVisible": true,
+          "note": "Read-only check: 1 redirect(s) with Set-Cookie on 302 only — session bridge rule active."
+        },
+        "bridgeRuleStatus": "active_session",
+        "bridgeOriginsGranted": true
+      }
+    },
+    {
+      "name": "1.3 mock-cubeb verifies real compression after Allow once",
+      "ok": true,
+      "detail": {
+        "inRange": 19.97,
+        "outRange": 7.14,
+        "nLoud": 222,
+        "nQuiet": 198
+      }
+    },
+    {
+      "name": "1.4 Forget rule restores native playback",
+      "ok": true,
+      "detail": {
+        "paused": false,
+        "nativeMuted": false,
+        "t": 6.15,
+        "crossOrigin": null,
+        "src": "http://127.0.0.1/redir-cookie/tone.mp4?file=pub1"
+      }
+    },
+    {
+      "name": "2.1 Allow once succeeds when webRequest+origins already granted",
+      "ok": true,
+      "detail": {
+        "paused": false,
+        "nativeMuted": true,
+        "t": 6.79,
+        "crossOrigin": "anonymous",
+        "src": "http://127.0.0.1/redir-cookie/tone.mp4?file=pub1"
+      }
+    },
+    {
+      "name": "3.1 sensitive 32-hex path: Allow once is NOT falsely offered, localized reason shown (no raw invalidBridgeRule), native sound intact",
+      "ok": true,
+      "detail": {
+        "resHex": {
+          "btnHidden": true,
+          "bridgeRowHidden": true,
+          "note": "CORS bridge unavailable: URL path contains a session/token/private segment or long hex hash — playing original."
+        },
+        "diagHexSkip": "sensitive_path_blocked",
+        "ruleBlock": "bridgeErrSensitivePath",
+        "nativeMuted": false
+      }
+    },
+    {
+      "name": "3.2 embedded iframe origin mismatch: Allow once is NOT falsely offered, localized origin-mismatch reason shown (no raw invalidBridgeRule)",
+      "ok": true,
+      "detail": {
+        "btnHidden": true,
+        "bridgeRowHidden": true,
+        "note": "CORS bridge unavailable: media URL origin differs from tab and verified CDN (embedded frame or multi-hop mismatch)."
+      }
+    },
+    {
+      "name": "3.3 direct bridgeAdd rejects unsafe/mismatched rules with invalidBridgeRule + specific reason and stores 0 rules",
+      "ok": true,
+      "detail": {
+        "rSens": {
+          "ok": false,
+          "error": "invalidBridgeRule",
+          "reason": "bridgeErrSensitivePath"
+        },
+        "rMismatch": {
+          "ok": false,
+          "error": "invalidBridgeRule",
+          "reason": "bridgeErrOriginMismatch"
+        },
+        "rulesCount": 0
+      }
+    }
+  ],
+  "failed": 0
+}

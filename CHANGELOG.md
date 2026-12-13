@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.3.4] — 2026-12-14 (Firefox)
+
+### Fixed & Improved
+- **Aligned `Allow once` pre-classification, rule construction, and final validation:**
+  - Replaced opaque `'invalidBridgeRule'` string failures with `AceSites.validateBridgeRule(...)`
+    returning structured, anonymized reason codes (`bridgeErrSensitivePath`, `bridgeErrSignedQuery`,
+    `bridgeErrOriginMismatch`, `bridgeErrExcluded`, `bridgeErrPrivateHost`, `bridgeErrSameOrigin`,
+    `bridgeErrInvalidUrl`, `bridgeErrLocalRedirect`, `bridgeErrQueryPermanent`, etc.) in
+    [src/sites.js](src/sites.js), without relaxing any path/query/origin/network safety checks.
+  - Aligned `src/core/capture.js` (`acRedirectCandidateCheck`, `bridgeSkipReason: 'sensitive_path_blocked'`)
+    and `src/background.js` (`netDiagBuildTrace`, chain-scoped `candidateCdn` tracking + `ruleBlockReason`)
+    so `Check redirect (read-only)` never exposes `Allow once` for URLs rejected by validator rules
+    (e.g. `isSensitivePath` / 32+ hex path segments, signed queries, embedded iframe/multi-hop origin mismatches)
+    and no longer lets unrelated background XHRs overwrite the media redirect target origin.
+  - Updated `src/popup/popup.js` and `src/options/options.js` + `src/core/i18n.js`:
+    - Validates `bridgeCandidate` via `AceSites.validateBridgeRule` **before** calling `permissions.request(...)`
+      so invalid rules never request unused `webRequestBlocking` permissions or fail with raw `invalidBridgeRule`.
+    - Removed early `return` during `flash()` in `renderStatus()`, ensured `refreshBridgeState()` runs in `finally`,
+      hides unapplicable `Allow once` button on rejection, displays localized EN/RU failure explanations, updates
+      `#netDiagNote` when the session rule becomes active (stopping stale "Allow once available" hints), and exports
+      anonymized `bridgeBlockReason` in `Copy diagnostics`.
+
+### Verification & report
+- Targeted `mock-cubeb` verification (`ace234_check.mjs`): `9/9 PASS` (with pre-playback `mock-cubeb`
+  isolation proof, popup reopen persistence, pre-granted permissions flow, sensitive 32-hex path rejection,
+  and iframe `originMismatch` rejection), `ace2_unit.mjs`: `ALL PASS`, `web-ext lint`: `0` errors/warnings.
+
 ## [2.3.3] — 2026-12-14 (Firefox)
 
 ### Changed & Fixed

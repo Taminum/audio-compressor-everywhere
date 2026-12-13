@@ -74,6 +74,8 @@ const AC_I18N = {
     netDiag_head_failed_get_has_acao: 'Read-only check: HEAD failed/rejected, GET returned ACAO ({c} redirect(s)).',
     netDiag_cors_confirmed_on_get: 'Read-only check: GET returned valid ACAO ({c} redirect(s)).',
     netDiag_redirect_set_cookie_only: 'Read-only check: {c} redirect(s) with Set-Cookie on 302 only; anonymous final response lacks ACAO — Allow once available below.',
+    netDiag_redirect_set_cookie_only_active: 'Read-only check: {c} redirect(s) with Set-Cookie on 302 only — session bridge rule active.',
+    netDiag_redirect_set_cookie_only_unavailable: 'Read-only check: {c} redirect(s) with Set-Cookie on 302 only — bridge rule unavailable for this source (playing original).',
     netDiag_no_acao_on_final_response: 'Read-only check: final response lacks Access-Control-Allow-Origin ({c} redirect(s)).',
     netDiag_no_acao_on_redirect_or_final: 'Read-only check: blocked during redirect/final CORS check ({c} redirect(s)).',
     netDiag_acao_origin_mismatch: 'Read-only check: ACAO header does not match page origin ({c} redirect(s)).',
@@ -199,6 +201,21 @@ const AC_I18N = {
     bridgeBadgeNoPerm: 'No permission',
     bridgeNoteNoPerm: 'Saved rule is inactive: Firefox permission is missing.',
     bridgeNoteQuery: 'URL has query params — permanent saving disabled (Allow once only).',
+    invalidBridgeRule: 'CORS rule rejected by safety validator — playing original.',
+    bridgePermMissing: 'Required Firefox permissions for this CORS rule were not granted.',
+    allUrlsDenied: 'All-sites access was not granted.',
+    bridgeErrBadPayload: 'Invalid CORS rule parameters — rule not applied.',
+    bridgeErrInvalidUrl: 'Media or CDN URL is invalid for a CORS rule — playing original.',
+    bridgeErrSameOrigin: 'Same-origin URL does not qualify for a cross-origin bridge.',
+    bridgeErrExcluded: 'Page or target CDN is in the exclusion list — bridge disabled.',
+    bridgeErrPrivateHost: 'Local/private network target blocked for safety — playing original.',
+    bridgeErrOriginMismatch: 'CORS bridge unavailable: media URL origin differs from tab and verified CDN (embedded frame or multi-hop mismatch).',
+    bridgeErrLocalRedirect: 'Redirecting same-origin URLs cannot be saved permanently — use Allow once only.',
+    bridgeErrSignedQuery: 'CORS bridge unavailable: URL has signed/token query params — playing original.',
+    bridgeErrSensitivePath: 'CORS bridge unavailable: URL path contains a session/token/private segment or long hex hash — playing original.',
+    bridgeErrQueryPermanent: 'URL has query params or sensitive path — permanent saving disabled.',
+    bridgeErrCollectionSession: 'Collection rules can only be saved permanently.',
+    bridgeErrCollectionPrefix: 'Collection path prefix is invalid or too broad — rule rejected.',
     optBridgeTitle: 'CORS rules (page → public CDN)',
     optBridgeSub: 'Session (Allow once) rules reset on browser restart. Permanent rules are stored locally in storage.local (no secrets/queries). Modified responses use Cache-Control: no-store; reload open tabs after removal to clear MediaCache.',
     optBridgeEmpty: 'No CORS rules.',
@@ -330,6 +347,8 @@ const AC_I18N = {
     netDiag_head_failed_get_has_acao: 'Read-only проверка: HEAD отклонён, но GET отдал ACAO (переходов: {c}).',
     netDiag_cors_confirmed_on_get: 'Read-only проверка: GET подтвердил рабочий ACAO (переходов: {c}).',
     netDiag_redirect_set_cookie_only: 'Read-only проверка: {c} редирект(ов) с Set-Cookie только на 302; на анонимном финале нет ACAO — доступно Allow once ниже.',
+    netDiag_redirect_set_cookie_only_active: 'Read-only проверка: {c} редирект(ов) с Set-Cookie только на 302 — сессионное правило моста активно.',
+    netDiag_redirect_set_cookie_only_unavailable: 'Read-only проверка: {c} редирект(ов) с Set-Cookie только на 302 — правило моста недоступно для этого источника (играет оригинал).',
     netDiag_no_acao_on_final_response: 'Read-only проверка: на финальном ответе нет Access-Control-Allow-Origin (переходов: {c}).',
     netDiag_no_acao_on_redirect_or_final: 'Read-only проверка: отказ при редиректе или отсутствии ACAO (переходов: {c}).',
     netDiag_acao_origin_mismatch: 'Read-only проверка: ACAO не совпадает с origin страницы (переходов: {c}).',
@@ -455,6 +474,21 @@ const AC_I18N = {
     bridgeBadgeNoPerm: 'Нет прав',
     bridgeNoteNoPerm: 'Правило сохранено, но не активно: не хватает прав Firefox.',
     bridgeNoteQuery: 'URL содержит query — постоянное сохранение отключено (только разово).',
+    invalidBridgeRule: 'Правило CORS отклонено проверкой безопасности — играет оригинал.',
+    bridgePermMissing: 'Не выданы необходимые разрешения Firefox для этого правила CORS.',
+    allUrlsDenied: 'Доступ ко всем сайтам не выдан.',
+    bridgeErrBadPayload: 'Некорректные параметры CORS-правила — правило не применено.',
+    bridgeErrInvalidUrl: 'Недопустимый URL медиа или CDN для CORS-правила — играет оригинал.',
+    bridgeErrSameOrigin: 'Same-origin URL не подходит для кросс-доменного моста.',
+    bridgeErrExcluded: 'Сайт или целевой CDN находится в списке исключений — мост запрещён.',
+    bridgeErrPrivateHost: 'Локальный/приватный сетевой хост заблокирован для безопасности — играет оригинал.',
+    bridgeErrOriginMismatch: 'CORS-мост недоступен: origin URL медиа не совпадает с вкладкой и подтверждённым CDN (встроенный фрейм или цепочка редиректов).',
+    bridgeErrLocalRedirect: 'Редирект с того же origin нельзя сохранять постоянно — допустимо только разово.',
+    bridgeErrSignedQuery: 'CORS-мост недоступен: URL содержит подписанный или токен-параметр — играет оригинал.',
+    bridgeErrSensitivePath: 'CORS-мост недоступен: путь URL содержит чувствительный сегмент (session/token/auth) или длинный hex-хэш — играет оригинал.',
+    bridgeErrQueryPermanent: 'URL содержит query-параметры или чувствительный путь — постоянное сохранение запрещено.',
+    bridgeErrCollectionSession: 'Правила коллекций можно сохранять только постоянно.',
+    bridgeErrCollectionPrefix: 'Некорректный или слишком широкий префикс коллекции — правило отклонено.',
     optBridgeTitle: 'Правила CORS-моста (сайт → публичный CDN)',
     optBridgeSub: 'Временные (сессия) сбрасываются при перезапуске Firefox. Постоянные хранятся локально в storage.local (без секретов/query). Для изменённых ответов ставится Cache-Control: no-store; при снятии правила перезагрузите открытые вкладки для сброса MediaCache.',
     optBridgeEmpty: 'Нет правил CORS-моста.',
@@ -542,6 +576,10 @@ function acN(n, forms) {
     return forms[2] || forms[0];
   }
   return n === 1 ? forms[0] : forms[2] || forms[0];
+}
+
+function acHasKey(key) {
+  return typeof key === 'string' && Object.prototype.hasOwnProperty.call(AC_I18N.en, key);
 }
 
 function acT(key, params) {
