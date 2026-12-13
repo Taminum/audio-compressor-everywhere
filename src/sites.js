@@ -212,6 +212,43 @@ const AceSites = (() => {
     return out;
   }
 
+  const SENSITIVE_PATH_SEGMENTS = new Set([
+    'token', 'auth', 'sig', 'signature', 'hmac', 'session', 'private',
+    'secret', 'signed', 'credential', 'credentials', 'password', 'oauth',
+    'jwt', 'account', 'admin', 'billing', 'dm', 'messages',
+  ]);
+
+  function isSensitivePath(pathname) {
+    if (typeof pathname !== 'string' || !pathname) return true;
+    const segs = pathname.split('/').filter(Boolean);
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      const low = seg.toLowerCase();
+      if (SENSITIVE_PATH_SEGMENTS.has(low)) return true;
+      if (/^eyJ[A-Za-z0-9_-]{16,}/i.test(seg)) return true;
+      const isLast = i === segs.length - 1;
+      // Длинные случайные/hex-токены в промежуточных сегментах каталога считаем чувствительными
+      if (!isLast && /^[a-f0-9]{32,}$/i.test(seg)) return true;
+    }
+    return false;
+  }
+
+  function normalizeCollectionPrefix(raw) {
+    if (typeof raw !== 'string') return null;
+    const s = raw.trim();
+    if (!s.startsWith('/') || !s.endsWith('/') || s.length < 3) return null;
+    if (/[?*#\\[\](){}+^$|]/.test(s) || s.includes('..') || s.includes('//')) return null;
+    if (/[\s\x00-\x1f]/.test(s)) return null;
+    try {
+      const u = new URL('https://example.invalid' + s);
+      if (u.pathname !== s || u.search || u.hash) return null;
+      if (isSensitivePath(u.pathname)) return null;
+      return u.pathname;
+    } catch {
+      return null;
+    }
+  }
+
   function normalizeBridgeUrl(raw) {
     if (typeof raw !== 'string') return null;
     try {
@@ -225,35 +262,137 @@ const AceSites = (() => {
     }
   }
 
-  function cleanBridgeRules(list, excludedList) {
+  function isStablePublicExactUrl(raw) {
+    const norm = normalizeBridgeUrl(raw);
+    if (!norm) return false;
+    try {
+      const u = new URL(norm);
+      if (u.search) return false;
+      if (isSensitivePath(u.pathname)) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function bridgeHostsAllowed(page, cdn, excludedList) {
+    if (!page || !cdn || page === cdn) return false;
+    const excl = Array.isArray(excludedList) ? excludedList : DEFAULT_EXCLUSIONS;
+    if (isExcluded(page, excl) || isExcluded(cdn, excl)) return false;
+    try {
+      const ph = new URL(page).hostname;
+      const ch = new URL(cdn).hostname;
+      if (!isPrivateOrLocalHost(ph) && isPrivateOrLocalHost(ch)) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function normalizeBridgeRule(item, excludedList, forcePersistence) {
+    if (!item || typeof item !== 'object') return null;
+    const page = originOf(item.page);
+    const cdn = originOf(item.cdn);
+    if (!bridgeHostsAllowed(page, cdn, excludedList)) return null;
+
+    const action = item.action === 'block' ? 'block' : 'allow';
+    const scope = item.scope === 'collection' ? 'collection' : 'exact';
+    let persistence = forcePersistence || (item.persistence === 'local' ? 'local' : 'session');
+
+    if (scope === 'collection') {
+      if (persistence !== 'local') return null;
+      const pathPrefix = normalizeCollectionPrefix(item.pathPrefix);
+      if (!pathPrefix) return null;
+      return { page, cdn, scope: 'collection', action, persistence: 'local', pathPrefix };
+    }
+
+    const url = normalizeBridgeUrl(item.url);
+    if (!url) return null;
+    const urlOrig = originOf(url);
+    if (urlOrig !== cdn && urlOrig !== page) return null;
+    let u;
+    try {
+      u = new URL(url);
+    } catch {
+      return null;
+    }
+    if (hasSignedQuery(url) || isSensitivePath(u.pathname)) return null;
+    if (persistence === 'local' && !isStablePublicExactUrl(url)) return null;
+
+    return { page, cdn, scope: 'exact', action, persistence, url };
+  }
+
+  function ruleTargetKey(r) {
+    if (!r) return '';
+    return `${r.page}|${r.cdn}|${r.scope}|${r.scope === 'collection' ? r.pathPrefix : r.url}`;
+  }
+
+  function cleanBridgeRules(list, excludedList, forcePersistence) {
     if (!Array.isArray(list)) return [];
     const out = [];
-    const seen = new Set();
-    const excl = Array.isArray(excludedList) ? excludedList : DEFAULT_EXCLUSIONS;
+    const byTarget = new Map();
     for (const item of list) {
-      if (!item || typeof item !== 'object') continue;
-      const page = originOf(item.page);
-      const cdn = originOf(item.cdn);
-      const url = normalizeBridgeUrl(item.url);
-      if (!page || !cdn || !url || page === cdn) continue;
-      const urlOrig = originOf(url);
-      if (urlOrig !== cdn && urlOrig !== page) continue;
-      if (hasSignedQuery(url)) continue;
-      if (isExcluded(page, excl) || isExcluded(cdn, excl)) continue;
-      try {
-        const ph = new URL(page).hostname;
-        const ch = new URL(cdn).hostname;
-        if (!isPrivateOrLocalHost(ph) && isPrivateOrLocalHost(ch)) continue;
-      } catch {
-        continue;
-      }
-      const key = page + '|' + cdn + '|' + url;
-      if (!seen.has(key)) {
-        seen.add(key);
-        out.push({ page, cdn, url });
+      const r = normalizeBridgeRule(item, excludedList, forcePersistence);
+      if (!r) continue;
+      const key = ruleTargetKey(r);
+      const prevIdx = byTarget.get(key);
+      if (prevIdx === undefined) {
+        byTarget.set(key, out.length);
+        out.push(r);
+      } else {
+        // Приоритет при конфликте одного и того же таргета: block > allow, local > session
+        const prev = out[prevIdx];
+        if (r.action === 'block' || (prev.action !== 'block' && r.persistence === 'local')) {
+          out[prevIdx] = r;
+        }
       }
     }
     return out;
+  }
+
+  function ruleMatchesUrl(rule, pageOrigin, urlStr) {
+    if (!rule || rule.page !== pageOrigin) return false;
+    const norm = normalizeBridgeUrl(urlStr);
+    if (!norm) return false;
+    if (rule.scope === 'collection') {
+      try {
+        const u = new URL(norm);
+        if (u.origin !== rule.cdn) return false;
+        if (hasSignedQuery(norm) || isSensitivePath(u.pathname)) return false;
+        return u.pathname.startsWith(rule.pathPrefix);
+      } catch {
+        return false;
+      }
+    }
+    return rule.url === norm;
+  }
+
+  function resolveBridgeRule(rules, pageOrigin, urlStr, excludedList) {
+    const page = originOf(pageOrigin);
+    const norm = normalizeBridgeUrl(urlStr);
+    if (!page || !norm || !Array.isArray(rules) || !rules.length) return null;
+    const targetOrig = originOf(norm);
+    const excl = Array.isArray(excludedList) ? excludedList : DEFAULT_EXCLUSIONS;
+    if (isExcluded(page, excl) || (targetOrig && isExcluded(targetOrig, excl))) return null;
+    try {
+      const u = new URL(norm);
+      if (hasSignedQuery(norm) || isSensitivePath(u.pathname)) return null;
+      const ph = new URL(page).hostname;
+      if (!isPrivateOrLocalHost(ph) && isPrivateOrLocalHost(u.hostname)) return null;
+    } catch {
+      return null;
+    }
+
+    let allowExact = null;
+    let allowCol = null;
+    for (const r of rules) {
+      if (!ruleMatchesUrl(r, page, norm)) continue;
+      if (isExcluded(r.cdn, excl)) continue;
+      if (r.action === 'block') return r; // Любой запрет (exact или collection) перекрывает allow
+      if (r.scope === 'exact') allowExact = r;
+      else if (!allowCol || r.pathPrefix.length > allowCol.pathPrefix.length) allowCol = r;
+    }
+    return allowExact || allowCol;
   }
 
   return Object.freeze({
@@ -270,9 +409,15 @@ const AceSites = (() => {
     parseBatchOrigins,
     isPrivateOrLocalHost,
     hasSignedQuery,
+    isSensitivePath,
     cleanPairs,
     normalizeBridgeUrl,
+    normalizeCollectionPrefix,
+    isStablePublicExactUrl,
+    normalizeBridgeRule,
+    ruleTargetKey,
     cleanBridgeRules,
+    resolveBridgeRule,
   });
 })();
 

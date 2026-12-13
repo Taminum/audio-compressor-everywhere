@@ -54,29 +54,72 @@ async function hasAllUrlsAccess() {
   }
 }
 
-let memBridgeRules = [];
+let memSessionRules = [];
 let sessionRulesLoaded = false;
+let memLocalRules = [];
+let localRulesLoaded = false;
 
 async function readSessionRules() {
-  if (sessionRulesLoaded) return memBridgeRules;
+  if (sessionRulesLoaded) return memSessionRules;
   if (api.storage && api.storage.session) {
     try {
-      const r = await api.storage.session.get({ corsBridgeRules: [] });
-      if (Array.isArray(r.corsBridgeRules)) memBridgeRules = r.corsBridgeRules;
+      const r = await api.storage.session.get({ corsSessionRules: [] });
+      if (Array.isArray(r.corsSessionRules)) memSessionRules = r.corsSessionRules;
     } catch {}
   }
   sessionRulesLoaded = true;
-  return memBridgeRules;
+  return memSessionRules;
 }
 
 async function writeSessionRules(rules) {
-  memBridgeRules = rules;
+  memSessionRules = rules;
   sessionRulesLoaded = true;
   if (api.storage && api.storage.session) {
     try {
-      await api.storage.session.set({ corsBridgeRules: rules });
+      await api.storage.session.set({ corsSessionRules: rules });
     } catch {}
   }
+}
+
+async function readLocalRules() {
+  if (localRulesLoaded) return memLocalRules;
+  try {
+    const r = await api.storage.local.get({ corsPersistentRules: [] });
+    if (Array.isArray(r.corsPersistentRules)) memLocalRules = r.corsPersistentRules;
+  } catch {}
+  localRulesLoaded = true;
+  return memLocalRules;
+}
+
+async function writeLocalRules(rules) {
+  memLocalRules = rules;
+  localRulesLoaded = true;
+  try {
+    await api.storage.local.set({ corsPersistentRules: rules });
+  } catch {}
+}
+
+async function getPermSnapshot() {
+  try {
+    const all = await api.permissions.getAll();
+    const perms = new Set(Array.isArray(all && all.permissions) ? all.permissions : []);
+    const origins = new Set(Array.isArray(all && all.origins) ? all.origins : []);
+    return {
+      perms,
+      origins,
+      hasAllUrls: origins.has('*://*/*') || origins.has('<all_urls>'),
+      hasWebReq: perms.has('webRequest') && perms.has('webRequestBlocking'),
+    };
+  } catch {
+    return { perms: new Set(), origins: new Set(), hasAllUrls: false, hasWebReq: false };
+  }
+}
+
+function ruleHasPerms(r, permSnap) {
+  if (!r || r.action === 'block') return true;
+  if (!permSnap.hasWebReq) return false;
+  if (permSnap.hasAllUrls) return true;
+  return permSnap.origins.has(patternOf(r.page)) && permSnap.origins.has(patternOf(r.cdn));
 }
 
 async function load() {
@@ -87,17 +130,25 @@ async function load() {
     v.excludedSites === null || !Array.isArray(v.excludedSites)
       ? [...AceSites.DEFAULT_EXCLUSIONS]
       : AceSites.cleanHosts(v.excludedSites);
-  v.corsBridgeRules = AceSites.cleanBridgeRules(await readSessionRules(), v.excludedSites);
+  const localRaw = await readLocalRules();
+  const sessionRaw = await readSessionRules();
+  v.corsPersistentRules = AceSites.cleanBridgeRules(localRaw, v.excludedSites, 'local');
+  v.corsSessionRules = AceSites.cleanBridgeRules(sessionRaw, v.excludedSites, 'session');
+  // При совпадении цели постоянное или block правило перекрывает временное
+  v.allBridgeRules = AceSites.cleanBridgeRules([...v.corsSessionRules, ...v.corsPersistentRules], v.excludedSites);
+  const permSnap = await getPermSnapshot();
+  v.corsBridgeRules = v.allBridgeRules.filter(r => r.action === 'block' || ruleHasPerms(r, permSnap));
   let mode = v.mode === 'allowlist' || v.mode === 'global' || v.mode === 'disabled'
     ? v.mode
     : (v.enabled === false ? 'disabled' : 'allowlist');
   const lastMode = v.lastMode === 'global' ? 'global' : 'allowlist';
-  if (mode === 'global' && !(await hasAllUrlsAccess())) {
+  if (mode === 'global' && !permSnap.hasAllUrls) {
     mode = 'allowlist';
   }
   v.mode = mode;
   v.lastMode = lastMode;
   v.enabled = mode !== 'disabled';
+  v._permSnap = permSnap;
   return v;
 }
 
@@ -171,7 +222,8 @@ async function syncNow() {
 const bridgeRuntime = {
   active: false,
   urlsKey: '',
-  rules: [],
+  allRules: [],
+  engineRules: [],
   excludedSites: [],
   tabTops: new Map(),
   approvedReqs: new Map(),
@@ -200,12 +252,10 @@ function bridgeContextOk(d) {
 
 function onBridgeBeforeRequest(d) {
   if (!bridgeRuntime.active || d.type !== 'media' || d.tabId < 0) return;
-  if (AceSites.hasSignedQuery(d.url)) return;
   const docOrigin = originOf(d.documentUrl || d.originUrl);
-  const normUrl = AceSites.normalizeBridgeUrl(d.url);
-  if (!docOrigin || !normUrl || !bridgeContextOk(d)) return;
-  const rule = bridgeRuntime.rules.find(r => r.page === docOrigin && r.url === normUrl);
-  if (rule) bridgeRuntime.approvedReqs.set(d.requestId, rule);
+  if (!docOrigin || !bridgeContextOk(d)) return;
+  const rule = AceSites.resolveBridgeRule(bridgeRuntime.engineRules, docOrigin, d.url, bridgeRuntime.excludedSites);
+  if (rule && rule.action === 'allow') bridgeRuntime.approvedReqs.set(d.requestId, rule);
 }
 
 function onBridgeBeforeRedirect(d) {
@@ -213,11 +263,21 @@ function onBridgeBeforeRedirect(d) {
   if (!rule) return;
   const redir = AceSites.normalizeBridgeUrl(d.redirectUrl);
   const redirOrigin = originOf(d.redirectUrl);
+  const redirPathname = (() => {
+    try {
+      return new URL(redir).pathname;
+    } catch {
+      return '';
+    }
+  })();
+  const blocked = AceSites.resolveBridgeRule(bridgeRuntime.allRules, rule.page, d.redirectUrl, bridgeRuntime.excludedSites);
   if (
     !redir ||
     !redirOrigin ||
     AceSites.hasSignedQuery(d.redirectUrl) ||
+    AceSites.isSensitivePath(redirPathname) ||
     AceSites.isExcluded(redirOrigin, bridgeRuntime.excludedSites) ||
+    (blocked && blocked.action === 'block') ||
     (redirOrigin !== rule.cdn && redirOrigin !== rule.page)
   ) {
     bridgeRuntime.approvedReqs.delete(d.requestId);
@@ -277,7 +337,8 @@ function onBridgeDone(d) {
 function stopBridgeListeners() {
   bridgeRuntime.active = false;
   bridgeRuntime.urlsKey = '';
-  bridgeRuntime.rules = [];
+  bridgeRuntime.allRules = [];
+  bridgeRuntime.engineRules = [];
   bridgeRuntime.approvedReqs.clear();
   bridgeRuntime.unsafeReq.clear();
   if (!api.webRequest) return;
@@ -291,21 +352,13 @@ function stopBridgeListeners() {
 
 async function syncBridge(st) {
   if (!st) st = await load();
-  if (!st.enabled || st.mode === 'disabled' || !st.corsBridgeRules.length || !api.webRequest) {
+  const allowRules = (st.corsBridgeRules || []).filter(r => r.action === 'allow');
+  if (!st.enabled || st.mode === 'disabled' || !allowRules.length || !api.webRequest) {
     stopBridgeListeners();
     return;
   }
 
-  const origins = [...new Set(st.corsBridgeRules.flatMap(r => [patternOf(r.page), patternOf(r.cdn)]))].sort();
-  let hasPerm = false;
-  try {
-    hasPerm = await api.permissions.contains({ permissions: ['webRequest', 'webRequestBlocking'], origins });
-  } catch {}
-  if (!hasPerm) {
-    stopBridgeListeners();
-    return;
-  }
-
+  const origins = [...new Set(allowRules.flatMap(r => [patternOf(r.page), patternOf(r.cdn)]))].sort();
   try {
     const tabs = await api.tabs.query({});
     for (const t of tabs) {
@@ -316,12 +369,14 @@ async function syncBridge(st) {
   } catch {}
 
   const urlsKey = origins.join('|');
-  bridgeRuntime.rules = st.corsBridgeRules;
+  bridgeRuntime.allRules = st.allBridgeRules || st.corsBridgeRules;
+  bridgeRuntime.engineRules = st.corsBridgeRules;
   bridgeRuntime.excludedSites = st.excludedSites;
   if (bridgeRuntime.active && bridgeRuntime.urlsKey === urlsKey) return;
 
   stopBridgeListeners();
-  bridgeRuntime.rules = st.corsBridgeRules;
+  bridgeRuntime.allRules = st.allBridgeRules || st.corsBridgeRules;
+  bridgeRuntime.engineRules = st.corsBridgeRules;
   bridgeRuntime.excludedSites = st.excludedSites;
   bridgeRuntime.urlsKey = urlsKey;
   bridgeRuntime.active = true;
@@ -391,6 +446,43 @@ async function injectOpen() {
  * места (попап, открытый до разрешения второго сайта, при «Отключить» обнулял
  * весь список). Поэтому список меняется только здесь, строго по очереди и
  * поверх свежего значения из хранилища. */
+async function revokeUnusedBridgePerms(st, nextAllRules, extraOriginsToCheck) {
+  const permSnap = await getPermSnapshot();
+  const activeAllow = nextAllRules.filter(r => r.action === 'allow' && ruleHasPerms(r, permSnap));
+  if (!activeAllow.length && permSnap.hasWebReq) {
+    try { await api.permissions.remove({ permissions: ['webRequest', 'webRequestBlocking'] }); } catch {}
+  }
+  if (st.mode !== 'global') {
+    const keepPatterns = new Set([
+      ...(st.allowedSites || []).map(patternOf),
+      ...(st.autoCorsSites || []).map(patternOf),
+      ...activeAllow.flatMap(r => [patternOf(r.page), patternOf(r.cdn)]),
+    ]);
+    for (const origin of extraOriginsToCheck || []) {
+      const pat = patternOf(origin);
+      if (!keepPatterns.has(pat)) {
+        try { await api.permissions.remove({ origins: [pat] }); } catch {}
+      }
+    }
+  }
+}
+
+function bridgeStatePayload(st) {
+  const permSnap = st._permSnap || { hasAllUrls: false, hasWebReq: false, origins: new Set() };
+  const rules = (st.allBridgeRules || []).map(r => ({
+    ...r,
+    hasPerms: r.action === 'block' || ruleHasPerms(r, permSnap),
+  }));
+  return {
+    corsBridgeRules: rules,
+    permissions: {
+      hasAllUrls: !!permSnap.hasAllUrls,
+      hasWebReq: !!permSnap.hasWebReq,
+      origins: [...permSnap.origins],
+    },
+  };
+}
+
 let consentChain = Promise.resolve();
 
 function changeConsent(op, payload) {
@@ -410,31 +502,18 @@ function changeConsent(op, payload) {
         if (!o) return { ok: false };
         const next = st.allowedSites.filter(x => x !== o);
         const nextCors = st.autoCorsSites.filter(x => x !== o);
-        const removedBridgeCdns = st.corsBridgeRules.filter(r => r.page === o).map(r => r.cdn);
-        const nextRules = st.corsBridgeRules.filter(r => r.page !== o && r.cdn !== o);
+        const removedCdns = st.allBridgeRules.filter(r => r.page === o).map(r => r.cdn);
+        const nextLocal = st.corsPersistentRules.filter(r => r.page !== o && r.cdn !== o);
+        const nextSession = st.corsSessionRules.filter(r => r.page !== o && r.cdn !== o);
         await api.storage.sync.set({ allowedSites: next, autoCorsSites: nextCors });
-        await writeSessionRules(nextRules);
-        // host-доступ больше не нужен, если на этот же паттерн не осталось другого сайта/правила
-        if (st.mode !== 'global') {
-          const keepPatterns = new Set([
-            ...next.map(patternOf),
-            ...nextRules.flatMap(r => [patternOf(r.page), patternOf(r.cdn)]),
-          ]);
-          for (const rem of [o, ...removedBridgeCdns]) {
-            const pattern = patternOf(rem);
-            if (!keepPatterns.has(pattern)) {
-              try {
-                await api.permissions.remove({ origins: [pattern] });
-              } catch {}
-            }
-          }
-        }
-        if (!nextRules.length && st.corsBridgeRules.length) {
-          try { await api.permissions.remove({ permissions: ['webRequest', 'webRequestBlocking'] }); } catch {}
-        }
-        await syncBridge({ ...st, allowedSites: next, corsBridgeRules: nextRules });
+        await writeLocalRules(nextLocal);
+        await writeSessionRules(nextSession);
+        const nextAll = AceSites.cleanBridgeRules([...nextSession, ...nextLocal], st.excludedSites);
+        await revokeUnusedBridgePerms({ ...st, allowedSites: next, autoCorsSites: nextCors }, nextAll, [o, ...removedCdns]);
+        const fresh = await load();
+        await syncBridge(fresh);
         await recheckAll();
-        return { ok: true, allowedSites: next, autoCorsSites: nextCors, corsBridgeRules: nextRules };
+        return { ok: true, allowedSites: next, autoCorsSites: nextCors, ...bridgeStatePayload(fresh) };
       }
       if (op === 'setMode') {
         const target = payload;
@@ -475,44 +554,78 @@ function changeConsent(op, payload) {
         return { ok: true, autoCorsSites: next };
       }
       if (op === 'bridgeAdd') {
-        const cleaned = AceSites.cleanBridgeRules(
-          [...(st.corsBridgeRules || []), { page: payload && payload.page, cdn: payload && payload.cdn, url: payload && payload.url }],
-          st.excludedSites,
-        );
-        if (cleaned.length <= (st.corsBridgeRules || []).length) return { ok: false, error: 'invalidBridgeRule' };
-        const r = cleaned[cleaned.length - 1];
-        const hasPerm = await api.permissions
-          .contains({ permissions: ['webRequest', 'webRequestBlocking'], origins: [patternOf(r.page), patternOf(r.cdn)] })
-          .catch(() => false);
-        if (!hasPerm) return { ok: false, error: 'bridgePermMissing' };
-        await writeSessionRules(cleaned);
-        await syncBridge({ ...st, corsBridgeRules: cleaned });
+        const pers = payload && payload.persistence === 'local' ? 'local' : 'session';
+        const cand = AceSites.normalizeBridgeRule(payload, st.excludedSites, pers);
+        if (!cand) return { ok: false, error: 'invalidBridgeRule' };
+        if (cand.action === 'allow' && !(payload && payload.allowMissingPerms)) {
+          if (!ruleHasPerms(cand, st._permSnap)) return { ok: false, error: 'bridgePermMissing' };
+        }
+        const key = AceSites.ruleTargetKey(cand);
+        const prevCdns = st.allBridgeRules.filter(r => AceSites.ruleTargetKey(r) === key && r.action === 'allow').map(r => r.cdn);
+        let nextLocal = st.corsPersistentRules.filter(r => AceSites.ruleTargetKey(r) !== key);
+        let nextSession = st.corsSessionRules.filter(r => AceSites.ruleTargetKey(r) !== key);
+        if (cand.persistence === 'local') {
+          nextLocal = AceSites.cleanBridgeRules([...nextLocal, cand], st.excludedSites, 'local');
+        } else {
+          nextSession = AceSites.cleanBridgeRules([...nextSession, cand], st.excludedSites, 'session');
+        }
+        await writeLocalRules(nextLocal);
+        await writeSessionRules(nextSession);
+        const nextAll = AceSites.cleanBridgeRules([...nextSession, ...nextLocal], st.excludedSites);
+        if (cand.action === 'block') {
+          await revokeUnusedBridgePerms(st, nextAll, prevCdns);
+        }
+        const fresh = await load();
+        await syncBridge(fresh);
         await recheckAll();
-        return { ok: true, corsBridgeRules: cleaned };
+        return { ok: true, ...bridgeStatePayload(fresh) };
       }
       if (op === 'bridgeRemove') {
-        const page = originOf(payload && payload.page);
-        const cdn = originOf(payload && payload.cdn);
-        const url = AceSites.normalizeBridgeUrl(payload && payload.url);
-        if (!page || !cdn || !url) return { ok: false };
-        const nextRules = st.corsBridgeRules.filter(x => !(x.page === page && x.cdn === cdn && x.url === url));
-        await writeSessionRules(nextRules);
-        if (st.mode !== 'global') {
-          const keep = new Set([
-            ...st.allowedSites.map(patternOf),
-            ...nextRules.flatMap(x => [patternOf(x.page), patternOf(x.cdn)]),
-          ]);
-          const pat = patternOf(cdn);
-          if (!keep.has(pat)) {
-            try { await api.permissions.remove({ origins: [pat] }); } catch {}
-          }
-        }
-        if (!nextRules.length) {
-          try { await api.permissions.remove({ permissions: ['webRequest', 'webRequestBlocking'] }); } catch {}
-        }
-        await syncBridge({ ...st, corsBridgeRules: nextRules });
+        const pers = payload && payload.persistence === 'local' ? 'local' : 'session';
+        const cand = AceSites.normalizeBridgeRule(payload, st.excludedSites, pers) || AceSites.normalizeBridgeRule(payload, st.excludedSites);
+        const key = cand ? AceSites.ruleTargetKey(cand) : (payload && payload.key) || '';
+        if (!key) return { ok: false };
+        const removedCdns = st.allBridgeRules.filter(r => AceSites.ruleTargetKey(r) === key && r.action === 'allow').map(r => r.cdn);
+        const nextLocal = st.corsPersistentRules.filter(r => AceSites.ruleTargetKey(r) !== key);
+        const nextSession = st.corsSessionRules.filter(r => AceSites.ruleTargetKey(r) !== key);
+        await writeLocalRules(nextLocal);
+        await writeSessionRules(nextSession);
+        const nextAll = AceSites.cleanBridgeRules([...nextSession, ...nextLocal], st.excludedSites);
+        await revokeUnusedBridgePerms(st, nextAll, removedCdns);
+        const fresh = await load();
+        await syncBridge(fresh);
         await recheckAll();
-        return { ok: true, corsBridgeRules: nextRules };
+        return { ok: true, ...bridgeStatePayload(fresh) };
+      }
+      if (op === 'bridgeImport') {
+        const mode = payload && payload.mode === 'replace' ? 'replace' : 'merge';
+        const incoming = AceSites.cleanBridgeRules(payload && payload.rules, st.excludedSites, 'local');
+        const nextLocal = mode === 'replace'
+          ? incoming
+          : AceSites.cleanBridgeRules([...st.corsPersistentRules, ...incoming], st.excludedSites, 'local');
+        const nextSession = mode === 'replace' ? [] : st.corsSessionRules;
+        await writeLocalRules(nextLocal);
+        if (mode === 'replace') await writeSessionRules([]);
+        const nextAll = AceSites.cleanBridgeRules([...nextSession, ...nextLocal], st.excludedSites);
+        const removedCdns = st.allBridgeRules.filter(r => r.action === 'allow').map(r => r.cdn);
+        await revokeUnusedBridgePerms(st, nextAll, removedCdns);
+        const fresh = await load();
+        await syncBridge(fresh);
+        await recheckAll();
+        return { ok: true, ...bridgeStatePayload(fresh) };
+      }
+      if (op === 'resetAll') {
+        const oldAll = [...(st.allowedSites || []), ...(st.autoCorsSites || []), ...st.allBridgeRules.flatMap(r => [r.page, r.cdn])];
+        await writeLocalRules([]);
+        await writeSessionRules([]);
+        await api.storage.sync.set({ ...DEFAULTS, excludedSites: [...AceSites.DEFAULT_EXCLUSIONS], ace2: true });
+        try { await api.storage.sync.remove(['corsBridgePairs', 'corsBridgeRules']); } catch {}
+        try { await api.permissions.remove({ permissions: ['webRequest', 'webRequestBlocking'] }); } catch {}
+        try { await api.permissions.remove({ origins: ['*://*/*', ...new Set(oldAll.map(patternOf))] }); } catch {}
+        const fresh = await load();
+        await syncBridge(fresh);
+        await recheckAll();
+        return { ok: true, ...bridgeStatePayload(fresh) };
       }
       return { ok: false };
     })
@@ -637,12 +750,12 @@ api.runtime.onMessage.addListener((msg, sender) => {
   }
 
   if (
-    msg.type === 'ac-bridge-list' &&
+    (msg.type === 'ac-bridge-list' || msg.type === 'ac-bridge-state') &&
     sender.id === api.runtime.id &&
     typeof sender.url === 'string' &&
     sender.url.startsWith(api.runtime.getURL(''))
   ) {
-    return load().then(st => ({ ok: true, corsBridgeRules: st.corsBridgeRules }));
+    return load().then(st => ({ ok: true, ...bridgeStatePayload(st) }));
   }
 
   // менять согласие, режим, исключения и правила CORS-моста могут только собственные страницы расширения
@@ -702,8 +815,8 @@ api.tabs.onRemoved.addListener(tabId => {
 /* --- изменения --- */
 
 api.storage.onChanged.addListener((ch, area) => {
-  if (area === 'sync' && (ch.allowedSites || ch.mode || ch.excludedSites || ch.enabled || ch.corsBridgePairs)) {
-    if (ch.mode || ch.excludedSites || ch.enabled || ch.corsBridgePairs) recheckAll();
+  if (area === 'sync' && (ch.allowedSites || ch.mode || ch.excludedSites || ch.enabled)) {
+    if (ch.mode || ch.excludedSites || ch.enabled) recheckAll();
     else sync();
   }
 });
@@ -756,11 +869,14 @@ api.commands.onCommand.addListener(cmd => {
  * мог остаться необратимый граф старого движка. */
 async function migrate() {
   try {
-    const v = await api.storage.sync.get(['schemaVersion', 'ace2']);
+    const v = await api.storage.sync.get(['schemaVersion', 'ace2', 'corsBridgePairs', 'corsBridgeRules']);
     if (v.schemaVersion !== undefined && v.ace2 !== true) {
       await api.storage.local.set({ reloadNotice: true });
     }
     if (v.ace2 !== true) await api.storage.sync.set({ ace2: true });
+    if (v.corsBridgePairs !== undefined || v.corsBridgeRules !== undefined) {
+      await api.storage.sync.remove(['corsBridgePairs', 'corsBridgeRules']);
+    }
     const raw = await api.storage.sync.get('allowedSites');
     const cleaned = cleanSites(raw.allowedSites);
     if (Array.isArray(raw.allowedSites) && JSON.stringify(cleaned) !== JSON.stringify(raw.allowedSites)) {

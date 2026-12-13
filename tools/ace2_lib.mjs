@@ -127,8 +127,8 @@ export function killOwnFirefox(profile) {
   } catch {}
 }
 
-export async function launch({ port = 9452, extraPrefs = [] } = {}) {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ace2-profile-'));
+export async function launch({ port = 9452, extraPrefs = [], profile: existingProfile = null } = {}) {
+  const profile = existingProfile || fs.mkdtempSync(path.join(os.tmpdir(), 'ace2-profile-'));
   fs.writeFileSync(
     path.join(profile, 'user.js'),
     [...PREFS, ...extraPrefs].map(([k, v]) => `user_pref("${k}", ${v});`).join('\n') + '\n',
@@ -202,16 +202,18 @@ export async function launch({ port = 9452, extraPrefs = [] } = {}) {
       findContext,
       navigate,
       open,
-      close: async () => {
+      close: async ({ keepProfile = false } = {}) => {
         try {
           await withTimeout(conn.cmd('browser.close', {}), 5000, 'browser.close');
         } catch {}
         await sleep(1200);
         killOwnFirefox(profile);
         await sleep(600);
-        try {
-          fs.rmSync(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 400 });
-        } catch {}
+        if (!keepProfile) {
+          try {
+            fs.rmSync(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 400 });
+          } catch {}
+        }
       },
     };
   } catch (e) {

@@ -4,6 +4,46 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.3.0] — 2026-12-13 (Firefox)
+
+### Added
+- **Persistent vs session CORS rules (`storage.local` + `storage.session`):**
+  - Popup actions per resource: **Allow once** (session-only, clears on restart),
+    **Always allow** (permanent in `storage.local`, restricted to stable public
+    URLs without query params or sensitive paths), **Block** (priority over allow),
+    **Forget rule**, and **Grant access** when saved rules lack Firefox permissions.
+  - Auto-apply consented CORS rules (`acCorsReloadElement`) on matching media loads
+    without re-prompting, while keeping `Disabled` / exclusions / `Block` /
+    missing permissions higher priority than `Allow`.
+- **Limited collection rules (`scope: 'collection'`):**
+  - Explicit `(page, cdn, pathPrefix)` rules via the Options rule editor, rejecting
+    root `/`, wildcards, regex syntax, private/signed paths, cookies, auth, and
+    neighbor directories outside `pathPrefix`.
+- **Unified uBlock-style Options dashboard (`src/options/`):**
+  - Navigation across 9 sections (`General`, `Audio`, `Presets`, `Allowed sites`,
+    `Excluded sites`, `CORS rules`, `Diagnostics`, `Advanced`, `Backup & Restore`),
+    live search on site lists, CORS rule editor, local-only diagnostics, and two-step
+    `Reset to default settings…`.
+- **Safe `Backup & Restore` / `Export & Import rules` (`schemaVersion: 3`):**
+  - Exports/restores settings, presets, profiles, site lists, and safe permanent CORS
+    rules (never exports session rules, tokens, or browser permissions).
+  - Validates JSON before mutating settings, shows change preview, and requires
+    explicit scope confirmation for imported CORS `allow` rules without silently
+    granting Firefox permissions.
+
+### Changed
+- Separated Firefox optional permissions from ACE rule state: existing permissions
+  are reused without re-prompting (`permissions.request` invoked synchronously on
+  explicit gesture only when missing); deleting/blocking rules revokes unused
+  `webRequestBlocking` and CDN origins without touching `allowedSites`, `autoCorsSites`,
+  or `*://*/*`.
+
+### Known limitations & report
+- Permanent exact rules reject URLs with query strings (those remain session-only).
+- Removing a rule blocks new requests immediately; clearing already-decoded frames
+  from Firefox's `MediaCache` in an already-open tab still requires reloading that tab.
+-
+
 ## [2.2.1] — 2026-12-13 (Firefox, experimental)
 
 ### Changed & Hardened

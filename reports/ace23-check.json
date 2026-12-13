@@ -1,0 +1,236 @@
+{
+  "date": "2026-12-13T16:53:46.102Z",
+  "version": "2.3.0",
+  "checks": [
+    {
+      "name": "0. session1 isolation proven before play",
+      "ok": true,
+      "detail": {
+        "hasServices": true,
+        "mock": true,
+        "mockIsUser": true,
+        "volumeScale": "0.0",
+        "volumeScaleIsUser": true,
+        "prompts": false,
+        "version": "162.0"
+      }
+    },
+    {
+      "name": "1.1 URL with query disables Always allow and permits Allow once only",
+      "ok": true
+    },
+    {
+      "name": "1.2 Always allow saved in storage.local (not storage.sync)",
+      "ok": true,
+      "detail": {
+        "local": {
+          "corsPersistentRules": [
+            {
+              "page": "http://127.0.0.1",
+              "cdn": "http://127.0.0.2",
+              "scope": "exact",
+              "action": "allow",
+              "persistence": "local",
+              "url": "http://127.0.0.2/cache/tone.mp4"
+            }
+          ]
+        },
+        "sync": {
+          "allowedSites": [
+            "http://127.0.0.1"
+          ]
+        }
+      }
+    },
+    {
+      "name": "1.3 session2 isolation proven after restart",
+      "ok": true,
+      "detail": {
+        "hasServices": true,
+        "mock": true,
+        "mockIsUser": true,
+        "volumeScale": "0.0",
+        "volumeScaleIsUser": true,
+        "prompts": false,
+        "version": "162.0"
+      }
+    },
+    {
+      "name": "1.4 Allow once (session) cleared after Firefox restart",
+      "ok": true,
+      "detail": {
+        "paused": false,
+        "nativeMuted": false,
+        "t": 1.09,
+        "err": null,
+        "crossOrigin": null,
+        "src": "http://127.0.0.2/range/tone.mp4?m=1"
+      }
+    },
+    {
+      "name": "1.5 Always allow survives restart and compresses without re-consent",
+      "ok": true,
+      "detail": {
+        "el": {
+          "paused": false,
+          "nativeMuted": true,
+          "t": 0.24,
+          "err": null,
+          "crossOrigin": "anonymous",
+          "src": "http://127.0.0.2/cache/tone.mp4"
+        },
+        "rngS": {
+          "inRange": 20.02,
+          "outRange": 7.14,
+          "avgDiff": 3.91,
+          "nLoud": 190,
+          "nQuiet": 219
+        }
+      }
+    },
+    {
+      "name": "1.6 revoked permissions stop bridge natively and offer explicit Grant action",
+      "ok": true
+    },
+    {
+      "name": "1.7 Block rule forces native playback and marks resource Blocked",
+      "ok": true,
+      "detail": "Запрещено"
+    },
+    {
+      "name": "1.8 collection editor rejects root prefix \"/\"",
+      "ok": true
+    },
+    {
+      "name": "1.9 collection compresses multiple files in /range/ and rejects neighbor /media/",
+      "ok": true,
+      "detail": {
+        "c1": "http://127.0.0.2/range/tone.mp4",
+        "c2": "http://127.0.0.2/range/tone.wav",
+        "out": {
+          "paused": false,
+          "nativeMuted": false,
+          "t": 1.09,
+          "err": null,
+          "crossOrigin": null,
+          "src": "http://127.0.0.2/media/tone.mp4"
+        }
+      }
+    },
+    {
+      "name": "1.10 exclusion overrides allow collection rule and preserves native playback",
+      "ok": true
+    },
+    {
+      "name": "2.1 Diagnostics renders local tab & permission summary",
+      "ok": true
+    },
+    {
+      "name": "2.2 backup excludes session rules and preserves profiles/presets/local rules",
+      "ok": true
+    },
+    {
+      "name": "2.3 invalid backup JSON rejected without modifying settings",
+      "ok": true,
+      "detail": {
+        "e1": true,
+        "e2": true
+      }
+    },
+    {
+      "name": "2.4 Reset clears allowedSites, presets, CORS rules and revokes webRequestBlocking",
+      "ok": true,
+      "detail": {
+        "sync": {
+          "allowedSites": [],
+          "userPresets": {}
+        },
+        "local": {
+          "corsPersistentRules": []
+        },
+        "perms": {
+          "origins": [],
+          "data_collection": [],
+          "permissions": [
+            "storage",
+            "scripting",
+            "webNavigation"
+          ]
+        }
+      }
+    },
+    {
+      "name": "2.5 Restore restores presets/profiles, unconfirmed CORS allow rules skipped",
+      "ok": true,
+      "detail": {
+        "sync": {
+          "userPresets": {
+            "MyBackupPreset": {
+              "threshold": -42,
+              "knee": 20,
+              "ratio": 8,
+              "attack": 0.01,
+              "release": 0.2,
+              "makeupGain": 2
+            }
+          },
+          "profiles": {
+            "127.0.0.1": {
+              "threshold": -33
+            }
+          }
+        },
+        "local": {
+          "corsPersistentRules": []
+        }
+      }
+    },
+    {
+      "name": "2.6 Confirmed CORS import stores rule inactive (no silent Firefox permission grant)",
+      "ok": true,
+      "detail": {
+        "local": {
+          "corsPersistentRules": [
+            {
+              "page": "http://127.0.0.1",
+              "cdn": "http://127.0.0.2",
+              "scope": "collection",
+              "action": "allow",
+              "persistence": "local",
+              "pathPrefix": "/range/"
+            }
+          ]
+        },
+        "state": {
+          "ok": true,
+          "corsBridgeRules": [
+            {
+              "page": "http://127.0.0.1",
+              "cdn": "http://127.0.0.2",
+              "scope": "collection",
+              "action": "allow",
+              "persistence": "local",
+              "pathPrefix": "/range/",
+              "hasPerms": false
+            }
+          ],
+          "permissions": {
+            "hasAllUrls": false,
+            "hasWebReq": false,
+            "origins": []
+          }
+        },
+        "perms": {
+          "origins": [],
+          "data_collection": [],
+          "permissions": [
+            "storage",
+            "scripting",
+            "webNavigation"
+          ]
+        },
+        "bg": false
+      }
+    }
+  ]
+}

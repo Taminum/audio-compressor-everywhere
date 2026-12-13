@@ -90,6 +90,24 @@ function acSiteBlocked() {
 const acActiveHere = () => !!s && s.enabled && !acSiteBlocked();
 const acAutoCorsHere = () => !!(s && Array.isArray(s.autoCorsSites) && s.autoCorsSites.includes(location.origin));
 
+const AC_SENSITIVE_PATH = new Set([
+  'token', 'auth', 'sig', 'signature', 'hmac', 'session', 'private',
+  'secret', 'signed', 'credential', 'credentials', 'password', 'oauth',
+  'jwt', 'account', 'admin', 'billing', 'dm', 'messages',
+]);
+
+function acIsSensitivePath(pathname) {
+  if (typeof pathname !== 'string' || !pathname) return true;
+  const segs = pathname.split('/').filter(Boolean);
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    if (AC_SENSITIVE_PATH.has(seg.toLowerCase())) return true;
+    if (/^eyJ[A-Za-z0-9_-]{16,}/i.test(seg)) return true;
+    if (i < segs.length - 1 && /^[a-f0-9]{32,}$/i.test(seg)) return true;
+  }
+  return false;
+}
+
 function acNormalizeBridgeUrl(urlStr) {
   try {
     const u = new URL(urlStr);
@@ -104,18 +122,52 @@ function acBridgeRulesHere() {
   const out = [];
   if (!s || !Array.isArray(s.corsBridgeRules)) return out;
   for (const r of s.corsBridgeRules) {
-    if (r && r.page === location.origin && typeof r.cdn === 'string' && typeof r.url === 'string') out.push(r);
+    if (r && r.page === location.origin && typeof r.cdn === 'string') out.push(r);
   }
   return out;
 }
 
-function acBridgeRuleForUrl(url) {
+function acRuleMatchesUrl(r, normUrl, u) {
+  if (!r || r.page !== location.origin) return false;
+  if (r.scope === 'collection') {
+    return u.origin === r.cdn && typeof r.pathPrefix === 'string' && u.pathname.startsWith(r.pathPrefix);
+  }
+  return r.url === normUrl;
+}
+
+function acResolveBridgeRule(url) {
   const norm = acNormalizeBridgeUrl(url);
   if (!norm || acHasSignedQuery(norm)) return null;
-  for (const r of acBridgeRulesHere()) {
-    if (r.url === norm) return r;
+  let u;
+  try {
+    u = new URL(norm);
+  } catch {
+    return null;
   }
-  return null;
+  if (acIsSensitivePath(u.pathname)) return null;
+  if (!acIsPrivateHost(AC_HOST) && acIsPrivateHost(u.hostname)) return null;
+
+  let allowExact = null;
+  let allowCol = null;
+  for (const r of acBridgeRulesHere()) {
+    if (!acRuleMatchesUrl(r, norm, u)) continue;
+    if (r.action === 'block') return r;
+    if (r.scope === 'collection') {
+      if (!allowCol || (r.pathPrefix && r.pathPrefix.length > allowCol.pathPrefix.length)) allowCol = r;
+    } else {
+      allowExact = r;
+    }
+  }
+  return allowExact || allowCol;
+}
+
+function acBridgeRuleForUrl(url) {
+  const r = acResolveBridgeRule(url);
+  return r && r.action === 'allow' ? r : null;
+}
+
+function acHasActiveAllowBridgeHere() {
+  return acBridgeRulesHere().some(r => r.action === 'allow');
 }
 
 const AC_SIGNED_PARAMS = new Set([
@@ -153,7 +205,7 @@ function acEligibleBridgeCdn(url) {
   try {
     const u = new URL(url);
     if (u.origin === location.origin || (u.protocol !== 'http:' && u.protocol !== 'https:')) return null;
-    if (acHasSignedQuery(url)) return null;
+    if (acHasSignedQuery(url) || acIsSensitivePath(u.pathname)) return null;
     if (!acIsPrivateHost(AC_HOST) && acIsPrivateHost(u.hostname)) return null;
     if (AC_BLOCKLIST.some(h => u.hostname === h || u.hostname.endsWith('.' + h))) return null;
     return u.origin;
@@ -387,6 +439,11 @@ function acMaybeAttach(el) {
     acMaybeCloseCtx();
     return;
   }
+  const urlNow = acMediaHttpUrl(el);
+  if (urlNow && !el.hasAttribute('crossorigin') && !acCorsFailedUrls.has(urlNow) && !acCorsReloading.has(el) && acBridgeRuleForUrl(urlNow)) {
+    if (acCorsReloadElement(el, urlNow)) return;
+  }
+
   let stream = acStreams.get(el);
   // кэш достаётся через окно страницы: постороннее значение не используем
   if (stream && !(stream instanceof MediaStream)) {
@@ -523,8 +580,10 @@ function acProbeCorsHead(st, el, url) {
   const bridgeRule = acBridgeRuleForUrl(url);
   if (bridgeRule) {
     if (!st.dead && st.el === el && acMediaHttpUrl(el) === url && !el.hasAttribute('crossorigin')) {
-      st.corsAvailable = true;
-      acPushStatus();
+      if (!acCorsReloadElement(el, url)) {
+        st.corsAvailable = true;
+        acPushStatus();
+      }
     }
     return;
   }
@@ -786,6 +845,42 @@ function acAttachCorsReloadGuards(el, saved) {
   el.addEventListener('error', onErr, { once: true });
 }
 
+function acCorsReloadElement(el, explicitUrl) {
+  if (!acArmed || !acAllowed) return false;
+  const url = explicitUrl || acMediaHttpUrl(el);
+  if (!url || acCorsFailedUrls.has(url) || acCorsReloading.has(el)) return false;
+  const saved = {
+    url,
+    time: Number.isFinite(el.currentTime) ? el.currentTime : 0,
+    wasPlaying: !el.paused && !el.ended,
+    volume: el.volume,
+    muted: el.muted,
+    hadAttr: el.hasAttribute('crossorigin'),
+    prevAttr: el.getAttribute('crossorigin'),
+  };
+  const st = acStates.get(el);
+  if (st) acRelease(st, 'corsreload');
+  acVerdict.delete(el);
+  acCorsReloading.set(el, saved);
+  const bridgeRule = acBridgeRuleForUrl(url);
+  try {
+    el.crossOrigin = 'anonymous';
+    if (!saved.hadAttr) acAceOwnedCors.add(el);
+    if (bridgeRule) acBridgeOwnedCors.set(el, acNormalizeBridgeUrl(url) || url);
+  } catch {
+    acCorsReloading.delete(el);
+    return false;
+  }
+  acAttachCorsReloadGuards(el, saved);
+  try {
+    AC_ORIG_LOAD.call(el);
+    return true;
+  } catch {
+    acRevertCorsElement(el, saved);
+    return false;
+  }
+}
+
 function acCorsReload() {
   if (!acArmed || !acAllowed) return false;
   let triggered = false;
@@ -813,37 +908,7 @@ function acCorsReload() {
     }
   }
   for (const el of candidates) {
-    const url = acMediaHttpUrl(el);
-    if (!url || acCorsFailedUrls.has(url) || acCorsReloading.has(el)) continue;
-    const saved = {
-      url,
-      time: Number.isFinite(el.currentTime) ? el.currentTime : 0,
-      wasPlaying: !el.paused && !el.ended,
-      volume: el.volume,
-      muted: el.muted,
-      hadAttr: el.hasAttribute('crossorigin'),
-      prevAttr: el.getAttribute('crossorigin'),
-    };
-    const st = acStates.get(el);
-    if (st) acRelease(st, 'corsreload');
-    acVerdict.delete(el);
-    acCorsReloading.set(el, saved);
-    const bridgeRule = acBridgeRuleForUrl(url);
-    try {
-      el.crossOrigin = 'anonymous';
-      if (!saved.hadAttr) acAceOwnedCors.add(el);
-      if (bridgeRule) acBridgeOwnedCors.set(el, bridgeRule.url);
-    } catch {
-      acCorsReloading.delete(el);
-      continue;
-    }
-    acAttachCorsReloadGuards(el, saved);
-    try {
-      el.load();
-      triggered = true;
-    } catch {
-      acRevertCorsElement(el, saved);
-    }
+    if (acCorsReloadElement(el)) triggered = true;
   }
   acPushStatus();
   return triggered;
@@ -950,7 +1015,7 @@ function acApplyAutoCorsGuard(el, url) {
     if (!el.hasAttribute('crossorigin')) {
       el.crossOrigin = 'anonymous';
       acAceOwnedCors.add(el);
-      if (bridgeRule) acBridgeOwnedCors.set(el, bridgeRule.url);
+      if (bridgeRule) acBridgeOwnedCors.set(el, acNormalizeBridgeUrl(url) || url);
     }
   } catch {
     return;
@@ -1028,8 +1093,8 @@ function acSyncHooks() {
     AC_MEDIA_PROTO.play = AC_ORIG_PLAY;
   }
 
-  const wantAutoCors = acArmed && !acLegacy && (acAutoCorsHere() || acBridgeRulesHere().length > 0);
-  const autoCorsCheck = () => acArmed && (acAutoCorsHere() || acBridgeRulesHere().length > 0);
+  const wantAutoCors = acArmed && !acLegacy && (acAutoCorsHere() || acHasActiveAllowBridgeHere());
+  const autoCorsCheck = () => acArmed && (acAutoCorsHere() || acHasActiveAllowBridgeHere());
   if (wantAutoCors && !acAutoCorsHooked) {
     acAutoCorsHooked = true;
     if (AC_SRC_DESC && AC_SRC_DESC.set) {
@@ -1212,6 +1277,7 @@ function acPushStatus() {
   let unsupported = 0;
   let media = 0;
   const noCorsMap = new Map();
+  const bridgedMap = new Map();
   try {
     for (const el of acAllKnownMedia()) {
       media++;
@@ -1219,7 +1285,15 @@ function acPushStatus() {
       const key = acSrcKey(el);
       const nc = acNoCorsOrigins.get(el);
       if (playing && nc && nc.key === key && nc.url && !acBridgeRuleForUrl(nc.url)) {
-        noCorsMap.set(nc.url, { cdn: nc.cdn, url: nc.url });
+        const rr = acResolveBridgeRule(nc.url);
+        noCorsMap.set(nc.url, { cdn: nc.cdn, url: nc.url, blocked: !!(rr && rr.action === 'block') });
+      }
+      const bUrl = acBridgeOwnedCors.get(el);
+      if (playing && bUrl) {
+        try {
+          const rr = acResolveBridgeRule(bUrl);
+          bridgedMap.set(bUrl, { cdn: rr ? rr.cdn : new URL(bUrl).origin, url: bUrl, rule: rr || null });
+        } catch {}
       }
       const v = acVerdict.get(el);
       if (!playing || !v || v.key !== key) continue;
@@ -1231,7 +1305,10 @@ function acPushStatus() {
   } catch {}
   for (const st of acStates.values()) {
     const r = st.noCorsResource;
-    if (r && r.url && !acBridgeRuleForUrl(r.url)) noCorsMap.set(r.url, r);
+    if (r && r.url && !acBridgeRuleForUrl(r.url)) {
+      const rr = acResolveBridgeRule(r.url);
+      noCorsMap.set(r.url, { cdn: r.cdn, url: r.url, blocked: !!(rr && rr.action === 'block') });
+    }
   }
   acStats.active = active;
   acStats.probing = probing;
@@ -1261,7 +1338,14 @@ function acPushStatus() {
                         : unsupported
                           ? 'unsupported'
                           : 'idle';
-  acLastStatus = { reason, legacy: acLegacy, media, noCorsResources: [...noCorsMap.values()], stats: { ...acStats } };
+  acLastStatus = {
+    reason,
+    legacy: acLegacy,
+    media,
+    noCorsResources: [...noCorsMap.values()],
+    bridgedResources: [...bridgedMap.values()],
+    stats: { ...acStats },
+  };
   if (acOnStatus) acOnStatus(acLastStatus);
 }
 

@@ -2,62 +2,263 @@
 <html>
 <head>
   <meta charset="utf-8">
+  <title data-i18n="optTitle">Audio Compressor — settings</title>
   <link rel="stylesheet" href="../popup/popup.css">
   <link rel="stylesheet" href="options.css">
 </head>
 <body data-theme="dark">
-  <header>
+  <header class="opt-header">
     <img src="../icons/icon32.png" alt="">
     <div class="title" data-i18n="optTitle"></div>
   </header>
+
+  <nav class="opt-nav" id="optNav" role="tablist">
+    <button type="button" class="mini nav-btn active" data-nav="all" data-i18n="navAll"></button>
+    <button type="button" class="mini nav-btn" data-nav="general" data-i18n="navGeneral"></button>
+    <button type="button" class="mini nav-btn" data-nav="audio" data-i18n="navAudio"></button>
+    <button type="button" class="mini nav-btn" data-nav="presets" data-i18n="navPresets"></button>
+    <button type="button" class="mini nav-btn" data-nav="allowed" data-i18n="navAllowed"></button>
+    <button type="button" class="mini nav-btn" data-nav="excluded" data-i18n="navExcluded"></button>
+    <button type="button" class="mini nav-btn" data-nav="cors" data-i18n="navCors"></button>
+    <button type="button" class="mini nav-btn" data-nav="diag" data-i18n="navDiag"></button>
+    <button type="button" class="mini nav-btn" data-nav="advanced" data-i18n="navAdvanced"></button>
+    <button type="button" class="mini nav-btn" data-nav="backup" data-i18n="navBackup"></button>
+  </nav>
 
   <div class="notice" id="notice" hidden>
     <span data-i18n="reloadNotice"></span>
     <button class="mini" id="noticeOk" data-i18n="dismissBtn"></button>
   </div>
 
-  <h2 class="lbl" data-i18n="modeLabel"></h2>
-  <div class="modes" id="modeGroup">
-    <button type="button" class="mini mode-btn" data-mode="allowlist" data-i18n="modeAllowlist"></button>
-    <button type="button" class="mini mode-btn" data-mode="global" data-i18n="modeGlobal"></button>
-    <button type="button" class="mini mode-btn" data-mode="disabled" data-i18n="modeDisabled"></button>
-  </div>
-  <p class="sub" data-i18n="modeGlobalHint"></p>
-  <p class="err" id="modeError" hidden></p>
+  <!-- 1. General -->
+  <section class="opt-sec" data-sec="general">
+    <h2 class="lbl" data-i18n="modeLabel"></h2>
+    <div class="modes" id="modeGroup">
+      <button type="button" class="mini mode-btn" data-mode="allowlist" data-i18n="modeAllowlist"></button>
+      <button type="button" class="mini mode-btn" data-mode="global" data-i18n="modeGlobal"></button>
+      <button type="button" class="mini mode-btn" data-mode="disabled" data-i18n="modeDisabled"></button>
+    </div>
+    <p class="sub" data-i18n="modeGlobalHint"></p>
+    <p class="err" id="modeError" hidden></p>
 
-  <h2 class="lbl" data-i18n="optAllowed"></h2>
-  <p class="sub" data-i18n="optAllowedSub"></p>
-  <div id="siteList"></div>
-  <div class="empty" id="siteEmpty" hidden data-i18n="optEmpty"></div>
+    <div class="grid-2">
+      <div>
+        <label class="lbl" for="optLangSel" data-i18n="langLbl"></label>
+        <select id="optLangSel" class="half">
+          <option value="auto" data-i18n="langAuto"></option>
+          <option value="ru">Русский</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+      <div>
+        <label class="lbl" for="optThemeSel" data-i18n="themeLbl"></label>
+        <select id="optThemeSel" class="half">
+          <option value="dark" data-i18n="themeDark"></option>
+          <option value="light" data-i18n="themeLight"></option>
+          <option value="system" data-i18n="themeSystem"></option>
+        </select>
+      </div>
+    </div>
+  </section>
 
-  <form class="row add" id="addForm">
-    <textarea id="addInput" rows="2" spellcheck="false" autocomplete="off" data-i18n-placeholder="optAddTip" aria-labelledby="addBtn"></textarea>
-    <button class="mini" id="addBtn" type="submit" data-i18n="optAdd"></button>
-  </form>
-  <p class="err" id="addError" hidden></p>
+  <!-- 2. Audio -->
+  <section class="opt-sec" data-sec="audio">
+    <h2 class="lbl" data-i18n="optAudioTitle"></h2>
+    <p class="sub" data-i18n="optAudioSub"></p>
+    <div class="sliders" id="optSliders">
+      <div class="param">
+        <label for="opt-threshold" data-i18n="pThreshold"></label>
+        <input type="range" id="opt-threshold" data-key="threshold" min="-60" max="0" step="1">
+        <output id="opt-o-threshold"></output>
+      </div>
+      <div class="param">
+        <label for="opt-knee" data-i18n="pKnee"></label>
+        <input type="range" id="opt-knee" data-key="knee" min="0" max="40" step="1">
+        <output id="opt-o-knee"></output>
+      </div>
+      <div class="param">
+        <label for="opt-ratio" data-i18n="pRatio"></label>
+        <input type="range" id="opt-ratio" data-key="ratio" min="1" max="20" step="0.5">
+        <output id="opt-o-ratio"></output>
+      </div>
+      <div class="param">
+        <label for="opt-attack" data-i18n="pAttack"></label>
+        <input type="range" id="opt-attack" data-key="attack" min="0" max="1" step="0.005">
+        <output id="opt-o-attack"></output>
+      </div>
+      <div class="param">
+        <label for="opt-release" data-i18n="pRelease"></label>
+        <input type="range" id="opt-release" data-key="release" min="0.05" max="1" step="0.05">
+        <output id="opt-o-release"></output>
+      </div>
+      <div class="param">
+        <label for="opt-makeupGain" data-i18n="pMakeup"></label>
+        <input type="range" id="opt-makeupGain" data-key="makeupGain" min="0" max="24" step="1">
+        <output id="opt-o-makeupGain"></output>
+      </div>
+    </div>
+    <div class="row">
+      <span><span data-i18n="limiterLbl"></span> <span class="sub" data-i18n="limiterSub"></span></span>
+      <label class="switch" data-i18n-title="limiterLbl">
+        <input type="checkbox" id="optLimSw">
+        <span></span>
+      </label>
+    </div>
+    <div class="param" id="optLimCeilRow">
+      <label for="opt-ceiling" data-i18n="pCeiling"></label>
+      <input type="range" id="opt-ceiling" min="-24" max="-0.1" step="0.1">
+      <output id="opt-o-ceiling"></output>
+    </div>
+  </section>
 
-  <p class="hint" data-i18n="optHint"></p>
+  <!-- 3. Presets & profiles -->
+  <section class="opt-sec" data-sec="presets">
+    <h2 class="lbl" data-i18n="optPresetsTitle"></h2>
+    <p class="sub" data-i18n="optPresetsSub"></p>
+    <label class="lbl" for="optPresetSel" data-i18n="presetLbl"></label>
+    <select id="optPresetSel" class="half"></select>
 
-  <h2 class="lbl" data-i18n="optExclTitle"></h2>
-  <p class="sub" data-i18n="optExclSub"></p>
-  <div id="exclList"></div>
-  <div class="empty" id="exclEmpty" hidden data-i18n="optExclEmpty"></div>
-  <form class="row add" id="exclForm">
-    <input id="exclInput" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="optExclTip" aria-labelledby="exclBtn">
-    <button class="mini" id="exclBtn" type="submit" data-i18n="optExclAdd"></button>
-    <button class="mini" id="exclResetBtn" type="button" data-i18n="optExclReset"></button>
-  </form>
-  <p class="err" id="exclError" hidden></p>
+    <form class="row add" id="upForm">
+      <input id="upNameInput" type="text" maxlength="40" autocomplete="off" data-i18n-placeholder="upPlaceholder">
+      <button class="mini" id="upSaveBtn" type="submit" data-i18n="upSave"></button>
+    </form>
+    <h3 class="sublbl" data-i18n="upTitle"></h3>
+    <div id="userPresetList"></div>
+    <h3 class="sublbl" data-i18n="profListTitle"></h3>
+    <div id="profileList"></div>
+  </section>
 
-  <h2 class="lbl" data-i18n="optAutoCorsTitle"></h2>
-  <p class="sub" data-i18n="optAutoCorsSub"></p>
-  <div id="autoCorsList"></div>
-  <div class="empty" id="autoCorsEmpty" hidden data-i18n="optAutoCorsEmpty"></div>
+  <!-- 4. Allowed sites -->
+  <section class="opt-sec" data-sec="allowed">
+    <h2 class="lbl" data-i18n="optAllowed"></h2>
+    <p class="sub" data-i18n="optAllowedSub"></p>
+    <input class="search-box" id="siteSearch" type="search" data-i18n-placeholder="optSearchPlaceholder">
+    <div id="siteList"></div>
+    <div class="empty" id="siteEmpty" hidden data-i18n="optEmpty"></div>
 
-  <h2 class="lbl" data-i18n="optBridgeTitle"></h2>
-  <p class="sub" data-i18n="optBridgeSub"></p>
-  <div id="bridgeList"></div>
-  <div class="empty" id="bridgeEmpty" hidden data-i18n="optBridgeEmpty"></div>
+    <form class="row add" id="addForm">
+      <textarea id="addInput" rows="2" spellcheck="false" autocomplete="off" data-i18n-placeholder="optAddTip" aria-labelledby="addBtn"></textarea>
+      <button class="mini" id="addBtn" type="submit" data-i18n="optAdd"></button>
+    </form>
+    <p class="err" id="addError" hidden></p>
+    <p class="hint" data-i18n="optHint"></p>
+  </section>
+
+  <!-- 5. Excluded sites -->
+  <section class="opt-sec" data-sec="excluded">
+    <h2 class="lbl" data-i18n="optExclTitle"></h2>
+    <p class="sub" data-i18n="optExclSub"></p>
+    <input class="search-box" id="exclSearch" type="search" data-i18n-placeholder="optSearchPlaceholder">
+    <div id="exclList"></div>
+    <div class="empty" id="exclEmpty" hidden data-i18n="optExclEmpty"></div>
+    <form class="row add" id="exclForm">
+      <input id="exclInput" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="optExclTip" aria-labelledby="exclBtn">
+      <button class="mini" id="exclBtn" type="submit" data-i18n="optExclAdd"></button>
+      <button class="mini" id="exclResetBtn" type="button" data-i18n="optExclReset"></button>
+    </form>
+    <p class="err" id="exclError" hidden></p>
+  </section>
+
+  <!-- 6. CORS rules -->
+  <section class="opt-sec" data-sec="cors">
+    <h2 class="lbl" data-i18n="optBridgeTitle"></h2>
+    <p class="sub" data-i18n="optBridgeSub"></p>
+    <div class="row" id="grantAllRow" hidden>
+      <span class="prof-label" data-i18n="bridgeNoteNoPerm"></span>
+      <button type="button" class="mini" id="grantAllBtn" data-i18n="optGrantAllMissing"></button>
+    </div>
+    <div id="bridgeList"></div>
+    <div class="empty" id="bridgeEmpty" hidden data-i18n="optBridgeEmpty"></div>
+    <p class="hint" id="bridgeNotice" hidden data-i18n="optBridgeRevokedNote"></p>
+
+    <form class="rule-editor" id="ruleEditorForm">
+      <h3 class="sublbl" data-i18n="optRuleAddHead"></h3>
+      <div class="grid-2">
+        <input id="rulePageIn" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="optRulePagePh">
+        <input id="ruleCdnIn" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="optRuleCdnPh">
+      </div>
+      <div class="grid-3">
+        <select id="ruleScopeSel">
+          <option value="exact" data-i18n="optRuleScopeExact"></option>
+          <option value="collection" data-i18n="optRuleScopeCol"></option>
+        </select>
+        <select id="ruleActionSel">
+          <option value="allow" data-i18n="optRuleActAllow"></option>
+          <option value="block" data-i18n="optRuleActBlock"></option>
+        </select>
+        <select id="rulePersSel">
+          <option value="local" data-i18n="optRulePersLocal"></option>
+          <option value="session" data-i18n="optRulePersSession"></option>
+        </select>
+      </div>
+      <div class="row add">
+        <input id="ruleTargetIn" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="optRuleTargetUrlPh">
+        <button class="mini" id="ruleSaveBtn" type="submit" data-i18n="optRuleSaveBtn"></button>
+      </div>
+      <p class="sub" data-i18n="optRuleRiskNote"></p>
+      <p class="err" id="ruleError" hidden></p>
+    </form>
+  </section>
+
+  <!-- 7. Diagnostics -->
+  <section class="opt-sec" data-sec="diag">
+    <h2 class="lbl" data-i18n="optDiagTitle"></h2>
+    <p class="sub" data-i18n="optDiagSub"></p>
+    <div class="modes">
+      <button type="button" class="mini" id="diagRefreshBtn" data-i18n="optDiagRefresh"></button>
+      <button type="button" class="mini" id="diagCopyBtn" data-i18n="diagCopy"></button>
+    </div>
+    <pre class="diag-pre" id="diagPre"></pre>
+  </section>
+
+  <!-- 8. Advanced -->
+  <section class="opt-sec" data-sec="advanced">
+    <h2 class="lbl" data-i18n="optAdvTitle"></h2>
+    <p class="sub" data-i18n="optAdvSub"></p>
+    <h3 class="sublbl" data-i18n="optAutoCorsTitle"></h3>
+    <p class="sub" data-i18n="optAutoCorsSub"></p>
+    <div id="autoCorsList"></div>
+    <div class="empty" id="autoCorsEmpty" hidden data-i18n="optAutoCorsEmpty"></div>
+  </section>
+
+  <!-- 9. Backup & Restore -->
+  <section class="opt-sec" data-sec="backup">
+    <h2 class="lbl" data-i18n="optBackupTitle"></h2>
+    <p class="sub" data-i18n="optBackupSub"></p>
+    <div class="modes">
+      <button type="button" class="mini" id="backupBtn" data-i18n="optBackupBtn"></button>
+      <button type="button" class="mini" id="exportRulesBtn" data-i18n="optExportRulesBtn"></button>
+      <button type="button" class="mini" id="restoreBtn" data-i18n="optRestoreBtn"></button>
+      <button type="button" class="mini" id="importRulesBtn" data-i18n="optImportRulesBtn"></button>
+      <button type="button" class="mini danger" id="resetBtn" data-i18n="optResetBtn"></button>
+    </div>
+    <input type="file" id="restoreFileIn" accept="application/json,.json" hidden>
+    <input type="file" id="importRulesFileIn" accept="application/json,.json" hidden>
+
+    <div class="preview-box" id="resetConfirmBox" hidden>
+      <p class="sub warn-text" data-i18n="optResetWarn"></p>
+      <div class="modes">
+        <button type="button" class="mini danger" id="resetConfirmBtn" data-i18n="optResetConfirmBtn"></button>
+        <button type="button" class="mini" id="resetCancelBtn" data-i18n="optCancelBtn"></button>
+      </div>
+    </div>
+
+    <div class="preview-box" id="importPreviewBox" hidden>
+      <div class="sublbl" data-i18n="iePreviewHead"></div>
+      <div class="sub" id="importPreviewText"></div>
+      <label class="chk-row" id="importConfirmCorsRow" hidden>
+        <input type="checkbox" id="importConfirmCorsChk">
+        <span data-i18n="ieConfirmCorsLbl"></span>
+      </label>
+      <div class="modes">
+        <button type="button" class="mini" id="importMergeBtn" data-i18n="ieMerge"></button>
+        <button type="button" class="mini" id="importReplaceBtn" data-i18n="ieReplace"></button>
+        <button type="button" class="mini" id="importCancelBtn" data-i18n="optCancelBtn"></button>
+      </div>
+    </div>
+    <p class="err" id="backupError" hidden></p>
+    <p class="ok-msg" id="backupOk" hidden></p>
+  </section>
 
   <script src="../sites.js"></script>
   <script src="i18n.js"></script>

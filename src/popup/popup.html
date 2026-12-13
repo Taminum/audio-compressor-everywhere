@@ -36,9 +36,19 @@
     <button class="mini" id="frameBtn" data-i18n="allowBtnShort"></button>
   </div>
 
-  <div class="row" id="bridgeRow" hidden>
-    <span class="prof-label" id="bridgeLabel"></span>
-    <button class="mini" id="bridgeBtn" data-i18n-title="bridgeTitle" data-i18n="bridgeBtn"></button>
+  <div class="bridge-box" id="bridgeRow" hidden>
+    <div class="bridge-head">
+      <span class="prof-label" id="bridgeLabel"></span>
+      <span class="badge-pill" id="bridgeBadge" hidden></span>
+    </div>
+    <div class="bridge-note" id="bridgeNote" hidden></div>
+    <div class="bridge-btns">
+      <button class="mini" id="bridgeBtn" data-i18n-title="bridgeOnceTip" data-i18n="bridgeOnceBtn"></button>
+      <button class="mini" id="bridgeAlwaysBtn" data-i18n-title="bridgeAlwaysTip" data-i18n="bridgeAlwaysBtn"></button>
+      <button class="mini" id="bridgeGrantBtn" hidden data-i18n-title="bridgeGrantTip" data-i18n="bridgeGrantBtn"></button>
+      <button class="mini" id="bridgeBlockBtn" data-i18n-title="bridgeBlockTip" data-i18n="bridgeBlockBtn"></button>
+      <button class="mini" id="bridgeForgetBtn" hidden data-i18n-title="bridgeForgetTip" data-i18n="bridgeForgetBtn"></button>
+    </div>
   </div>
 
   <div class="row" id="abRow" hidden>

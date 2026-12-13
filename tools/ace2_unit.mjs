@@ -65,14 +65,29 @@ const pairs = AceSites.cleanPairs([
 ]);
 check('cleanPairs blocks public→private and excluded origins, keeps valid pairs', pairs.length === 2 && pairs[0].cdn === 'https://cdn.example.net' && pairs[1].cdn === 'http://127.0.0.2', pairs);
 check('normalizeBridgeUrl strips hash and rejects userinfo/non-http', AceSites.normalizeBridgeUrl('https://cdn.example.net/a.mp4?v=1#frag') === 'https://cdn.example.net/a.mp4?v=1' && AceSites.normalizeBridgeUrl('https://u:p@cdn.example.net/a.mp4') === null && AceSites.normalizeBridgeUrl('ftp://cdn.example.net/a.mp4') === null);
-const rules = AceSites.cleanBridgeRules([
-  { page: 'https://example.com', cdn: 'https://cdn.example.net', url: 'https://cdn.example.net/a.mp4?v=1#top' },
-  { page: 'https://example.com', cdn: 'https://cdn.example.net', url: 'https://cdn.example.net/a.mp4?token=secret' },
-  { page: 'https://example.com', cdn: 'https://cdn.example.net', url: 'https://other.example.net/a.mp4' },
-  { page: 'https://example.com', cdn: 'http://127.0.0.1', url: 'http://127.0.0.1/a.mp4' },
-  { page: 'http://127.0.0.1', cdn: 'http://127.0.0.2', url: 'http://127.0.0.2/range/tone.mp4?m=1' },
-]);
-check('cleanBridgeRules enforces exact URL match, strips hash, rejects token/mismatched/private', rules.length === 2 && rules[0].url === 'https://cdn.example.net/a.mp4?v=1' && rules[1].url === 'http://127.0.0.2/range/tone.mp4?m=1', rules);
+check('isStablePublicExactUrl rejects query and sensitive paths', AceSites.isStablePublicExactUrl('https://cdn.example.net/pub/tone.mp4') && !AceSites.isStablePublicExactUrl('https://cdn.example.net/pub/tone.mp4?v=1') && !AceSites.isStablePublicExactUrl('https://cdn.example.net/private/tone.mp4') && !AceSites.isStablePublicExactUrl('https://cdn.example.net/token/tone.mp4'));
+check('normalizeCollectionPrefix rejects root /, wildcards, regex and sensitive paths', AceSites.normalizeCollectionPrefix('/pub-audio/') === '/pub-audio/' && AceSites.normalizeCollectionPrefix('/') === null && AceSites.normalizeCollectionPrefix('/pub/*') === null && AceSites.normalizeCollectionPrefix('/private/') === null && AceSites.normalizeCollectionPrefix('/a/../b/') === null);
+const sessRules = AceSites.cleanBridgeRules([
+  { page: 'https://example.com', cdn: 'https://cdn.example.net', url: 'https://cdn.example.net/a.mp4?v=1#top', persistence: 'session' },
+  { page: 'https://example.com', cdn: 'https://cdn.example.net', url: 'https://cdn.example.net/a.mp4?token=secret', persistence: 'session' },
+  { page: 'https://example.com', cdn: 'https://cdn.example.net', url: 'https://other.example.net/a.mp4', persistence: 'session' },
+  { page: 'https://example.com', cdn: 'http://127.0.0.1', url: 'http://127.0.0.1/a.mp4', persistence: 'session' },
+  { page: 'http://127.0.0.1', cdn: 'http://127.0.0.2', url: 'http://127.0.0.2/range/tone.mp4?m=1', persistence: 'session' },
+], undefined, 'session');
+check('cleanBridgeRules (session) enforces exact URL, strips hash, rejects token/mismatched/private', sessRules.length === 2 && sessRules[0].url === 'https://cdn.example.net/a.mp4?v=1' && sessRules[1].url === 'http://127.0.0.2/range/tone.mp4?m=1', sessRules);
+const locRules = AceSites.cleanBridgeRules([
+  { page: 'https://example.com', cdn: 'https://cdn.example.net', scope: 'exact', action: 'allow', persistence: 'local', url: 'https://cdn.example.net/pub/tone.mp4' },
+  { page: 'https://example.com', cdn: 'https://cdn.example.net', scope: 'exact', action: 'allow', persistence: 'local', url: 'https://cdn.example.net/pub/tone.mp4?q=1' },
+  { page: 'https://example.com', cdn: 'https://cdn.example.net', scope: 'collection', action: 'allow', persistence: 'local', pathPrefix: '/range/' },
+  { page: 'https://example.com', cdn: 'https://cdn.example.net', scope: 'exact', action: 'block', persistence: 'local', url: 'https://cdn.example.net/range/blocked.mp4' },
+], undefined, 'local');
+check('cleanBridgeRules (local) rejects query exact, allows collection prefix and block', locRules.length === 3 && locRules[1].pathPrefix === '/range/' && locRules[2].action === 'block', locRules);
+check('resolveBridgeRule respects block > allow and collection boundary', (() => {
+  const rAllow = AceSites.resolveBridgeRule(locRules, 'https://example.com', 'https://cdn.example.net/range/tone2.mp4');
+  const rBlock = AceSites.resolveBridgeRule(locRules, 'https://example.com', 'https://cdn.example.net/range/blocked.mp4');
+  const rOut = AceSites.resolveBridgeRule(locRules, 'https://example.com', 'https://cdn.example.net/other/tone2.mp4');
+  return rAllow && rAllow.action === 'allow' && rAllow.scope === 'collection' && rBlock && rBlock.action === 'block' && rOut === null;
+})());
 
 /* --- сборка: в Firefox-движке нет element-hook, манифест без <all_urls> --- */
 const dist = path.join(ROOT, 'dist', 'firefox');

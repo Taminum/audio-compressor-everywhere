@@ -70,7 +70,13 @@
     frameBtn: $('#frameBtn'),
     bridgeRow: $('#bridgeRow'),
     bridgeLabel: $('#bridgeLabel'),
+    bridgeBadge: $('#bridgeBadge'),
+    bridgeNote: $('#bridgeNote'),
     bridgeBtn: $('#bridgeBtn'),
+    bridgeAlwaysBtn: $('#bridgeAlwaysBtn'),
+    bridgeGrantBtn: $('#bridgeGrantBtn'),
+    bridgeBlockBtn: $('#bridgeBlockBtn'),
+    bridgeForgetBtn: $('#bridgeForgetBtn'),
     profRow: $('#profRow'),
     profLabel: $('#profLabel'),
     profBtn: $('#profBtn'),
@@ -424,31 +430,72 @@
   // самый «информативный» фрейм: с работающим компрессором; иначе с конфликтом;
   // иначе с отказом захвата; иначе с пробой; иначе какой есть
   let bridgeCandidate = null;
+  let bridgeMatchedRule = null;
 
   function formatResourceLabel(urlStr) {
     try {
       const u = new URL(urlStr);
       const s = u.host + u.pathname + u.search;
-      return s.length > 42 ? s.slice(0, 39) + '…' : s;
+      return s.length > 36 ? s.slice(0, 33) + '…' : s;
     } catch {
       return String(urlStr || '');
     }
   }
 
-  els.bridgeBtn.addEventListener('click', async () => {
+  let bridgePermissions = { hasAllUrls: false, hasWebReq: false, origins: [] };
+
+  async function refreshBridgeState() {
+    try {
+      const br = await api.runtime.sendMessage({ type: 'ac-bridge-state' });
+      if (br && Array.isArray(br.corsBridgeRules)) settings.corsBridgeRules = br.corsBridgeRules;
+      if (br && br.permissions) bridgePermissions = br.permissions;
+    } catch {}
+  }
+
+  function hasBridgePermsSync(pageOrigin, cdnOrigin) {
+    if (!bridgePermissions || !bridgePermissions.hasWebReq) return false;
+    if (bridgePermissions.hasAllUrls) return true;
+    const set = new Set(bridgePermissions.origins || []);
+    return set.has(AceSites.patternFor(pageOrigin)) && set.has(AceSites.patternFor(cdnOrigin));
+  }
+
+  function requestBridgePermsGesture(pageOrigin, cdnOrigin) {
+    if (hasBridgePermsSync(pageOrigin, cdnOrigin)) return Promise.resolve(true);
+    return api.permissions.request({
+      permissions: ['webRequest', 'webRequestBlocking'],
+      origins: [AceSites.patternFor(pageOrigin), AceSites.patternFor(cdnOrigin)],
+    });
+  }
+
+  async function applyBridgeAction(action, persistence) {
     const cand = bridgeCandidate;
     if (!origin || !cand || !cand.cdn || !cand.url) return;
-    els.bridgeBtn.disabled = true;
+    // ВАЖНО: permissions.request должен вызываться синхронно в клике ДО любого await!
+    const permPromise = action === 'allow' ? requestBridgePermsGesture(origin, cand.cdn) : null;
+    const btns = [els.bridgeBtn, els.bridgeAlwaysBtn, els.bridgeGrantBtn, els.bridgeBlockBtn, els.bridgeForgetBtn];
+    btns.forEach(b => { b.disabled = true; });
     try {
-      const granted = await api.permissions.request({
-        permissions: ['webRequest', 'webRequestBlocking'],
-        origins: [AceSites.patternFor(origin), AceSites.patternFor(cand.cdn)],
-      });
-      if (!granted) {
-        flash(acT('permDenied'));
-        return;
+      if (action === 'forget') {
+        const target = bridgeMatchedRule || { page: origin, cdn: cand.cdn, scope: 'exact', url: cand.url };
+        await consent('bridgeRemove', target);
+      } else {
+        if (permPromise) {
+          const granted = await permPromise;
+          if (!granted) {
+            flash(acT('permDenied'));
+            return;
+          }
+        }
+        await consent('bridgeAdd', {
+          page: origin,
+          cdn: cand.cdn,
+          scope: 'exact',
+          action,
+          persistence,
+          url: cand.url,
+        });
       }
-      await consent('bridgeAdd', { page: origin, cdn: cand.cdn, url: cand.url });
+      await refreshBridgeState();
       renderControls();
       if (tab && tab.id >= 0) {
         api.tabs.sendMessage(tab.id, { type: 'ac-cors-reload' }).catch(() => {});
@@ -456,9 +503,43 @@
     } catch (e) {
       flash(String((e && e.message) || e));
     } finally {
-      els.bridgeBtn.disabled = false;
+      btns.forEach(b => { b.disabled = false; });
+      renderStatus();
+    }
+  }
+
+  els.bridgeBtn.addEventListener('click', () => applyBridgeAction('allow', 'session'));
+  els.bridgeAlwaysBtn.addEventListener('click', () => applyBridgeAction('allow', 'local'));
+  els.bridgeGrantBtn.addEventListener('click', async () => {
+    const cand = bridgeCandidate;
+    const r = bridgeMatchedRule;
+    if (!origin || !cand || !r) return;
+    const permPromise = requestBridgePermsGesture(r.page, r.cdn);
+    els.bridgeGrantBtn.disabled = true;
+    try {
+      const granted = await permPromise;
+      if (!granted) {
+        flash(acT('permDenied'));
+        return;
+      }
+      await api.runtime.sendMessage({ type: 'ac-consent', op: 'bridgeAdd', payload: { ...r } }).catch(() => {});
+      await refreshBridgeState();
+      renderControls();
+      if (tab && tab.id >= 0) {
+        api.tabs.sendMessage(tab.id, { type: 'ac-cors-reload' }).catch(() => {});
+      }
+    } catch (e) {
+      flash(String((e && e.message) || e));
+    } finally {
+      els.bridgeGrantBtn.disabled = false;
     }
   });
+  els.bridgeBlockBtn.addEventListener('click', () => {
+    const cand = bridgeCandidate;
+    const pers = cand && AceSites.isStablePublicExactUrl(cand.url) ? 'local' : 'session';
+    applyBridgeAction('block', pers);
+  });
+  els.bridgeForgetBtn.addEventListener('click', () => applyBridgeAction('forget'));
 
   function bestFrame() {
     let best = null;
@@ -548,16 +629,49 @@
       allowedHere() &&
       settings.enabled &&
       st &&
-      st.reason === 'nosignal' &&
-      Array.isArray(st.noCorsResources) &&
-      st.noCorsResources.find(
-        c => c && c.url && !settings.corsBridgeRules.some(r => r.page === origin && r.url === c.url),
-      );
-    bridgeCandidate = cand || null;
+      ((st.reason === 'nosignal' && Array.isArray(st.noCorsResources) && st.noCorsResources[0]) ||
+        (Array.isArray(st.bridgedResources) && st.bridgedResources[0])) ||
+      null;
+    bridgeCandidate = cand && cand.url ? cand : null;
+    bridgeMatchedRule =
+      bridgeCandidate && origin
+        ? AceSites.resolveBridgeRule(settings.corsBridgeRules, origin, bridgeCandidate.url, settings.excludedSites)
+        : null;
     els.bridgeRow.hidden = !bridgeCandidate;
     if (bridgeCandidate) {
       els.bridgeLabel.textContent = acT('bridgeOffer', { h: formatResourceLabel(bridgeCandidate.url) });
       els.bridgeLabel.title = bridgeCandidate.url;
+      const stable = AceSites.isStablePublicExactUrl(bridgeCandidate.url);
+      const mr = bridgeMatchedRule;
+      const isBlocked = !!(mr && mr.action === 'block');
+      const isMissingPerms = !!(mr && mr.action === 'allow' && mr.hasPerms === false);
+      const isActiveAllow = !!(mr && mr.action === 'allow' && mr.hasPerms !== false);
+
+      els.bridgeBadge.hidden = !mr;
+      els.bridgeBadge.className = 'badge-pill' + (isBlocked ? ' bad' : isMissingPerms ? ' warn' : isActiveAllow ? ' ok' : '');
+      if (mr) {
+        els.bridgeBadge.textContent = isBlocked
+          ? acT('bridgeBadgeBlock')
+          : isMissingPerms
+            ? acT('bridgeBadgeNoPerm')
+            : mr.scope === 'collection'
+              ? acT('bridgeBadgeCol')
+              : mr.persistence === 'local'
+                ? acT('bridgeBadgeAlways')
+                : acT('bridgeBadgeOnce');
+      }
+
+      els.bridgeNote.hidden = stable && !isMissingPerms;
+      els.bridgeNote.textContent = isMissingPerms ? acT('bridgeNoteNoPerm') : !stable ? acT('bridgeNoteQuery') : '';
+
+      els.bridgeBtn.hidden = !!(mr && mr.action === 'allow' && mr.persistence === 'session' && !isMissingPerms);
+      els.bridgeAlwaysBtn.hidden = !!(mr && mr.action === 'allow' && mr.persistence === 'local');
+      els.bridgeAlwaysBtn.disabled = !stable;
+      if (!stable) els.bridgeAlwaysBtn.title = acT('bridgeNoteQuery');
+      else els.bridgeAlwaysBtn.title = acT('bridgeAlwaysTip');
+      els.bridgeGrantBtn.hidden = !isMissingPerms;
+      els.bridgeBlockBtn.hidden = isBlocked;
+      els.bridgeForgetBtn.hidden = !mr;
     }
     // обходить нечего: на странице ни один плеер не обрабатывается
     const noDsp =
@@ -825,9 +939,8 @@
 
   /* --- чужие изменения настроек: страница настроек рядом, синхронизация --- */
   api.storage.onChanged.addListener((ch, area) => {
-    if (area === 'session' && settings && ch.corsBridgeRules) {
-      settings.corsBridgeRules = AceSites.cleanBridgeRules(ch.corsBridgeRules.newValue, settings.excludedSites);
-      renderControls();
+    if ((area === 'session' && ch.corsSessionRules) || (area === 'local' && ch.corsPersistentRules)) {
+      if (settings) refreshBridgeState().then(renderControls);
       return;
     }
     if (area !== 'sync' || !settings) return;
@@ -859,6 +972,22 @@
       .catch(() => renderControls());
   });
 
+  if (api.permissions && api.permissions.onAdded) {
+    const syncPermsAndRules = () => {
+      if (!settings) return;
+      Promise.all([refreshBridgeState(), hasAllAccess(), origin ? hasAccess(origin) : Promise.resolve(false)])
+        .then(([, all, here]) => {
+          permAll = all;
+          permHere = here;
+          renderControls();
+          renderFrames();
+        })
+        .catch(() => {});
+    };
+    api.permissions.onAdded.addListener(syncPermsAndRules);
+    api.permissions.onRemoved.addListener(syncPermsAndRules);
+  }
+
   function startMeter() {
     setInterval(ping, 800);
     ping();
@@ -869,11 +998,8 @@
 
   async function init() {
     settings = await api.storage.sync.get(DEFAULTS);
-    try {
-      const br = await api.runtime.sendMessage({ type: 'ac-bridge-list' });
-      if (br && Array.isArray(br.corsBridgeRules)) settings.corsBridgeRules = br.corsBridgeRules;
-    } catch {}
     normalizeLocal(settings);
+    await refreshBridgeState();
     acSetLang(settings.lang);
     applyStaticI18n();
     applyTheme();

@@ -1,6 +1,9 @@
 /*
- * Audio Compressor Everywhere 2.1 — настройки: режимы, белый список, исключения, auto-CORS.
- * Все списки меняет background (единый писатель), он же запрашивает/отзывает host-доступ.
+ * Audio Compressor Everywhere 2.3 — единая компактная страница настроек (uBlock-style).
+ * Разделы: General, Audio, Presets, Allowed sites, Excluded sites, CORS rules,
+ * Diagnostics, Advanced, Backup & Restore.
+ * Постоянные CORS-правила хранятся в storage.local, временные — в storage.session;
+ * единственным писателем согласий и правил является background.js.
  */
 (() => {
   'use strict';
@@ -8,62 +11,136 @@
   const api = globalThis.browser || globalThis.chrome;
   const $ = s => document.querySelector(s);
 
+  const PRESETS = {
+    ffz: { threshold: -50, knee: 40, ratio: 12, attack: 0, release: 0.25 },
+    soft: { threshold: -35, knee: 30, ratio: 4, attack: 0.005, release: 0.3 },
+    hard: { threshold: -55, knee: 40, ratio: 16, attack: 0, release: 0.15 },
+  };
+  const RANGES = {
+    threshold: [-60, 0],
+    knee: [0, 40],
+    ratio: [1, 20],
+    attack: [0, 1],
+    release: [0.05, 1],
+    makeupGain: [0, 24],
+  };
+  const SYNC_DEFAULTS = {
+    enabled: true,
+    allowedSites: [],
+    mode: null,
+    lastMode: 'allowlist',
+    excludedSites: null,
+    autoCorsSites: [],
+    preset: 'ffz',
+    threshold: -50,
+    knee: 40,
+    ratio: 12,
+    attack: 0,
+    release: 0.25,
+    makeupGain: 0,
+    limiter: { enabled: false, ceiling: -1 },
+    profiles: {},
+    userPresets: {},
+    lang: 'auto',
+    theme: 'dark',
+  };
+
+  let state = null;
+  let activeNav = 'all';
+  let pendingImport = null;
+
+  const clamp = (v, mn, mx) => Math.min(mx, Math.max(mn, Number(v)));
+
+  function fmtParam(key, val) {
+    const uDb = acT('uDb');
+    const uMs = acT('uMs');
+    switch (key) {
+      case 'threshold': return `${Math.round(val)} ${uDb}`;
+      case 'knee': return `${Math.round(val)} ${uDb}`;
+      case 'ratio': return `${Number(val).toFixed(1)}:1`;
+      case 'attack': return `${Math.round(val * 1000)} ${uMs}`;
+      case 'release': return `${Math.round(val * 1000)} ${uMs}`;
+      case 'makeupGain': return `+${Math.round(val)} ${uDb}`;
+      case 'ceiling': return `${Number(val).toFixed(1)} ${uDb}`;
+      default: return String(val);
+    }
+  }
+
   async function load() {
-    const v = await api.storage.sync.get({
-      allowedSites: [],
-      mode: null,
-      lastMode: 'allowlist',
-      enabled: true,
-      excludedSites: null,
-      autoCorsSites: [],
-      lang: 'auto',
-      theme: 'dark',
-    });
+    const v = await api.storage.sync.get(SYNC_DEFAULTS);
     v.allowedSites = AceSites.clean(v.allowedSites);
     v.autoCorsSites = AceSites.clean(v.autoCorsSites);
     v.excludedSites =
       v.excludedSites === null || !Array.isArray(v.excludedSites)
         ? [...AceSites.DEFAULT_EXCLUSIONS]
         : AceSites.cleanHosts(v.excludedSites);
-    try {
-      const br = await api.runtime.sendMessage({ type: 'ac-bridge-list' });
-      v.corsBridgeRules = br && Array.isArray(br.corsBridgeRules)
-        ? AceSites.cleanBridgeRules(br.corsBridgeRules, v.excludedSites)
-        : [];
-    } catch {
-      v.corsBridgeRules = [];
-    }
+    v.profiles = v.profiles && typeof v.profiles === 'object' && !Array.isArray(v.profiles) ? v.profiles : {};
+    v.userPresets = v.userPresets && typeof v.userPresets === 'object' && !Array.isArray(v.userPresets) ? v.userPresets : {};
+    v.limiter = v.limiter && typeof v.limiter === 'object'
+      ? { enabled: v.limiter.enabled === true, ceiling: typeof v.limiter.ceiling === 'number' ? Math.min(-0.1, Math.max(-24, v.limiter.ceiling)) : -1 }
+      : { enabled: false, ceiling: -1 };
+    for (const [k, [mn, mx]] of Object.entries(RANGES)) v[k] = clamp(v[k] ?? SYNC_DEFAULTS[k], mn, mx);
+
     let mode =
       v.mode === 'allowlist' || v.mode === 'global' || v.mode === 'disabled'
         ? v.mode
-        : v.enabled === false
-          ? 'disabled'
-          : 'allowlist';
-    if (mode === 'global') {
-      const hasAll = await api.permissions.contains({ origins: ['*://*/*'] }).catch(() => false);
-      if (!hasAll) mode = 'allowlist';
+        : v.enabled === false ? 'disabled' : 'allowlist';
+
+    try {
+      const br = await api.runtime.sendMessage({ type: 'ac-bridge-state' });
+      v.corsBridgeRules = br && Array.isArray(br.corsBridgeRules) ? br.corsBridgeRules : [];
+      v.permissions = br && br.permissions ? br.permissions : { hasAllUrls: false, hasWebReq: false, origins: [] };
+    } catch {
+      v.corsBridgeRules = [];
+      v.permissions = { hasAllUrls: false, hasWebReq: false, origins: [] };
     }
+    if (mode === 'global' && !v.permissions.hasAllUrls) mode = 'allowlist';
     v.mode = mode;
+    v.lastMode = v.lastMode === 'global' ? 'global' : 'allowlist';
+    state = v;
     return v;
   }
 
   function applyTheme(theme) {
     let t = theme || 'dark';
-    if (t === 'system')
+    if (t === 'system') {
       t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    }
     document.body.dataset.theme = t;
   }
 
   function applyStaticI18n() {
+    document.title = acT('optTitle');
     for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = acT(el.dataset.i18n);
     for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
       el.placeholder = acT(el.dataset.i18nPlaceholder);
     }
+    for (const el of document.querySelectorAll('[data-i18n-title]')) {
+      el.title = acT(el.dataset.i18nTitle);
+    }
+    syncRuleEditorLabels();
+  }
+
+  function setNav(id) {
+    activeNav = id || 'all';
+    for (const b of document.querySelectorAll('#optNav .nav-btn')) {
+      b.classList.toggle('active', b.dataset.nav === activeNav);
+    }
+    for (const sec of document.querySelectorAll('.opt-sec')) {
+      sec.hidden = activeNav !== 'all' && sec.dataset.sec !== activeNav;
+    }
+    if (activeNav === 'diag') refreshDiagnostics();
   }
 
   function showErr(sel, msg) {
     const el = $(sel);
-    el.textContent = msg;
+    el.textContent = msg || '';
+    el.hidden = !msg;
+  }
+
+  function showOk(sel, msg) {
+    const el = $(sel);
+    el.textContent = msg || '';
     el.hidden = !msg;
   }
 
@@ -73,14 +150,35 @@
     return r;
   }
 
-  function renderOriginRows(containerSel, emptySel, origins, onRemove) {
+  function hasCachedPerms(req) {
+    if (!state || !state.permissions) return false;
+    const p = state.permissions;
+    if (Array.isArray(req.permissions) && req.permissions.some(x => (x === 'webRequest' || x === 'webRequestBlocking') && !p.hasWebReq)) {
+      return false;
+    }
+    if (Array.isArray(req.origins)) {
+      if (p.hasAllUrls) return true;
+      const set = new Set(p.origins || []);
+      if (req.origins.some(o => !set.has(o))) return false;
+    }
+    return true;
+  }
+
+  function ensurePerms(req) {
+    if (hasCachedPerms(req)) return Promise.resolve(true);
+    return api.permissions.request(req);
+  }
+
+  /* --- Рендер списков --- */
+
+  function renderOriginRows(containerSel, emptySel, origins, filterText, onRemove) {
+    const q = String(filterText || '').trim().toLowerCase();
     const list = $(containerSel);
     list.textContent = '';
-    for (const o of origins) {
+    const filtered = q ? origins.filter(o => o.toLowerCase().includes(q)) : origins;
+    for (const o of filtered) {
       let scheme = '';
-      try {
-        scheme = new URL(o).protocol.replace(':', '');
-      } catch {}
+      try { scheme = new URL(o).protocol.replace(':', ''); } catch {}
       const host = AceSites.hostOf(o);
       const row = document.createElement('div');
       row.className = 'site';
@@ -91,6 +189,7 @@
       sc.textContent = scheme;
       label.append(sc, host);
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = 'mini';
       btn.textContent = acT('optRemove');
       btn.addEventListener('click', () => onRemove(o));
@@ -100,16 +199,19 @@
     $(emptySel).hidden = origins.length > 0;
   }
 
-  function renderExclRows(hosts) {
+  function renderExclRows(hosts, filterText) {
+    const q = String(filterText || '').trim().toLowerCase();
     const list = $('#exclList');
     list.textContent = '';
-    for (const h of hosts) {
+    const filtered = q ? hosts.filter(h => h.toLowerCase().includes(q)) : hosts;
+    for (const h of filtered) {
       const row = document.createElement('div');
       row.className = 'site';
       const label = document.createElement('span');
       label.className = 'host';
       label.textContent = h;
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = 'mini';
       btn.textContent = acT('optRemove');
       btn.addEventListener('click', () => removeExcl(h));
@@ -119,33 +221,211 @@
     $('#exclEmpty').hidden = hosts.length > 0;
   }
 
-  function formatResource(urlStr) {
+  function formatRuleTarget(r) {
+    if (r.scope === 'collection') return `${AceSites.hostOf(r.cdn)}${r.pathPrefix}*`;
     try {
-      const u = new URL(urlStr);
+      const u = new URL(r.url);
       return u.host + u.pathname + u.search;
     } catch {
-      return String(urlStr || '');
+      return String(r.url || '');
     }
   }
 
   function renderBridgeRows(rules) {
     const list = $('#bridgeList');
     list.textContent = '';
+    const missing = rules.filter(r => r.action === 'allow' && r.hasPerms === false);
+    $('#grantAllRow').hidden = missing.length === 0;
+
     for (const r of rules) {
       const row = document.createElement('div');
       row.className = 'site';
+
       const label = document.createElement('span');
       label.className = 'host';
-      label.textContent = `${AceSites.hostOf(r.page)} → ${formatResource(r.url)}`;
-      label.title = r.url;
-      const btn = document.createElement('button');
-      btn.className = 'mini';
-      btn.textContent = acT('optRemove');
-      btn.addEventListener('click', () => removeBridge(r));
-      row.append(label, btn);
+      label.textContent = `${AceSites.hostOf(r.page)} → ${formatRuleTarget(r)}`;
+      label.title = r.url || `${r.cdn}${r.pathPrefix}`;
+
+      const kindPill = document.createElement('span');
+      kindPill.className = 'pill';
+      kindPill.textContent = r.scope === 'collection'
+        ? acT('bridgeBadgeCol')
+        : r.persistence === 'local'
+          ? acT('bridgeBadgeAlways')
+          : acT('bridgeBadgeOnce');
+
+      const stPill = document.createElement('span');
+      if (r.action === 'block') {
+        stPill.className = 'pill bad';
+        stPill.textContent = acT('bridgeBadgeBlock');
+      } else if (r.hasPerms === false) {
+        stPill.className = 'pill warn';
+        stPill.textContent = acT('bridgeBadgeNoPerm');
+      } else {
+        stPill.className = 'pill ok';
+        stPill.textContent = acT('optRuleActAllow');
+      }
+
+      row.append(label, kindPill, stPill);
+
+      if (r.action === 'allow' && r.hasPerms === false) {
+        const gBtn = document.createElement('button');
+        gBtn.type = 'button';
+        gBtn.className = 'pill warn';
+        gBtn.style.cursor = 'pointer';
+        gBtn.textContent = acT('bridgeGrantBtn');
+        gBtn.addEventListener('click', () => grantRulePerms([r]));
+        row.appendChild(gBtn);
+      }
+
+      const canFlipToAllow = r.action === 'block' && (r.scope === 'collection' || r.persistence === 'session' || AceSites.isStablePublicExactUrl(r.url));
+      if (r.action === 'allow' || canFlipToAllow) {
+        const swBtn = document.createElement('button');
+        swBtn.type = 'button';
+        swBtn.className = 'pill';
+        swBtn.style.cursor = 'pointer';
+        const nextAct = r.action === 'block' ? 'allow' : 'block';
+        swBtn.textContent = nextAct === 'block' ? acT('optRuleSwitchBlock') : acT('optRuleSwitchAllow');
+        swBtn.addEventListener('click', () => switchRuleAction(r, nextAct));
+        row.appendChild(swBtn);
+      }
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'mini';
+      delBtn.textContent = acT('optRemove');
+      delBtn.addEventListener('click', () => removeBridge(r));
+      row.appendChild(delBtn);
+
       list.appendChild(row);
     }
     $('#bridgeEmpty').hidden = rules.length > 0;
+  }
+
+  function renderAudioAndPresets(v) {
+    for (const k of Object.keys(RANGES)) {
+      const inp = $(`#opt-${k}`);
+      const out = $(`#opt-o-${k}`);
+      if (inp && out) {
+        inp.value = String(v[k]);
+        out.value = fmtParam(k, v[k]);
+      }
+    }
+    $('#optLimSw').checked = !!(v.limiter && v.limiter.enabled);
+    const ceil = v.limiter ? v.limiter.ceiling : -1;
+    $('#opt-ceiling').value = String(ceil);
+    $('#opt-o-ceiling').value = fmtParam('ceiling', ceil);
+    $('#optLimCeilRow').classList.toggle('disabled', !$('#optLimSw').checked);
+
+    const sel = $('#optPresetSel');
+    sel.textContent = '';
+    const builtins = [
+      ['ffz', acT('presetStandard')],
+      ['soft', acT('presetSoft')],
+      ['hard', acT('presetFirm')],
+      ['custom', acT('presetCustom')],
+    ];
+    for (const [val, text] of builtins) {
+      const o = document.createElement('option');
+      o.value = val;
+      o.textContent = text;
+      sel.appendChild(o);
+    }
+    const uNames = Object.keys(v.userPresets || {}).sort();
+    if (uNames.length) {
+      const grp = document.createElement('optgroup');
+      grp.label = acT('presetGroupMine');
+      for (const n of uNames) {
+        const o = document.createElement('option');
+        o.value = `user:${n}`;
+        o.textContent = n;
+        grp.appendChild(o);
+      }
+      sel.appendChild(grp);
+    }
+    sel.value = [...sel.options].some(o => o.value === v.preset) ? v.preset : 'custom';
+
+    const upList = $('#userPresetList');
+    upList.textContent = '';
+    for (const n of uNames) {
+      const row = document.createElement('div');
+      row.className = 'site';
+      const lbl = document.createElement('span');
+      lbl.className = 'host';
+      lbl.textContent = n;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mini';
+      btn.textContent = acT('optRemove');
+      btn.addEventListener('click', async () => {
+        const next = { ...(state.userPresets || {}) };
+        delete next[n];
+        const nextPreset = state.preset === `user:${n}` ? 'custom' : state.preset;
+        await api.storage.sync.set({ userPresets: next, preset: nextPreset });
+        render();
+      });
+      row.append(lbl, btn);
+      upList.appendChild(row);
+    }
+
+    const profList = $('#profileList');
+    profList.textContent = '';
+    for (const host of Object.keys(v.profiles || {}).sort()) {
+      const row = document.createElement('div');
+      row.className = 'site';
+      const lbl = document.createElement('span');
+      lbl.className = 'host';
+      const p = v.profiles[host] || {};
+      lbl.textContent = `${host} (${p.threshold ?? v.threshold} dB, ${p.ratio ?? v.ratio}:1)`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mini';
+      btn.textContent = acT('optRemove');
+      btn.addEventListener('click', async () => {
+        const next = { ...(state.profiles || {}) };
+        delete next[host];
+        await api.storage.sync.set({ profiles: next });
+        render();
+      });
+      row.append(lbl, btn);
+      profList.appendChild(row);
+    }
+  }
+
+  async function refreshDiagnostics() {
+    const pre = $('#diagPre');
+    if (!pre) return;
+    const v = state || (await load());
+    let tabs = [];
+    try { tabs = await api.tabs.query({}); } catch {}
+    const tabLines = [];
+    for (const t of tabs.slice(0, 20)) {
+      if (t.id == null || t.id < 0) continue;
+      let u = t.url || '';
+      try {
+        const f = await api.webNavigation.getFrame({ tabId: t.id, frameId: 0 });
+        if (f && f.url) u = f.url;
+      } catch {}
+      const o = AceSites.originOf(u);
+      if (!o) continue;
+      let ping = null;
+      try { ping = await api.tabs.sendMessage(t.id, { type: 'ac-ping' }); } catch {}
+      const st = ping && ping.ok
+        ? `engine=${ping.engine ? 'up' : 'no'}, armed=${!!ping.armed}, excluded=${!!ping.excluded}, reason=${ping.reason || '-'}`
+        : 'not-injected';
+      tabLines.push(`  [${t.id}] ${AceSites.hostOf(o)} — ${st}`);
+    }
+    const perm = v.permissions || { hasAllUrls: false, hasWebReq: false, origins: [] };
+    const lines = [
+      `Version: ${api.runtime.getManifest().version}`,
+      `Mode: ${v.mode} (last: ${v.lastMode}, enabled: ${v.enabled})`,
+      `Firefox permissions: allUrls=${!!perm.hasAllUrls}, webRequestBlocking=${!!perm.hasWebReq}, origins=${(perm.origins || []).length}`,
+      `Rules: local=${v.corsBridgeRules.filter(r => r.persistence === 'local').length}, session=${v.corsBridgeRules.filter(r => r.persistence === 'session').length}, missingPerms=${v.corsBridgeRules.filter(r => r.action === 'allow' && r.hasPerms === false).length}`,
+      `Lists: allowed=${v.allowedSites.length}, excluded=${v.excludedSites.length}, autoCors=${v.autoCorsSites.length}, profiles=${Object.keys(v.profiles).length}`,
+      `Tabs:`,
+      ...(tabLines.length ? tabLines : ['  (no http/https tabs)']),
+    ];
+    pre.textContent = lines.join('\n');
   }
 
   async function render() {
@@ -153,44 +433,82 @@
     for (const btn of document.querySelectorAll('#modeGroup .mode-btn')) {
       btn.classList.toggle('active', btn.dataset.mode === v.mode);
     }
-    renderOriginRows('#siteList', '#siteEmpty', v.allowedSites, removeSite);
-    renderExclRows(v.excludedSites);
-    renderOriginRows('#autoCorsList', '#autoCorsEmpty', v.autoCorsSites, removeAutoCors);
+    $('#optLangSel').value = v.lang || 'auto';
+    $('#optThemeSel').value = v.theme || 'dark';
+    renderAudioAndPresets(v);
+    renderOriginRows('#siteList', '#siteEmpty', v.allowedSites, $('#siteSearch').value, removeSite);
+    renderExclRows(v.excludedSites, $('#exclSearch').value);
+    renderOriginRows('#autoCorsList', '#autoCorsEmpty', v.autoCorsSites, '', removeAutoCors);
     renderBridgeRows(v.corsBridgeRules);
     applyTheme(v.theme);
+    refreshDiagnostics();
   }
+
+  /* --- Обработчики General / Audio / Presets / Lists --- */
 
   async function removeSite(origin) {
-    try {
-      await sendConsent('remove', origin);
-    } catch (e) {
-      showErr('#addError', String((e && e.message) || e));
-    }
+    try { await sendConsent('remove', origin); } catch (e) { showErr('#addError', String(e.message || e)); }
     render();
   }
-
   async function removeExcl(host) {
-    try {
-      await sendConsent('excludeRemove', host);
-    } catch (e) {
-      showErr('#exclError', String((e && e.message) || e));
-    }
+    try { await sendConsent('excludeRemove', host); } catch (e) { showErr('#exclError', String(e.message || e)); }
     render();
   }
-
   async function removeAutoCors(origin) {
-    try {
-      await sendConsent('autoCors', { origin, enabled: false });
-    } catch {}
+    try { await sendConsent('autoCors', { origin, enabled: false }); } catch {}
     render();
   }
-
   async function removeBridge(rule) {
     try {
       await sendConsent('bridgeRemove', rule);
-    } catch {}
+      $('#bridgeNotice').hidden = false;
+    } catch (e) {
+      showErr('#ruleError', String(e.message || e));
+    }
     render();
   }
+
+  async function grantRulePerms(rules) {
+    showErr('#ruleError', '');
+    const origins = [...new Set(rules.flatMap(r => [AceSites.patternFor(r.page), AceSites.patternFor(r.cdn)]))];
+    if (!origins.length) return;
+    try {
+      const granted = await ensurePerms({ permissions: ['webRequest', 'webRequestBlocking'], origins });
+      if (!granted) {
+        showErr('#ruleError', acT('permDenied'));
+        return;
+      }
+      if (rules[0]) await sendConsent('bridgeAdd', { ...rules[0] });
+    } catch (e) {
+      showErr('#ruleError', String(e.message || e));
+    }
+    render();
+  }
+
+  async function switchRuleAction(rule, nextAction) {
+    showErr('#ruleError', '');
+    try {
+      if (nextAction === 'allow') {
+        const granted = await ensurePerms({
+          permissions: ['webRequest', 'webRequestBlocking'],
+          origins: [AceSites.patternFor(rule.page), AceSites.patternFor(rule.cdn)],
+        });
+        if (!granted) {
+          showErr('#ruleError', acT('permDenied'));
+          return;
+        }
+      }
+      await sendConsent('bridgeAdd', { ...rule, action: nextAction });
+    } catch (e) {
+      showErr('#ruleError', String(e.message || e));
+    }
+    render();
+  }
+
+  $('#optNav').addEventListener('click', e => {
+    const b = e.target.closest('.nav-btn');
+    if (b) setNav(b.dataset.nav);
+  });
 
   $('#modeGroup').addEventListener('click', async e => {
     const btn = e.target.closest('.mode-btn');
@@ -198,24 +516,90 @@
     const target = btn.dataset.mode;
     showErr('#modeError', '');
     if (target === 'global') {
-      let granted = false;
       try {
-        granted = await api.permissions.request({ origins: ['*://*/*'] });
+        const granted = await ensurePerms({ origins: ['*://*/*'] });
+        if (!granted) {
+          showErr('#modeError', acT('modeAllUrlsDenied'));
+          return;
+        }
       } catch (ex) {
-        showErr('#modeError', String((ex && ex.message) || ex));
-        return;
-      }
-      if (!granted) {
-        showErr('#modeError', acT('modeAllUrlsDenied'));
+        showErr('#modeError', String(ex.message || ex));
         return;
       }
     }
-    try {
-      await sendConsent('setMode', target);
-    } catch (ex) {
-      showErr('#modeError', String((ex && ex.message) || ex));
+    try { await sendConsent('setMode', target); } catch (ex) { showErr('#modeError', String(ex.message || ex)); }
+    render();
+  });
+
+  $('#optLangSel').addEventListener('change', async () => {
+    const lang = $('#optLangSel').value;
+    await api.storage.sync.set({ lang });
+    acSetLang(lang);
+    applyStaticI18n();
+    render();
+  });
+
+  $('#optThemeSel').addEventListener('change', async () => {
+    const theme = $('#optThemeSel').value;
+    await api.storage.sync.set({ theme });
+    applyTheme(theme);
+  });
+
+  for (const k of Object.keys(RANGES)) {
+    $(`#opt-${k}`).addEventListener('input', () => {
+      const val = Number($(`#opt-${k}`).value);
+      $(`#opt-o-${k}`).value = fmtParam(k, val);
+    });
+    $(`#opt-${k}`).addEventListener('change', async () => {
+      const val = clamp($(`#opt-${k}`).value, RANGES[k][0], RANGES[k][1]);
+      await api.storage.sync.set({ [k]: val, preset: 'custom' });
+      render();
+    });
+  }
+
+  $('#optLimSw').addEventListener('change', async () => {
+    const nextLim = { ...(state.limiter || { ceiling: -1 }), enabled: $('#optLimSw').checked };
+    await api.storage.sync.set({ limiter: nextLim });
+    render();
+  });
+  $('#opt-ceiling').addEventListener('input', () => {
+    $('#opt-o-ceiling').value = fmtParam('ceiling', Number($('#opt-ceiling').value));
+  });
+  $('#opt-ceiling').addEventListener('change', async () => {
+    const ceiling = clamp($('#opt-ceiling').value, -24, -0.1);
+    const nextLim = { ...(state.limiter || { enabled: false }), ceiling };
+    await api.storage.sync.set({ limiter: nextLim });
+    render();
+  });
+
+  $('#optPresetSel').addEventListener('change', async () => {
+    const val = $('#optPresetSel').value;
+    if (PRESETS[val]) {
+      await api.storage.sync.set({ preset: val, ...PRESETS[val] });
+    } else if (val.startsWith('user:')) {
+      const p = state.userPresets && state.userPresets[val.slice(5)];
+      if (p) await api.storage.sync.set({ preset: val, ...p });
     }
     render();
+  });
+
+  $('#upForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const name = $('#upNameInput').value.trim();
+    if (!name) return;
+    const p = {};
+    for (const k of Object.keys(RANGES)) p[k] = state[k];
+    const next = { ...(state.userPresets || {}), [name]: p };
+    await api.storage.sync.set({ userPresets: next, preset: `user:${name}` });
+    $('#upNameInput').value = '';
+    render();
+  });
+
+  $('#siteSearch').addEventListener('input', () => {
+    if (state) renderOriginRows('#siteList', '#siteEmpty', state.allowedSites, $('#siteSearch').value, removeSite);
+  });
+  $('#exclSearch').addEventListener('input', () => {
+    if (state) renderExclRows(state.excludedSites, $('#exclSearch').value);
   });
 
   $('#addInput').addEventListener('keydown', e => {
@@ -224,7 +608,6 @@
       $('#addForm').requestSubmit();
     }
   });
-
   $('#addForm').addEventListener('submit', async e => {
     e.preventDefault();
     const input = $('#addInput');
@@ -234,24 +617,17 @@
       showErr('#addError', acT('optBadOrigin', { list: (invalid.length ? invalid : [input.value.trim()]).join(', ') }));
       return;
     }
-    let granted = false;
     try {
-      granted = await api.permissions.request({ origins: origins.map(AceSites.patternFor) });
-    } catch (ex) {
-      showErr('#addError', String((ex && ex.message) || ex));
-      return;
-    }
-    if (!granted) {
-      showErr('#addError', acT('permDenied'));
-      return;
-    }
-    try {
+      const granted = await ensurePerms({ origins: origins.map(AceSites.patternFor) });
+      if (!granted) {
+        showErr('#addError', acT('permDenied'));
+        return;
+      }
       await sendConsent(origins.length > 1 ? 'addBatch' : 'add', origins.length > 1 ? origins : origins[0]);
+      input.value = '';
     } catch (ex) {
-      showErr('#addError', String((ex && ex.message) || ex));
-      return;
+      showErr('#addError', String(ex.message || ex));
     }
-    input.value = '';
     render();
   });
 
@@ -259,19 +635,13 @@
     e.preventDefault();
     const input = $('#exclInput');
     showErr('#exclError', '');
-    const tokens = String(input.value || '')
-      .split(/[\r\n,;\s]+/)
-      .map(s => s.trim())
-      .filter(Boolean);
+    const tokens = String(input.value || '').split(/[\r\n,;\s]+/).map(s => s.trim()).filter(Boolean);
     const hosts = [];
     const bad = [];
     for (const t of tokens) {
       const h = AceSites.hostEntry(t);
-      if (h) {
-        if (!hosts.includes(h)) hosts.push(h);
-      } else {
-        bad.push(t);
-      }
+      if (h) { if (!hosts.includes(h)) hosts.push(h); }
+      else bad.push(t);
     }
     if (!hosts.length || bad.length) {
       showErr('#exclError', acT('optExclBad', { list: (bad.length ? bad : [input.value.trim()]).join(', ') }));
@@ -279,54 +649,336 @@
     }
     try {
       await sendConsent('excludeAdd', hosts);
+      input.value = '';
     } catch (ex) {
-      showErr('#exclError', String((ex && ex.message) || ex));
-      return;
+      showErr('#exclError', String(ex.message || ex));
     }
-    input.value = '';
     render();
   });
 
   $('#exclResetBtn').addEventListener('click', async () => {
     showErr('#exclError', '');
+    try { await sendConsent('excludeReset', null); } catch (ex) { showErr('#exclError', String(ex.message || ex)); }
+    render();
+  });
+
+  /* --- CORS rules editor --- */
+
+  function syncRuleEditorLabels() {
+    const scope = $('#ruleScopeSel').value;
+    $('#ruleTargetIn').placeholder = scope === 'collection' ? acT('optRuleTargetColPh') : acT('optRuleTargetUrlPh');
+    if (scope === 'collection') $('#rulePersSel').value = 'local';
+    $('#rulePersSel').disabled = scope === 'collection';
+  }
+  $('#ruleScopeSel').addEventListener('change', syncRuleEditorLabels);
+
+  $('#grantAllBtn').addEventListener('click', () => {
+    if (!state) return;
+    const missing = state.corsBridgeRules.filter(r => r.action === 'allow' && r.hasPerms === false);
+    if (missing.length) grantRulePerms(missing);
+  });
+
+  $('#ruleEditorForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    showErr('#ruleError', '');
+    const page = AceSites.originOf($('#rulePageIn').value.trim()) || AceSites.fromUserInput($('#rulePageIn').value.trim());
+    const cdn = AceSites.originOf($('#ruleCdnIn').value.trim()) || AceSites.fromUserInput($('#ruleCdnIn').value.trim());
+    const scope = $('#ruleScopeSel').value;
+    const action = $('#ruleActionSel').value;
+    const persistence = scope === 'collection' ? 'local' : $('#rulePersSel').value;
+    const rawTarget = $('#ruleTargetIn').value.trim();
+
+    const candidate = {
+      page,
+      cdn,
+      scope,
+      action,
+      persistence,
+      url: scope === 'exact' ? rawTarget : undefined,
+      pathPrefix: scope === 'collection' ? rawTarget : undefined,
+    };
+    const norm = AceSites.normalizeBridgeRule(candidate, state.excludedSites, persistence);
+    if (!norm) {
+      showErr('#ruleError', acT('optRuleRiskNote'));
+      return;
+    }
     try {
-      await sendConsent('excludeReset', null);
+      if (norm.action === 'allow') {
+        const granted = await ensurePerms({
+          permissions: ['webRequest', 'webRequestBlocking'],
+          origins: [AceSites.patternFor(norm.page), AceSites.patternFor(norm.cdn)],
+        });
+        if (!granted) {
+          showErr('#ruleError', acT('permDenied'));
+          return;
+        }
+      }
+      await sendConsent('bridgeAdd', norm);
+      $('#ruleTargetIn').value = '';
     } catch (ex) {
-      showErr('#exclError', String((ex && ex.message) || ex));
+      showErr('#ruleError', String(ex.message || ex));
+      return;
     }
     render();
   });
 
+  /* --- Diagnostics --- */
+
+  $('#diagRefreshBtn').addEventListener('click', refreshDiagnostics);
+  $('#diagCopyBtn').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('#diagPre').textContent || '');
+      const b = $('#diagCopyBtn');
+      b.textContent = acT('diagCopied');
+      setTimeout(() => { b.textContent = acT('diagCopy'); }, 1500);
+    } catch {}
+  });
+
+  /* --- Backup & Restore / Export & Import rules / Reset --- */
+
+  function downloadJson(filename, data) {
+    const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function buildSafeBackup(v, rulesOnly) {
+    const safeRules = AceSites.cleanBridgeRules(
+      (v.corsBridgeRules || []).filter(r => r.persistence === 'local'),
+      v.excludedSites,
+      'local',
+    );
+    if (rulesOnly) {
+      return {
+        schemaVersion: 3,
+        kind: 'rules',
+        exportedAt: new Date().toISOString(),
+        corsPersistentRules: safeRules,
+      };
+    }
+    const base = {
+      schemaVersion: 3,
+      kind: 'backup',
+      exportedAt: new Date().toISOString(),
+      mode: v.mode,
+      lastMode: v.lastMode,
+      enabled: v.mode !== 'disabled',
+      lang: v.lang,
+      theme: v.theme,
+      preset: v.preset,
+      threshold: v.threshold,
+      knee: v.knee,
+      ratio: v.ratio,
+      attack: v.attack,
+      release: v.release,
+      makeupGain: v.makeupGain,
+      limiter: v.limiter,
+      profiles: v.profiles,
+      userPresets: v.userPresets,
+      allowedSites: v.allowedSites,
+      excludedSites: v.excludedSites,
+      autoCorsSites: v.autoCorsSites,
+      corsPersistentRules: safeRules,
+    };
+    return base;
+  }
+
+  function parseImportJson(text, expectRulesOnly) {
+    let raw;
+    try { raw = JSON.parse(String(text || '')); } catch { return { error: acT('ieBadFormat') }; }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: acT('ieBadFormat') };
+    const sv = raw.schemaVersion;
+    if (sv !== 2 && sv !== 3) return { error: acT('ieBadFormat') };
+
+    const isRulesFile = raw.kind === 'rules' || (expectRulesOnly && Array.isArray(raw.corsPersistentRules) && raw.threshold === undefined);
+    const excl = Array.isArray(raw.excludedSites)
+      ? AceSites.cleanHosts(raw.excludedSites)
+      : [...AceSites.DEFAULT_EXCLUSIONS];
+    const incomingRawRules = Array.isArray(raw.corsPersistentRules) ? raw.corsPersistentRules : [];
+    const safeRules = AceSites.cleanBridgeRules(incomingRawRules, excl, 'local');
+    const rejectedRules = incomingRawRules.length - safeRules.length;
+
+    if (isRulesFile) {
+      return {
+        kind: 'rules',
+        rules: safeRules,
+        rejectedRules,
+        summary: acT('ieRulesCount', { c: safeRules.length, bad: rejectedRules }),
+      };
+    }
+
+    if (expectRulesOnly) return { error: acT('ieBadFormat') };
+    const safeMode = raw.mode === 'global' || raw.mode === 'disabled' ? raw.mode : 'allowlist';
+    const settings = {
+      mode: safeMode,
+      lastMode: raw.lastMode === 'global' ? 'global' : 'allowlist',
+      enabled: safeMode !== 'disabled',
+      lang: raw.lang === 'ru' || raw.lang === 'en' ? raw.lang : 'auto',
+      theme: raw.theme === 'light' || raw.theme === 'system' ? raw.theme : 'dark',
+      preset: typeof raw.preset === 'string' ? raw.preset : 'ffz',
+      limiter: raw.limiter && typeof raw.limiter === 'object'
+        ? { enabled: raw.limiter.enabled === true, ceiling: clamp(raw.limiter.ceiling ?? -1, -24, -0.1) }
+        : { enabled: false, ceiling: -1 },
+      profiles: raw.profiles && typeof raw.profiles === 'object' && !Array.isArray(raw.profiles) ? raw.profiles : {},
+      userPresets: raw.userPresets && typeof raw.userPresets === 'object' && !Array.isArray(raw.userPresets) ? raw.userPresets : {},
+      allowedSites: AceSites.clean(raw.allowedSites),
+      excludedSites: excl,
+      autoCorsSites: AceSites.clean(raw.autoCorsSites),
+    };
+    for (const [k, [mn, mx]] of Object.entries(RANGES)) {
+      settings[k] = clamp(raw[k] ?? SYNC_DEFAULTS[k], mn, mx);
+    }
+    const counts = acT('ieCounts', {
+      p: Object.keys(settings.profiles).length,
+      u: Object.keys(settings.userPresets).length,
+    });
+    const rSum = acT('ieRulesCount', { c: safeRules.length, bad: rejectedRules });
+    return {
+      kind: 'backup',
+      settings,
+      rules: safeRules,
+      rejectedRules,
+      summary: `${settings.mode} · ${settings.preset} · ${counts} · ${rSum}`,
+    };
+  }
+
+  function showImportPreview(parsed) {
+    pendingImport = parsed;
+    showErr('#backupError', '');
+    showOk('#backupOk', '');
+    $('#importPreviewText').textContent = parsed.summary;
+    const hasAllowRules = (parsed.rules || []).some(r => r.action === 'allow');
+    $('#importConfirmCorsRow').hidden = !hasAllowRules;
+    $('#importConfirmCorsChk').checked = false;
+    $('#importPreviewBox').hidden = false;
+  }
+
+  async function applyPendingImport(mode) {
+    if (!pendingImport) return;
+    const allowCorsConfirmed = $('#importConfirmCorsChk').checked === true;
+    const rulesToApply = (pendingImport.rules || []).filter(r => r.action === 'block' || allowCorsConfirmed);
+
+    if (pendingImport.kind === 'backup') {
+      const inc = pendingImport.settings;
+      if (mode === 'replace') {
+        const hasAll = await api.permissions.contains({ origins: ['*://*/*'] }).catch(() => false);
+        const effMode = inc.mode === 'global' && !hasAll ? 'allowlist' : inc.mode;
+        await api.storage.sync.set({ ...inc, mode: effMode, enabled: effMode !== 'disabled', ace2: true });
+      } else {
+        await api.storage.sync.set({
+          allowedSites: AceSites.clean([...state.allowedSites, ...inc.allowedSites]),
+          excludedSites: AceSites.cleanHosts([...state.excludedSites, ...inc.excludedSites]),
+          autoCorsSites: AceSites.clean([...state.autoCorsSites, ...inc.autoCorsSites]),
+          profiles: { ...state.profiles, ...inc.profiles },
+          userPresets: { ...state.userPresets, ...inc.userPresets },
+        });
+      }
+    }
+
+    await sendConsent('bridgeImport', { mode, rules: rulesToApply });
+    pendingImport = null;
+    $('#importPreviewBox').hidden = true;
+    showOk('#backupOk', acT('ieDone', { mode }));
+    await render();
+  }
+
+  $('#backupBtn').addEventListener('click', () => {
+    if (!state) return;
+    downloadJson('ace-backup.json', buildSafeBackup(state, false));
+  });
+  $('#exportRulesBtn').addEventListener('click', () => {
+    if (!state) return;
+    downloadJson('ace-cors-rules.json', buildSafeBackup(state, true));
+  });
+  $('#restoreBtn').addEventListener('click', () => {
+    $('#restoreFileIn').value = '';
+    $('#restoreFileIn').click();
+  });
+  $('#importRulesBtn').addEventListener('click', () => {
+    $('#importRulesFileIn').value = '';
+    $('#importRulesFileIn').click();
+  });
+
+  async function handleFileSelect(input, expectRulesOnly) {
+    const f = input.files && input.files[0];
+    if (!f) return;
+    const text = await f.text();
+    const parsed = parseImportJson(text, expectRulesOnly);
+    if (parsed.error) {
+      pendingImport = null;
+      $('#importPreviewBox').hidden = true;
+      showOk('#backupOk', '');
+      showErr('#backupError', parsed.error);
+      return;
+    }
+    showImportPreview(parsed);
+  }
+
+  $('#restoreFileIn').addEventListener('change', () => handleFileSelect($('#restoreFileIn'), false));
+  $('#importRulesFileIn').addEventListener('change', () => handleFileSelect($('#importRulesFileIn'), true));
+  $('#importMergeBtn').addEventListener('click', () => applyPendingImport('merge').catch(e => showErr('#backupError', String(e.message || e))));
+  $('#importReplaceBtn').addEventListener('click', () => applyPendingImport('replace').catch(e => showErr('#backupError', String(e.message || e))));
+  $('#importCancelBtn').addEventListener('click', () => {
+    pendingImport = null;
+    $('#importPreviewBox').hidden = true;
+  });
+
+  $('#resetBtn').addEventListener('click', () => {
+    $('#resetConfirmBox').hidden = false;
+    showErr('#backupError', '');
+    showOk('#backupOk', '');
+  });
+  $('#resetCancelBtn').addEventListener('click', () => { $('#resetConfirmBox').hidden = true; });
+  $('#resetConfirmBtn').addEventListener('click', async () => {
+    $('#resetConfirmBox').hidden = true;
+    try {
+      await sendConsent('resetAll', null);
+      showOk('#backupOk', acT('ieDone', { mode: 'reset' }));
+    } catch (e) {
+      showErr('#backupError', String(e.message || e));
+    }
+    await render();
+  });
+
   api.storage.onChanged.addListener((ch, area) => {
-    if (area === 'session' && ch.corsBridgeRules) {
+    if ((area === 'session' && ch.corsSessionRules) || (area === 'local' && ch.corsPersistentRules)) {
       render().catch(e => showErr('#addError', String(e)));
       return;
     }
     if (area !== 'sync') return;
-    if (ch.allowedSites || ch.mode || ch.excludedSites || ch.autoCorsSites) {
-      render().catch(e => showErr('#addError', String(e)));
-    }
+    render().catch(e => showErr('#addError', String(e)));
     if (ch.lang || ch.theme) {
-      load()
-        .then(v => {
-          acSetLang(v.lang);
-          applyStaticI18n();
-          applyTheme(v.theme);
-        })
-        .catch(e => showErr('#addError', String(e)));
+      load().then(v => {
+        acSetLang(v.lang);
+        applyStaticI18n();
+        applyTheme(v.theme);
+      }).catch(() => {});
     }
   });
 
+  if (api.permissions && api.permissions.onAdded) {
+    const onPerms = () => render().catch(() => {});
+    api.permissions.onAdded.addListener(onPerms);
+    api.permissions.onRemoved.addListener(onPerms);
+  }
+
   async function renderNotice() {
     let v = {};
-    try {
-      v = await api.storage.local.get({ reloadNotice: false });
-    } catch {}
+    try { v = await api.storage.local.get({ reloadNotice: false }); } catch {}
     $('#notice').hidden = !v.reloadNotice;
   }
   $('#noticeOk').addEventListener('click', () => {
     api.storage.local.set({ reloadNotice: false }).then(renderNotice).catch(() => {});
   });
+
+  // Хелпер для UI-тестов импорта без нативного диалога выбора файлов
+  globalThis.__aceOptions = { buildSafeBackup, parseImportJson, showImportPreview, setNav };
 
   (async () => {
     const v = await load();

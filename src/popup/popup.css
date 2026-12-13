@@ -270,3 +270,45 @@ select.half:focus { border-color: var(--accent); }
   user-select: text;
 }
 .notice .mini { color: var(--text); }
+
+.bridge-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: var(--panel);
+  border-radius: 9px;
+  padding: 7px 10px;
+  margin-bottom: 8px;
+}
+.bridge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.bridge-note {
+  font-size: 11px;
+  color: var(--warn-text);
+  line-height: 1.3;
+}
+.bridge-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.bridge-btns .mini {
+  font-size: 11px;
+  padding: 3px 7px;
+}
+.badge-pill {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: var(--panel2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.badge-pill.warn { color: var(--warn-text); border-color: var(--warn); }
+.badge-pill.ok { color: var(--ok); border-color: var(--ok); }
+.badge-pill.bad { color: var(--bad); border-color: var(--bad); }

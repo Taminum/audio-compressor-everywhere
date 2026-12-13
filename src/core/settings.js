@@ -173,31 +173,42 @@ function acNormalizeSettings(raw) {
     s.autoCorsSites = [...seenCors];
   }
   if (Array.isArray(src.corsBridgeRules)) {
-    const seenRules = new Set();
+    const byTarget = new Map();
     for (const r of src.corsBridgeRules) {
       if (!r || typeof r !== 'object') continue;
       try {
         const u1 = new URL(r.page);
         const u2 = new URL(r.cdn);
-        const u3 = new URL(r.url);
-        u3.hash = '';
         if (
-          u1.origin !== 'null' &&
-          u2.origin !== 'null' &&
-          (u1.protocol === 'http:' || u1.protocol === 'https:') &&
-          (u2.protocol === 'http:' || u2.protocol === 'https:') &&
-          (u3.protocol === 'http:' || u3.protocol === 'https:') &&
-          u1.origin !== u2.origin &&
-          (u3.origin === u2.origin || u3.origin === u1.origin)
-        ) {
-          const k = u1.origin + '|' + u2.origin + '|' + u3.href;
-          if (!seenRules.has(k)) {
-            seenRules.add(k);
-            s.corsBridgeRules.push({ page: u1.origin, cdn: u2.origin, url: u3.href });
-          }
+          u1.origin === 'null' || u2.origin === 'null' ||
+          (u1.protocol !== 'http:' && u1.protocol !== 'https:') ||
+          (u2.protocol !== 'http:' && u2.protocol !== 'https:') ||
+          u1.origin === u2.origin
+        ) continue;
+        const action = r.action === 'block' ? 'block' : 'allow';
+        const scope = r.scope === 'collection' ? 'collection' : 'exact';
+        const persistence = r.persistence === 'local' ? 'local' : 'session';
+        if (scope === 'collection') {
+          if (persistence !== 'local' || typeof r.pathPrefix !== 'string') continue;
+          const p = r.pathPrefix.trim();
+          if (!p.startsWith('/') || !p.endsWith('/') || p.length < 3 || /[?*#\\[\](){}+^$|]/.test(p) || p.includes('..')) continue;
+          const key = `${u1.origin}|${u2.origin}|collection|${p}`;
+          const prev = byTarget.get(key);
+          const item = { page: u1.origin, cdn: u2.origin, scope: 'collection', action, persistence: 'local', pathPrefix: p };
+          if (!prev || action === 'block') byTarget.set(key, item);
+          continue;
         }
+        const u3 = new URL(r.url);
+        if ((u3.protocol !== 'http:' && u3.protocol !== 'https:') || u3.username || u3.password) continue;
+        u3.hash = '';
+        if (u3.origin !== u2.origin && u3.origin !== u1.origin) continue;
+        const key = `${u1.origin}|${u2.origin}|exact|${u3.href}`;
+        const prev = byTarget.get(key);
+        const item = { page: u1.origin, cdn: u2.origin, scope: 'exact', action, persistence, url: u3.href };
+        if (!prev || action === 'block' || (prev.action !== 'block' && persistence === 'local')) byTarget.set(key, item);
       } catch {}
     }
+    s.corsBridgeRules = [...byTarget.values()];
   }
   s.schemaVersion = 2;
   return s;

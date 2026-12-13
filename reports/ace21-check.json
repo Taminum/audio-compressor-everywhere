@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-13T15:36:41.152Z",
-  "version": "2.2.1",
+  "date": "2026-12-13T16:55:00.661Z",
+  "version": "2.3.0",
   "checks": [
     {
       "name": "0. isolation proven before play",
@@ -25,8 +25,8 @@
           "muted": false,
           "nativeMuted": false,
           "volume": 1,
-          "t": 0.93,
-          "adv": 0.9,
+          "t": 0.95,
+          "adv": 1,
           "err": null,
           "crossOrigin": null,
           "src": "http://127.0.0.2/cors/tone.mp4",
@@ -43,7 +43,7 @@
           "muted": false,
           "nativeMuted": true,
           "volume": 0.6,
-          "t": 1.11,
+          "t": 1.1,
           "adv": 2.1,
           "err": null,
           "crossOrigin": "anonymous",
@@ -51,10 +51,10 @@
           "rs": 4
         },
         "rng1": {
-          "inRange": 19.95,
+          "inRange": 19.94,
           "outRange": 6.84,
-          "nLoud": 149,
-          "nQuiet": 185
+          "nLoud": 148,
+          "nQuiet": 187
         }
       }
     },
@@ -87,7 +87,7 @@
           "muted": false,
           "nativeMuted": false,
           "volume": 1,
-          "t": 1.54,
+          "t": 1.56,
           "adv": 2,
           "err": null,
           "crossOrigin": null,
@@ -128,7 +128,7 @@
         "muted": false,
         "nativeMuted": true,
         "volume": 1,
-        "t": 0.11,
+        "t": 0.13,
         "adv": 0.5,
         "err": null,
         "crossOrigin": "anonymous",
@@ -144,7 +144,7 @@
         "muted": false,
         "nativeMuted": false,
         "volume": 1,
-        "t": 1.1,
+        "t": 1.09,
         "adv": 1.6,
         "err": null,
         "crossOrigin": null,
@@ -193,7 +193,7 @@
         "muted": false,
         "nativeMuted": true,
         "volume": 1,
-        "t": 0.21,
+        "t": 0.24,
         "adv": 0.2,
         "err": null,
         "crossOrigin": null,
@@ -326,7 +326,7 @@
           "muted": false,
           "nativeMuted": false,
           "volume": 1,
-          "t": 0.99,
+          "t": 0.98,
           "adv": 1,
           "err": null,
           "crossOrigin": null,
