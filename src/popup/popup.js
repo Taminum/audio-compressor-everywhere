@@ -25,6 +25,7 @@
     lastMode: 'allowlist',
     excludedSites: null,
     autoCorsSites: [],
+    corsBridgePairs: [],
     preset: 'ffz',
     threshold: -50,
     knee: 40,
@@ -67,6 +68,9 @@
     frameRow: $('#frameRow'),
     frameLabel: $('#frameLabel'),
     frameBtn: $('#frameBtn'),
+    bridgeRow: $('#bridgeRow'),
+    bridgeLabel: $('#bridgeLabel'),
+    bridgeBtn: $('#bridgeBtn'),
     profRow: $('#profRow'),
     profLabel: $('#profLabel'),
     profBtn: $('#profBtn'),
@@ -183,6 +187,7 @@
       settings.excludedSites === null || !Array.isArray(settings.excludedSites)
         ? [...AceSites.DEFAULT_EXCLUSIONS]
         : AceSites.cleanHosts(settings.excludedSites);
+    settings.corsBridgePairs = AceSites.cleanPairs(settings.corsBridgePairs, settings.excludedSites);
     settings.mode =
       settings.mode === 'allowlist' || settings.mode === 'global' || settings.mode === 'disabled'
         ? settings.mode
@@ -261,6 +266,7 @@
     if (Array.isArray(r.allowedSites)) settings.allowedSites = AceSites.clean(r.allowedSites);
     if (Array.isArray(r.excludedSites)) settings.excludedSites = AceSites.cleanHosts(r.excludedSites);
     if (Array.isArray(r.autoCorsSites)) settings.autoCorsSites = AceSites.clean(r.autoCorsSites);
+    if (Array.isArray(r.corsBridgePairs)) settings.corsBridgePairs = AceSites.cleanPairs(r.corsBridgePairs, settings.excludedSites);
     if (r.mode) {
       settings.mode = r.mode;
       settings.enabled = r.mode !== 'disabled';
@@ -417,6 +423,33 @@
 
   // самый «информативный» фрейм: с работающим компрессором; иначе с конфликтом;
   // иначе с отказом захвата; иначе с пробой; иначе какой есть
+  let bridgeCandidateCdn = null;
+
+  els.bridgeBtn.addEventListener('click', async () => {
+    const cdn = bridgeCandidateCdn;
+    if (!origin || !cdn) return;
+    els.bridgeBtn.disabled = true;
+    try {
+      const granted = await api.permissions.request({
+        permissions: ['webRequest', 'webRequestBlocking'],
+        origins: [AceSites.patternFor(origin), AceSites.patternFor(cdn)],
+      });
+      if (!granted) {
+        flash(acT('permDenied'));
+        return;
+      }
+      await consent('bridgeAdd', { page: origin, cdn });
+      renderControls();
+      if (tab && tab.id >= 0) {
+        api.tabs.sendMessage(tab.id, { type: 'ac-cors-reload' }).catch(() => {});
+      }
+    } catch (e) {
+      flash(String((e && e.message) || e));
+    } finally {
+      els.bridgeBtn.disabled = false;
+    }
+  });
+
   function bestFrame() {
     let best = null;
     let rank = -1;
@@ -501,6 +534,20 @@
       !!st &&
       (st.reason === 'corsavailable' || (st.stats && st.stats.corsAvailable > 0));
     els.corsReloadBtn.hidden = !canCorsReload;
+    const cand =
+      allowedHere() &&
+      settings.enabled &&
+      st &&
+      st.reason === 'nosignal' &&
+      Array.isArray(st.noCorsOrigins) &&
+      st.noCorsOrigins.find(
+        c => !settings.corsBridgePairs.some(p => p.page === origin && p.cdn === c),
+      );
+    bridgeCandidateCdn = cand || null;
+    els.bridgeRow.hidden = !bridgeCandidateCdn;
+    if (bridgeCandidateCdn) {
+      els.bridgeLabel.textContent = acT('bridgeOffer', { h: AceSites.hostOf(bridgeCandidateCdn) });
+    }
     // обходить нечего: на странице ни один плеер не обрабатывается
     const noDsp =
       !!st &&

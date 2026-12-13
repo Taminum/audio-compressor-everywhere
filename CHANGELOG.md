@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.2.0] — 2026-12-13 (Firefox, experimental)
+
+### Added
+- **Experimental per-pair CORS bridge for public media without `ACAO`:**
+  strictly opt-in per `(pageOrigin, cdnOrigin)` pair (off by default even in
+  `global` mode). Requests `webRequest` + `webRequestBlocking` + exact
+  `cdnOrigin/*` host access only on explicit user click in the popup, modifies
+  only `types: ['media']` responses (`200`/`206`/`3xx`) that carry no cookies,
+  `Authorization`, `Set-Cookie`, `WWW-Authenticate`, `Cache-Control: private`,
+  signed query tokens, or private-network targets from public sites, and injects
+  exact-origin `Access-Control-Allow-Origin`, `Vary: Origin`, and
+  `Cache-Control: no-store` to prevent cross-tab HTTP cache poisoning.
+- **Management & revocation:** active pairs are listed in Options with one-click
+  removal, which restores native playback on open tabs and revokes
+  `webRequestBlocking` and unused CDN host permissions.
+
+### Known limitations
+- Cross-tab HTTP cache poisoning is blocked via `Cache-Control: no-store`, so
+  modified media responses do not persist in disk HTTP cache (`Range`/seek hits
+  network while bridged). Within the same live document tab before reload,
+  Firefox's internal `MediaCache` may retain decoded buffers.
+-
+
 ## [2.1.0] — 2026-12-13 (Firefox, unreleased)
 
 ### Added

@@ -22,6 +22,7 @@ const DEFAULTS = {
   lastMode: 'allowlist',
   excludedSites: null,
   autoCorsSites: [],
+  corsBridgePairs: [],
   preset: 'ffz',
   threshold: -50,
   knee: 40,
@@ -62,6 +63,7 @@ async function load() {
     v.excludedSites === null || !Array.isArray(v.excludedSites)
       ? [...AceSites.DEFAULT_EXCLUSIONS]
       : AceSites.cleanHosts(v.excludedSites);
+  v.corsBridgePairs = AceSites.cleanPairs(v.corsBridgePairs, v.excludedSites);
   let mode = v.mode === 'allowlist' || v.mode === 'global' || v.mode === 'disabled'
     ? v.mode
     : (v.enabled === false ? 'disabled' : 'allowlist');
@@ -123,6 +125,7 @@ async function syncNow() {
   const has = registered.some(s => s.id === RELAY_ID);
   if (!matches.length) {
     if (has) await api.scripting.unregisterContentScripts({ ids: [RELAY_ID] });
+    await syncBridge(st);
     return;
   }
   const spec = {
@@ -136,7 +139,160 @@ async function syncNow() {
   };
   if (has) await api.scripting.updateContentScripts([spec]);
   else await api.scripting.registerContentScripts([spec]);
+  await syncBridge(st);
 }
+
+/* --- экспериментальный CORS-мост (2.2): строго по паре (page, cdn) и types:['media'] --- */
+
+const bridgeRuntime = {
+  active: false,
+  urlsKey: '',
+  pairs: [],
+  excludedSites: [],
+  tabTops: new Map(),
+  unsafeReq: new Set(),
+};
+
+function hasHeader(headers, name, substr) {
+  const low = name.toLowerCase();
+  for (const h of headers || []) {
+    if (h.name.toLowerCase() !== low) continue;
+    if (!substr || String(h.value || '').toLowerCase().includes(substr)) return true;
+  }
+  return false;
+}
+
+function onBridgeSendHeaders(d) {
+  if (!bridgeRuntime.active || d.type !== 'media') return;
+  if (hasHeader(d.requestHeaders, 'cookie') || hasHeader(d.requestHeaders, 'authorization')) {
+    bridgeRuntime.unsafeReq.add(d.requestId);
+  }
+}
+
+function onBridgeHeadersReceived(d) {
+  if (!bridgeRuntime.active || d.type !== 'media' || d.tabId < 0) return;
+  if (d.statusCode !== 200 && d.statusCode !== 206 && !(d.statusCode >= 300 && d.statusCode < 400)) return;
+  if (bridgeRuntime.unsafeReq.has(d.requestId)) return;
+  if (AceSites.hasSignedQuery(d.url)) return;
+
+  const docOrigin = originOf(d.documentUrl || d.originUrl);
+  const targetOrigin = originOf(d.url);
+  if (!docOrigin || !targetOrigin) return;
+
+  // проверяем верхнюю страницу и цепочку предков на исключения
+  const topOrigin = bridgeRuntime.tabTops.get(d.tabId) || null;
+  if (topOrigin && AceSites.isExcluded(topOrigin, bridgeRuntime.excludedSites)) return;
+  if (Array.isArray(d.frameAncestors)) {
+    for (const a of d.frameAncestors) {
+      if (a && a.url && AceSites.isExcluded(a.url, bridgeRuntime.excludedSites)) return;
+    }
+  }
+
+  const pair = bridgeRuntime.pairs.find(p => {
+    if (p.page !== docOrigin) return false;
+    if (p.cdn === targetOrigin) return true;
+    return d.statusCode >= 300 && d.statusCode < 400 && targetOrigin === p.page;
+  });
+  if (!pair) return;
+
+  if (
+    hasHeader(d.responseHeaders, 'set-cookie') ||
+    hasHeader(d.responseHeaders, 'www-authenticate') ||
+    hasHeader(d.responseHeaders, 'cache-control', 'private') ||
+    hasHeader(d.responseHeaders, 'access-control-allow-origin')
+  ) {
+    return;
+  }
+
+  const headers = (d.responseHeaders || []).filter(
+    h => h.name.toLowerCase() !== 'access-control-allow-origin',
+  );
+  headers.push({ name: 'Access-Control-Allow-Origin', value: pair.page });
+  if (!hasHeader(headers, 'vary', 'origin')) {
+    headers.push({ name: 'Vary', value: 'Origin' });
+  }
+  // Запрещаем HTTP-кэширование модифицированного ответа (защита от загрязнения кэша)
+  const ccIdx = headers.findIndex(h => h.name.toLowerCase() === 'cache-control');
+  if (ccIdx >= 0) headers[ccIdx] = { name: 'Cache-Control', value: 'no-store' };
+  else headers.push({ name: 'Cache-Control', value: 'no-store' });
+
+  return { responseHeaders: headers };
+}
+
+function onBridgeDone(d) {
+  bridgeRuntime.unsafeReq.delete(d.requestId);
+}
+
+function stopBridgeListeners() {
+  bridgeRuntime.active = false;
+  bridgeRuntime.urlsKey = '';
+  bridgeRuntime.pairs = [];
+  bridgeRuntime.unsafeReq.clear();
+  if (!api.webRequest) return;
+  try { api.webRequest.onBeforeSendHeaders.removeListener(onBridgeSendHeaders); } catch {}
+  try { api.webRequest.onHeadersReceived.removeListener(onBridgeHeadersReceived); } catch {}
+  try { api.webRequest.onCompleted.removeListener(onBridgeDone); } catch {}
+  try { api.webRequest.onErrorOccurred.removeListener(onBridgeDone); } catch {}
+}
+
+async function syncBridge(st) {
+  if (!st) st = await load();
+  if (!st.enabled || st.mode === 'disabled' || !st.corsBridgePairs.length || !api.webRequest) {
+    stopBridgeListeners();
+    return;
+  }
+
+  const origins = [...new Set(st.corsBridgePairs.flatMap(p => [patternOf(p.page), patternOf(p.cdn)]))].sort();
+  let hasPerm = false;
+  try {
+    hasPerm = await api.permissions.contains({ permissions: ['webRequest', 'webRequestBlocking'], origins });
+  } catch {}
+  if (!hasPerm) {
+    stopBridgeListeners();
+    return;
+  }
+
+  try {
+    const tabs = await api.tabs.query({});
+    for (const t of tabs) {
+      if (t.id == null) continue;
+      const top = originOf(await topUrlOf(t.id));
+      if (top) bridgeRuntime.tabTops.set(t.id, top);
+    }
+  } catch {}
+
+  const urlsKey = origins.join('|');
+  bridgeRuntime.pairs = st.corsBridgePairs;
+  bridgeRuntime.excludedSites = st.excludedSites;
+  if (bridgeRuntime.active && bridgeRuntime.urlsKey === urlsKey) return;
+
+  stopBridgeListeners();
+  bridgeRuntime.pairs = st.corsBridgePairs;
+  bridgeRuntime.excludedSites = st.excludedSites;
+  bridgeRuntime.urlsKey = urlsKey;
+  bridgeRuntime.active = true;
+
+  const filter = { urls: origins, types: ['media'] };
+  try {
+    api.webRequest.onBeforeSendHeaders.addListener(onBridgeSendHeaders, filter, ['requestHeaders']);
+    api.webRequest.onHeadersReceived.addListener(onBridgeHeadersReceived, filter, ['blocking', 'responseHeaders']);
+    api.webRequest.onCompleted.addListener(onBridgeDone, filter);
+    api.webRequest.onErrorOccurred.addListener(onBridgeDone, filter);
+  } catch (e) {
+    console.warn('[ACE] bridge listener failed', String(e));
+    bridgeRuntime.lastError = String(e);
+    stopBridgeListeners();
+  }
+}
+globalThis.__aceBridgeDiag = bridgeRuntime;
+
+api.webNavigation.onCommitted.addListener(d => {
+  if (d && d.frameId === 0 && d.tabId >= 0) {
+    const o = originOf(d.url);
+    if (o) bridgeRuntime.tabTops.set(d.tabId, o);
+    else bridgeRuntime.tabTops.delete(d.tabId);
+  }
+});
 
 /* Уже открытые вкладки разрешённых сайтов: релей приходит адресно, без
  * перезагрузки. Фреймы без host-разрешения executeScript просто пропускает;
@@ -198,17 +354,28 @@ function changeConsent(op, payload) {
         if (!o) return { ok: false };
         const next = st.allowedSites.filter(x => x !== o);
         const nextCors = st.autoCorsSites.filter(x => x !== o);
-        await api.storage.sync.set({ allowedSites: next, autoCorsSites: nextCors });
-        // host-доступ больше не нужен, если на этот же паттерн не осталось другого сайта (в allowlist)
+        const removedBridgeCdns = st.corsBridgePairs.filter(p => p.page === o).map(p => p.cdn);
+        const nextPairs = st.corsBridgePairs.filter(p => p.page !== o && p.cdn !== o);
+        await api.storage.sync.set({ allowedSites: next, autoCorsSites: nextCors, corsBridgePairs: nextPairs });
+        // host-доступ больше не нужен, если на этот же паттерн не осталось другого сайта/пары
         if (st.mode !== 'global') {
-          const pattern = patternOf(o);
-          if (!next.some(x => patternOf(x) === pattern)) {
-            try {
-              await api.permissions.remove({ origins: [pattern] });
-            } catch {}
+          const keepPatterns = new Set([
+            ...next.map(patternOf),
+            ...nextPairs.flatMap(p => [patternOf(p.page), patternOf(p.cdn)]),
+          ]);
+          for (const rem of [o, ...removedBridgeCdns]) {
+            const pattern = patternOf(rem);
+            if (!keepPatterns.has(pattern)) {
+              try {
+                await api.permissions.remove({ origins: [pattern] });
+              } catch {}
+            }
           }
         }
-        return { ok: true, allowedSites: next, autoCorsSites: nextCors };
+        if (!nextPairs.length && st.corsBridgePairs.length) {
+          try { await api.permissions.remove({ permissions: ['webRequest', 'webRequestBlocking'] }); } catch {}
+        }
+        return { ok: true, allowedSites: next, autoCorsSites: nextCors, corsBridgePairs: nextPairs };
       }
       if (op === 'setMode') {
         const target = payload;
@@ -247,6 +414,44 @@ function changeConsent(op, payload) {
           : st.autoCorsSites.filter(x => x !== o);
         await api.storage.sync.set({ autoCorsSites: next });
         return { ok: true, autoCorsSites: next };
+      }
+      if (op === 'bridgeAdd') {
+        const cleaned = AceSites.cleanPairs(
+          [...(st.corsBridgePairs || []), { page: payload && payload.page, cdn: payload && payload.cdn }],
+          st.excludedSites,
+        );
+        if (cleaned.length <= (st.corsBridgePairs || []).length) return { ok: false, error: 'invalidBridgePair' };
+        const p = cleaned[cleaned.length - 1];
+        const hasPerm = await api.permissions
+          .contains({ permissions: ['webRequest', 'webRequestBlocking'], origins: [patternOf(p.page), patternOf(p.cdn)] })
+          .catch(() => false);
+        if (!hasPerm) return { ok: false, error: 'bridgePermMissing' };
+        await api.storage.sync.set({ corsBridgePairs: cleaned });
+        await syncBridge({ ...st, corsBridgePairs: cleaned });
+        return { ok: true, corsBridgePairs: cleaned };
+      }
+      if (op === 'bridgeRemove') {
+        const page = originOf(payload && payload.page);
+        const cdn = originOf(payload && payload.cdn);
+        if (!page || !cdn) return { ok: false };
+        const nextPairs = st.corsBridgePairs.filter(x => !(x.page === page && x.cdn === cdn));
+        await api.storage.sync.set({ corsBridgePairs: nextPairs });
+        if (st.mode !== 'global') {
+          const keep = new Set([
+            ...st.allowedSites.map(patternOf),
+            ...nextPairs.flatMap(x => [patternOf(x.page), patternOf(x.cdn)]),
+          ]);
+          for (const rem of [cdn]) {
+            const pat = patternOf(rem);
+            if (!keep.has(pat)) {
+              try { await api.permissions.remove({ origins: [pat] }); } catch {}
+            }
+          }
+        }
+        if (!nextPairs.length) {
+          try { await api.permissions.remove({ permissions: ['webRequest', 'webRequestBlocking'] }); } catch {}
+        }
+        return { ok: true, corsBridgePairs: nextPairs };
       }
       return { ok: false };
     })
@@ -411,13 +616,16 @@ function setBadge(tabId, frameId, state) {
   }
 }
 
-api.tabs.onRemoved.addListener(tabId => perTab.delete(tabId));
+api.tabs.onRemoved.addListener(tabId => {
+  perTab.delete(tabId);
+  bridgeRuntime.tabTops.delete(tabId);
+});
 
 /* --- изменения --- */
 
 api.storage.onChanged.addListener((ch, area) => {
-  if (area === 'sync' && (ch.allowedSites || ch.mode || ch.excludedSites || ch.enabled)) {
-    if (ch.mode || ch.excludedSites || ch.enabled) recheckAll();
+  if (area === 'sync' && (ch.allowedSites || ch.mode || ch.excludedSites || ch.enabled || ch.corsBridgePairs)) {
+    if (ch.mode || ch.excludedSites || ch.enabled || ch.corsBridgePairs) recheckAll();
     else sync();
   }
 });

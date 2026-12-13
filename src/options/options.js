@@ -16,6 +16,7 @@
       enabled: true,
       excludedSites: null,
       autoCorsSites: [],
+      corsBridgePairs: [],
       lang: 'auto',
       theme: 'dark',
     });
@@ -25,6 +26,7 @@
       v.excludedSites === null || !Array.isArray(v.excludedSites)
         ? [...AceSites.DEFAULT_EXCLUSIONS]
         : AceSites.cleanHosts(v.excludedSites);
+    v.corsBridgePairs = AceSites.cleanPairs(v.corsBridgePairs, v.excludedSites);
     let mode =
       v.mode === 'allowlist' || v.mode === 'global' || v.mode === 'disabled'
         ? v.mode
@@ -111,6 +113,25 @@
     $('#exclEmpty').hidden = hosts.length > 0;
   }
 
+  function renderBridgeRows(pairs) {
+    const list = $('#bridgeList');
+    list.textContent = '';
+    for (const p of pairs) {
+      const row = document.createElement('div');
+      row.className = 'site';
+      const label = document.createElement('span');
+      label.className = 'host';
+      label.textContent = `${AceSites.hostOf(p.page)} → ${AceSites.hostOf(p.cdn)}`;
+      const btn = document.createElement('button');
+      btn.className = 'mini';
+      btn.textContent = acT('optRemove');
+      btn.addEventListener('click', () => removeBridge(p));
+      row.append(label, btn);
+      list.appendChild(row);
+    }
+    $('#bridgeEmpty').hidden = pairs.length > 0;
+  }
+
   async function render() {
     const v = await load();
     for (const btn of document.querySelectorAll('#modeGroup .mode-btn')) {
@@ -119,6 +140,7 @@
     renderOriginRows('#siteList', '#siteEmpty', v.allowedSites, removeSite);
     renderExclRows(v.excludedSites);
     renderOriginRows('#autoCorsList', '#autoCorsEmpty', v.autoCorsSites, removeAutoCors);
+    renderBridgeRows(v.corsBridgePairs);
     applyTheme(v.theme);
   }
 
@@ -143,6 +165,13 @@
   async function removeAutoCors(origin) {
     try {
       await sendConsent('autoCors', { origin, enabled: false });
+    } catch {}
+    render();
+  }
+
+  async function removeBridge(pair) {
+    try {
+      await sendConsent('bridgeRemove', pair);
     } catch {}
     render();
   }
@@ -254,7 +283,7 @@
 
   api.storage.onChanged.addListener((ch, area) => {
     if (area !== 'sync') return;
-    if (ch.allowedSites || ch.mode || ch.excludedSites || ch.autoCorsSites) {
+    if (ch.allowedSites || ch.mode || ch.excludedSites || ch.autoCorsSites || ch.corsBridgePairs) {
       render().catch(e => showErr('#addError', String(e)));
     }
     if (ch.lang || ch.theme) {

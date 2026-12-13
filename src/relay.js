@@ -34,6 +34,7 @@
   let meterOn = false;
   let forwardTimer = 0;
   let checking = false;
+  let checkPromise = null;
 
   const toEngine = m => window.postMessage({ __aceIn: true, ...m }, '*');
 
@@ -116,28 +117,32 @@
     if (armed && settings) toEngine({ type: 'settings', allowed: true, settings });
   }
 
-  async function check() {
-    if (checking) {
-      // сверка уже идёт: её результат устареет — повторить сразу после
+  function check() {
+    if (checkPromise) {
+      // сверка уже идёт: её результат устареет — повторить сразу после и дождаться
       checking = 'again';
-      return;
+      return checkPromise;
     }
     checking = true;
-    try {
-      const r = await api.runtime.sendMessage({
-        type: 'ac-check',
-        engine: engineUp,
-        frameOrigin: window.origin,
-      });
-      if (!r || !r.ok) throw new Error('no answer');
-      apply(r.allowed === true, r.settings, r.excluded === true);
-    } catch {
-      lost(false);
-    } finally {
-      const again = checking === 'again';
-      checking = false;
-      if (again) check();
-    }
+    checkPromise = (async () => {
+      try {
+        const r = await api.runtime.sendMessage({
+          type: 'ac-check',
+          engine: engineUp,
+          frameOrigin: window.origin,
+        });
+        if (!r || !r.ok) throw new Error('no answer');
+        apply(r.allowed === true, r.settings, r.excluded === true);
+      } catch {
+        lost(false);
+      } finally {
+        const again = checking === 'again';
+        checking = false;
+        checkPromise = null;
+        if (again) return check();
+      }
+    })();
+    return checkPromise;
   }
 
   /* --- живые данные, пока открыт попап --- */
@@ -179,7 +184,7 @@
       toEngine({ type: 'ab', value: !!msg.value });
       sendResponse({ ok: true });
     } else if (msg.type === 'ac-cors-reload') {
-      toEngine({ type: 'cors-reload' });
+      check().then(() => toEngine({ type: 'cors-reload' }));
       sendResponse({ ok: true });
     } else if (msg.type === 'ac-recheck') {
       // background: изменились согласие или разрешения — перепроверить немедленно

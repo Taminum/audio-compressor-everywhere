@@ -138,6 +138,80 @@ const AceSites = (() => {
     return { origins, invalid };
   }
 
+  /* Проверка на локальную/приватную сеть (SSRF-защита для CORS-моста). */
+  function isPrivateOrLocalHost(hostname) {
+    if (typeof hostname !== 'string' || !hostname) return true;
+    const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+    if (h === '::1' || h === '::' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true;
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+    if (m) {
+      const [a, b] = [Number(m[1]), Number(m[2])];
+      if (a === 127 || a === 10 || a === 0) return true;
+      if (a === 169 && b === 254) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+    }
+    return false;
+  }
+
+  const SIGNED_PARAMS = new Set([
+    'token',
+    'sig',
+    'signature',
+    'auth',
+    'expires',
+    'x-amz-signature',
+    'x-amz-credential',
+    'x-goog-signature',
+    'policy',
+    'key-pair-id',
+    'hdnts',
+    'hmac',
+  ]);
+
+  function hasSignedQuery(urlStr) {
+    if (typeof urlStr !== 'string') return true;
+    try {
+      const u = new URL(urlStr);
+      if (u.username || u.password) return true;
+      for (const k of u.searchParams.keys()) {
+        if (SIGNED_PARAMS.has(k.toLowerCase())) return true;
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  function cleanPairs(list, excludedList) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    const seen = new Set();
+    const excl = Array.isArray(excludedList) ? excludedList : DEFAULT_EXCLUSIONS;
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const page = originOf(item.page);
+      const cdn = originOf(item.cdn);
+      if (!page || !cdn || page === cdn) continue;
+      if (isExcluded(page, excl) || isExcluded(cdn, excl)) continue;
+      try {
+        const ph = new URL(page).hostname;
+        const ch = new URL(cdn).hostname;
+        // Публичный сайт никогда не может открывать мост к локальной/приватной сети
+        if (!isPrivateOrLocalHost(ph) && isPrivateOrLocalHost(ch)) continue;
+      } catch {
+        continue;
+      }
+      const key = page + '|' + cdn;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push({ page, cdn });
+      }
+    }
+    return out;
+  }
+
   return Object.freeze({
     DEFAULT_EXCLUSIONS,
     originOf,
@@ -150,6 +224,9 @@ const AceSites = (() => {
     hostMatches,
     isExcluded,
     parseBatchOrigins,
+    isPrivateOrLocalHost,
+    hasSignedQuery,
+    cleanPairs,
   });
 })();
 

@@ -64,6 +64,8 @@ let acObjSeq = 0;
 const acCorsProbeCache = new Map(); // exactUrl → 'pending' | 'ok' | 'fail'
 const acCorsFailedUrls = new Set(); // exactUrl: загрузка с crossOrigin='anonymous' провалилась
 const acCorsReloading = new WeakMap(); // el → savedState во время явной CORS-перезагрузки
+const acNoCorsOrigins = new WeakMap(); // el → { key, origin } (кандидат для экспериментального моста)
+const acBridgeOwnedCors = new WeakMap(); // el → cdnOrigin (crossOrigin поставлен ради CORS-моста)
 const acDetachedSeen = new WeakSet(); // detached-элементы, на которые уже повешен локальный слушатель
 const acKnownDetached = new Set(); // Set<WeakRef<HTMLMediaElement>> для учёта статуса detached-элементов
 const acStats = { total: 0, active: 0, probing: 0, noSignal: 0, corsAvailable: 0, conflicts: 0, unsupported: 0 };
@@ -87,6 +89,59 @@ function acSiteBlocked() {
 
 const acActiveHere = () => !!s && s.enabled && !acSiteBlocked();
 const acAutoCorsHere = () => !!(s && Array.isArray(s.autoCorsSites) && s.autoCorsSites.includes(location.origin));
+
+function acBridgeOriginsHere() {
+  const out = new Set();
+  if (!s || !Array.isArray(s.corsBridgePairs)) return out;
+  for (const p of s.corsBridgePairs) {
+    if (p && p.page === location.origin && typeof p.cdn === 'string') out.add(p.cdn);
+  }
+  return out;
+}
+
+const AC_SIGNED_PARAMS = new Set([
+  'token', 'sig', 'signature', 'auth', 'expires', 'x-amz-signature',
+  'x-amz-credential', 'x-goog-signature', 'policy', 'key-pair-id', 'hdnts', 'hmac',
+]);
+
+function acHasSignedQuery(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    if (u.username || u.password) return true;
+    for (const k of u.searchParams.keys()) {
+      if (AC_SIGNED_PARAMS.has(k.toLowerCase())) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function acIsPrivateHost(hostname) {
+  if (!hostname) return true;
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  if (h === '::1' || h === '::' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    if (a === 127 || a === 10 || a === 0 || (a === 169 && b === 254) || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)) return true;
+  }
+  return false;
+}
+
+function acEligibleBridgeCdn(url) {
+  try {
+    const u = new URL(url);
+    if (u.origin === location.origin || (u.protocol !== 'http:' && u.protocol !== 'https:')) return null;
+    if (acHasSignedQuery(url)) return null;
+    if (!acIsPrivateHost(AC_HOST) && acIsPrivateHost(u.hostname)) return null;
+    if (AC_BLOCKLIST.some(h => u.hostname === h || u.hostname.endsWith('.' + h))) return null;
+    return u.origin;
+  } catch {
+    return null;
+  }
+}
 
 /* --- примитивы --- */
 
@@ -347,6 +402,7 @@ function acMaybeAttach(el) {
     noSignal: false,
     corsProbed: false,
     corsAvailable: false,
+    noCorsOrigin: null,
     wasConnected: el.isConnected,
     zeroFor: 0,
     dead: false,
@@ -443,6 +499,15 @@ function acBindTrack(st, track) {
 
 function acProbeCorsHead(st, el, url) {
   if (!acArmed || !acAllowed || st.dead) return;
+  const bridges = acBridgeOriginsHere();
+  const eligCdn = acEligibleBridgeCdn(url);
+  if (eligCdn && bridges.has(eligCdn)) {
+    if (!st.dead && st.el === el && acMediaHttpUrl(el) === url && !el.hasAttribute('crossorigin')) {
+      st.corsAvailable = true;
+      acPushStatus();
+    }
+    return;
+  }
   const checkMark = () => {
     if (!st.dead && st.el === el && acMediaHttpUrl(el) === url && !el.hasAttribute('crossorigin')) {
       st.corsAvailable = true;
@@ -455,12 +520,22 @@ function acProbeCorsHead(st, el, url) {
       }
     }
   };
+  const markNoCors = () => {
+    if (!eligCdn) return;
+    acNoCorsOrigins.set(el, { key: acSrcKey(el), origin: eligCdn });
+    if (!st.dead && st.el === el) st.noCorsOrigin = eligCdn;
+    acPushStatus();
+  };
   const cached = acCorsProbeCache.get(url);
   if (cached === 'ok') {
     checkMark();
     return;
   }
-  if (cached === 'fail' || cached === 'pending') return;
+  if (cached === 'fail') {
+    markNoCors();
+    return;
+  }
+  if (cached === 'pending') return;
   acCorsProbeCache.set(url, 'pending');
   fetch(url, { method: 'HEAD', mode: 'cors', credentials: 'omit' })
     .then(res => {
@@ -468,9 +543,11 @@ function acProbeCorsHead(st, el, url) {
       const ok = !!(res && res.ok && isCross);
       acCorsProbeCache.set(url, ok ? 'ok' : 'fail');
       if (ok) checkMark();
+      else markNoCors();
     })
     .catch(() => {
       acCorsProbeCache.set(url, 'fail');
+      markNoCors();
     });
 }
 
@@ -691,13 +768,29 @@ function acAttachCorsReloadGuards(el, saved) {
 function acCorsReload() {
   if (!acArmed || !acAllowed) return false;
   let triggered = false;
+  const bridges = acBridgeOriginsHere();
   const candidates = new Set();
   for (const st of acStates.values()) {
-    if (st.corsAvailable) candidates.add(st.el);
+    const nc = acNoCorsOrigins.get(st.el);
+    if (st.corsAvailable || (nc && nc.key === acSrcKey(st.el) && bridges.has(nc.origin))) {
+      candidates.add(st.el);
+    }
   }
   for (const el of acAllKnownMedia()) {
     const v = acVerdict.get(el);
-    if (acPlaying(el) && v && v.key === acSrcKey(el) && v.why === 'corsavailable') candidates.add(el);
+    const key = acSrcKey(el);
+    const nc = acNoCorsOrigins.get(el);
+    const url = acMediaHttpUrl(el);
+    const bCdn = url ? acEligibleBridgeCdn(url) : null;
+    if (
+      acPlaying(el) &&
+      !el.hasAttribute('crossorigin') &&
+      ((v && v.key === key && v.why === 'corsavailable') ||
+        (nc && nc.key === key && bridges.has(nc.origin)) ||
+        (bCdn && bridges.has(bCdn)))
+    ) {
+      candidates.add(el);
+    }
   }
   for (const el of candidates) {
     const url = acMediaHttpUrl(el);
@@ -715,8 +808,11 @@ function acCorsReload() {
     if (st) acRelease(st, 'corsreload');
     acVerdict.delete(el);
     acCorsReloading.set(el, saved);
+    const bridgeCdn = acEligibleBridgeCdn(url);
     try {
       el.crossOrigin = 'anonymous';
+      if (!saved.hadAttr) acAceOwnedCors.add(el);
+      if (bridgeCdn && bridges.has(bridgeCdn)) acBridgeOwnedCors.set(el, bridgeCdn);
     } catch {
       acCorsReloading.delete(el);
       continue;
@@ -818,18 +914,28 @@ function acCandidateUrlForAutoCors(el, explicitRaw) {
       ? explicitRaw
       : el.getAttribute('src') || (el.querySelector && el.querySelector('source[src]')?.getAttribute('src')) || '';
   const url = acResolveHttpUrl(raw);
-  if (!url || !acIsCrossOriginHttp(url) || acCorsFailedUrls.has(url)) return null;
-  return url;
+  if (!url || acCorsFailedUrls.has(url)) return null;
+  const bridges = acBridgeOriginsHere();
+  if (!acIsCrossOriginHttp(url)) {
+    return bridges.size > 0 && !acHasSignedQuery(url) ? url : null;
+  }
+  if (acAutoCorsHere()) return url;
+  const eligCdn = acEligibleBridgeCdn(url);
+  if (eligCdn && bridges.has(eligCdn)) return url;
+  return null;
 }
 
 function acApplyAutoCorsGuard(el, url) {
   if (acAutoCorsTagged.get(el) === url) return;
   if (acCorsReloading.has(el)) return;
   if (el.hasAttribute('crossorigin') && !acAceOwnedCors.has(el)) return;
+  const eligCdn = acEligibleBridgeCdn(url);
+  const byBridge = !acAutoCorsHere() && eligCdn && acBridgeOriginsHere().has(eligCdn);
   try {
     if (!el.hasAttribute('crossorigin')) {
       el.crossOrigin = 'anonymous';
       acAceOwnedCors.add(el);
+      if (byBridge) acBridgeOwnedCors.set(el, eligCdn);
     }
   } catch {
     return;
@@ -873,9 +979,10 @@ function acPrepAutoCors(el, rawUrl) {
     acApplyAutoCorsGuard(el, url);
     return;
   }
-  // если на элементе остался наш прошлый auto-CORS, а новый источник другой/провальный — убрать его
-  if (acAceOwnedCors.has(el)) {
+  // если на элементе остался наш прошлый auto-CORS/мост, а новый источник другой/провальный — убрать его
+  if (acAceOwnedCors.has(el) || acBridgeOwnedCors.has(el)) {
     acAceOwnedCors.delete(el);
+    acBridgeOwnedCors.delete(el);
     acAutoCorsTagged.delete(el);
     try {
       el.removeAttribute('crossorigin');
@@ -906,7 +1013,8 @@ function acSyncHooks() {
     AC_MEDIA_PROTO.play = AC_ORIG_PLAY;
   }
 
-  const wantAutoCors = acArmed && !acLegacy && acAutoCorsHere();
+  const wantAutoCors = acArmed && !acLegacy && (acAutoCorsHere() || acBridgeOriginsHere().size > 0);
+  const autoCorsCheck = () => acArmed && (acAutoCorsHere() || acBridgeOriginsHere().size > 0);
   if (wantAutoCors && !acAutoCorsHooked) {
     acAutoCorsHooked = true;
     if (AC_SRC_DESC && AC_SRC_DESC.set) {
@@ -915,7 +1023,7 @@ function acSyncHooks() {
         enumerable: AC_SRC_DESC.enumerable,
         get: AC_SRC_DESC.get,
         set(val) {
-          if (acArmed && acAutoCorsHere() && this instanceof HTMLMediaElement) {
+          if (autoCorsCheck() && this instanceof HTMLMediaElement) {
             acPrepAutoCors(this, String(val || ''));
           }
           return AC_SRC_DESC.set.call(this, val);
@@ -926,13 +1034,14 @@ function acSyncHooks() {
       const k = String(name).toLowerCase();
       if (k === 'crossorigin' && this instanceof HTMLMediaElement) {
         acAceOwnedCors.delete(this);
-      } else if (acArmed && acAutoCorsHere() && this instanceof HTMLMediaElement && k === 'src') {
+        acBridgeOwnedCors.delete(this);
+      } else if (autoCorsCheck() && this instanceof HTMLMediaElement && k === 'src') {
         acPrepAutoCors(this, String(val || ''));
       }
       return AC_ORIG_SET_ATTR.apply(this, arguments);
     };
     AC_MEDIA_PROTO.load = function () {
-      if (acArmed && acAutoCorsHere() && this instanceof HTMLMediaElement) {
+      if (autoCorsCheck() && this instanceof HTMLMediaElement) {
         acPrepAutoCors(this, null);
       }
       return AC_ORIG_LOAD.apply(this, arguments);
@@ -1007,6 +1116,30 @@ function acDisarm() {
   acKnownDetached.clear();
 }
 
+function acRevertRemovedBridges() {
+  const bridges = acBridgeOriginsHere();
+  for (const el of acAllKnownMedia()) {
+    const cdn = acBridgeOwnedCors.get(el);
+    if (cdn && (!acArmed || !bridges.has(cdn))) {
+      acBridgeOwnedCors.delete(el);
+      acAceOwnedCors.delete(el);
+      const st = acStates.get(el);
+      if (st) acRelease(st, 'bridgeoff');
+      const saved = {
+        time: Number.isFinite(el.currentTime) ? el.currentTime : 0,
+        wasPlaying: !el.paused && !el.ended,
+        volume: el.volume,
+        muted: el.muted,
+      };
+      try {
+        el.removeAttribute('crossorigin');
+        el.addEventListener('loadedmetadata', () => acRestoreElState(el, saved), { once: true });
+        AC_ORIG_LOAD.call(el);
+      } catch {}
+    }
+  }
+}
+
 function acApplySettings() {
   acApplyAll();
   const want = acAllowed && acActiveHere();
@@ -1016,6 +1149,7 @@ function acApplySettings() {
     acSyncHooks();
     acScanPlaying();
   }
+  acRevertRemovedBridges();
   acPingSync();
   acPushStatus();
 }
@@ -1063,17 +1197,26 @@ function acPushStatus() {
   let conflict = 0;
   let unsupported = 0;
   let media = 0;
+  const noCorsSet = new Set();
+  const bridges = acBridgeOriginsHere();
   try {
     for (const el of acAllKnownMedia()) {
       media++;
+      const playing = acPlaying(el);
+      const key = acSrcKey(el);
+      const nc = acNoCorsOrigins.get(el);
+      if (playing && nc && nc.key === key && !bridges.has(nc.origin)) noCorsSet.add(nc.origin);
       const v = acVerdict.get(el);
-      if (!acPlaying(el) || !v || v.key !== acSrcKey(el)) continue;
+      if (!playing || !v || v.key !== key) continue;
       if (v.why === 'corsavailable') corsAvailable++;
       else if (v.why === 'nosignal') noSignal++;
       else if (v.why === 'conflict') conflict++;
       else if (v.why === 'noaudio' || v.why === 'unsupported') unsupported++;
     }
   } catch {}
+  for (const st of acStates.values()) {
+    if (st.noCorsOrigin && !bridges.has(st.noCorsOrigin)) noCorsSet.add(st.noCorsOrigin);
+  }
   acStats.active = active;
   acStats.probing = probing;
   acStats.corsAvailable = corsAvailable;
@@ -1102,7 +1245,7 @@ function acPushStatus() {
                         : unsupported
                           ? 'unsupported'
                           : 'idle';
-  acLastStatus = { reason, legacy: acLegacy, media, stats: { ...acStats } };
+  acLastStatus = { reason, legacy: acLegacy, media, noCorsOrigins: [...noCorsSet], stats: { ...acStats } };
   if (acOnStatus) acOnStatus(acLastStatus);
 }
 

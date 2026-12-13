@@ -46,6 +46,8 @@ const AC_DEFAULTS = {
   lastMode: 'allowlist',
   excludedSites: null,
   autoCorsSites: [],
+  // 2.2: экспериментальный CORS-мост (только явно согласованные пары { page, cdn })
+  corsBridgePairs: [],
 };
 
 // встроенные пресеты неизменяемы (ТЗ §3 P1)
@@ -90,7 +92,15 @@ const acDbToGain = db => Math.pow(10, db / 20);
  * возвращает объект со всеми известными ключами в допустимых диапазонах.
  * Данные от страницы/хранилища считаем недоверенными: всё клампится. */
 function acNormalizeSettings(raw) {
-  const s = { ...AC_DEFAULTS, limiter: { ...AC_DEFAULTS.limiter } };
+  const s = {
+    ...AC_DEFAULTS,
+    disabledSites: [],
+    forceSites: [],
+    allowedSites: [],
+    autoCorsSites: [],
+    corsBridgePairs: [],
+    limiter: { ...AC_DEFAULTS.limiter },
+  };
   const src = raw && typeof raw === 'object' ? raw : {};
 
   s.enabled = src.enabled !== false;
@@ -161,6 +171,29 @@ function acNormalizeSettings(raw) {
       } catch {}
     }
     s.autoCorsSites = [...seenCors];
+  }
+  if (Array.isArray(src.corsBridgePairs)) {
+    const seenPairs = new Set();
+    for (const p of src.corsBridgePairs) {
+      if (!p || typeof p !== 'object') continue;
+      try {
+        const u1 = new URL(p.page);
+        const u2 = new URL(p.cdn);
+        if (
+          u1.origin !== 'null' &&
+          u2.origin !== 'null' &&
+          (u1.protocol === 'http:' || u1.protocol === 'https:') &&
+          (u2.protocol === 'http:' || u2.protocol === 'https:') &&
+          u1.origin !== u2.origin
+        ) {
+          const k = u1.origin + '|' + u2.origin;
+          if (!seenPairs.has(k)) {
+            seenPairs.add(k);
+            s.corsBridgePairs.push({ page: u1.origin, cdn: u2.origin });
+          }
+        }
+      } catch {}
+    }
   }
   s.schemaVersion = 2;
   return s;
