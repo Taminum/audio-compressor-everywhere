@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   pull_request:
 
 jobs:
@@ -19,49 +19,38 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Build all targets from unified core
-        run: python build.py
+      - name: Build Firefox extension and release archive
+        run: python build.py --zip
 
-      - name: Syntax-check every bundle
+      - name: Syntax-check all built JS files
         run: |
           set -e
-          for f in dist/chrome/engine.js dist/chrome/relay.js dist/chrome/background.js \
-                   dist/chrome/popup/popup.js dist/chrome/popup/i18n.js \
-                   dist/firefox/engine.js dist/firefox/relay.js dist/firefox/background.js \
-                   dist/firefox/popup/popup.js dist/firefox/popup/i18n.js \
-                   dist/userscript/audio-compressor.user.js; do
-            node --check "$f"
-          done
+          find dist/firefox -type f -name '*.js' -print0 | xargs -0 -n1 node --check
 
-      - name: Validate manifests and version consistency
+      - name: Run unit test suite
+        run: node tools/ace2_unit.mjs
+
+      - name: Validate manifest, archive root, and version consistency
         run: |
           set -e
           python - <<'EOF'
           import json
-          v = json.load(open('src/version.json', encoding='utf-8'))['version']
-          for name in ('dist/chrome', 'dist/firefox'):
-              mf = json.load(open(f'{name}/manifest.json', encoding='utf-8'))
-              assert mf['version'] == v, f'{name}: {mf["version"]} != {v}'
-          us = open('dist/userscript/audio-compressor.user.js', encoding='utf-8').read()
-          assert f'@version      {v}' in us, 'userscript version mismatch'
-          print('versions consistent:', v)
-          EOF
-
-      - name: Archive contents (manifest.json at zip root)
-        run: |
-          set -e
-          cd dist/chrome && zip -qr /tmp/chrome.zip . && cd ../..
-          cd dist/firefox && zip -qr /tmp/firefox.zip . && cd ../..
-          python - <<'EOF'
+          import pathlib
           import zipfile
-          for z in ('/tmp/chrome.zip', '/tmp/firefox.zip'):
-              names = zipfile.ZipFile(z).namelist()
-              assert 'manifest.json' in names, f'{z}: manifest.json not at root'
-          print('archives ok')
+
+          v = json.loads(pathlib.Path('src/version.json').read_text(encoding='utf-8'))['version']
+          mf = json.loads(pathlib.Path('dist/firefox/manifest.json').read_text(encoding='utf-8'))
+          assert mf['version'] == v, f'manifest version mismatch: {mf["version"]} != {v}'
+          zp = pathlib.Path(f'dist-release/audio-compressor-everywhere-{v}-firefox.zip')
+          assert zp.exists(), f'missing archive: {zp}'
+          with zipfile.ZipFile(zp) as z:
+              names = z.namelist()
+              assert 'manifest.json' in names, f'{zp}: manifest.json not at root'
+          print('verified build & archive consistency:', v, zp.name)
           EOF
 
-      - name: Verify no secrets or build artifacts committed
+      - name: Verify repository tree cleanliness
         run: |
           set -e
-          ! git ls-files | grep -Ei '\.env$|^dist/|\.xpi$|\.zip$'
+          ! git ls-files | grep -Ei '\.env$|^dist/|\.xpi$|\.zip$|ff_diag\.log$'
           echo 'tree clean'

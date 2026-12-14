@@ -1,15 +1,15 @@
-name: Release
+name: Package Release Archive
 
 on:
-  push:
-    tags:
-      - 'v*'
-
-permissions:
-  contents: write
+  workflow_dispatch:
+    inputs:
+      verify_tag:
+        description: 'Optional version tag to verify against src/version.json (e.g. v2.4.2)'
+        required: false
+        default: ''
 
 jobs:
-  release:
+  package:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,52 +22,33 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Build
-        run: python build.py
-
-      - name: Version consistency gate
+      - name: Build Firefox extension and run unit tests
         run: |
           set -e
-          TAG="${GITHUB_REF_NAME#v}"
-          BASE="${TAG%%-*}"
-          echo "tag=$TAG base=$BASE"
-          test -n "$BASE"
+          python build.py --zip
+          find dist/firefox -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+          node tools/ace2_unit.mjs
+
+      - name: Verify optional tag matches src/version.json
+        if: ${{ inputs.verify_tag != '' }}
+        run: |
+          set -e
+          TAG="${{ inputs.verify_tag }}"
+          VER="${TAG#v}"
           python - <<EOF
           import json
           v = json.load(open('src/version.json', encoding='utf-8'))['version']
-          assert v == '$BASE', f'src/version.json ({v}) != tag base ($BASE)'
-          for name in ('dist/chrome', 'dist/firefox'):
-              mf = json.load(open(f'{name}/manifest.json', encoding='utf-8'))
-              assert mf['version'] == v
-          us = open('dist/userscript/audio-compressor.user.js', encoding='utf-8').read()
-          assert f'@version      {v}' in us
-          print('release version consistent:', v)
+          assert v == '$VER', f'src/version.json ({v}) != $VER'
+          print('tag version matched:', v)
           EOF
 
-      - name: Package artifacts (manifest.json at archive root)
-        run: |
-          set -e
-          mkdir -p artifacts
-          VER="${GITHUB_REF_NAME#v}"
-          (cd dist/chrome && zip -qr "../../artifacts/audio-compressor-chrome-${VER}.zip" .)
-          (cd dist/firefox && zip -qr "../../artifacts/audio-compressor-firefox-${VER}.zip" .)
-          cp dist/userscript/audio-compressor.user.js \
-             "artifacts/audio-compressor-${VER}.user.js"
-          (cd artifacts && sha256sum * > SHA256SUMS.txt)
+      - name: Upload unsigned build artifact for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: firefox-build
+          path: |
+            dist-release/*.zip
+            dist-release/*.sha256
 
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="${GITHUB_REF_NAME#v}"
-          BASE="${TAG%%-*}"
-          VER="$BASE"
-          PRERELEASE=""
-          [ "$TAG" != "$BASE" ] && PRERELEASE="--prerelease"
-          gh release create "$GITHUB_REF_NAME" \
-            --title "Audio Compressor Everywhere ${VER}" \
-            --generate-notes $PRERELEASE \
-            artifacts/* || gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
-
-      # Подпись AMO выполняется отдельно (защищённое окружение с секретами),
-      # не в этом workflow: подписанные XPI прикладываются к релизу вручную.
+      # Signed Mozilla XPI packages are built and signed offline/outside CI
+      # and attached manually to GitHub Releases. No AMO credentials exist in CI.

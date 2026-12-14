@@ -1,15 +1,16 @@
-"""Сборка Audio Compressor Everywhere.
+"""Сборка Audio Compressor Everywhere для Firefox.
 
-Ветка ace-2.0: цель — Firefox 2.0 (обратимый captureStream-движок, белый
-список). Userscript с историческим element-hook-движком собирается только
-с --legacy и остаётся артефактом 1.2.2; Chromium-сборка здесь не собирается
-(она живёт в main и тегах как исторический артефакт).
+Собирает Firefox-расширение (обратимый captureStream-движок + опциональный
+Isolated MP4 AudioWorklet/WebCodecs-конвейер) в dist/firefox и архив с
+контрольной суммой в dist-release/. Userscript с историческим
+element-hook-движком собирается только с --legacy и остаётся на 1.2.2;
+сборка Chromium в ветке 2.x не поддерживается.
 
 Версия — единственный источник истины src/version.json, проверяется
 согласованность во всех артефактах.
 
     python build.py            # dist/firefox
-    python build.py --zip      # + ZIP для about:debugging и SHA-256 в dist-release/
+    python build.py --zip      # + ZIP и SHA-256 в dist-release/
     python build.py --legacy   # + dist/userscript (1.2.2, исторический)
 """
 import hashlib
