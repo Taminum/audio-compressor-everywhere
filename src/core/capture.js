@@ -1846,7 +1846,7 @@ function acIsoStopWatchdogIfIdle() {
   acIsoWatchdogTimer = 0;
 }
 
-function acIsoSendSync(iso, seeked) {
+function acIsoSendSync(iso, seeked, forceSeeking) {
   if (!iso || iso.dead) return;
   const el = iso.el;
   const curKey = acSrcKey(el);
@@ -1861,7 +1861,8 @@ function acIsoSendSync(iso, seeked) {
   if (el.isConnected) iso.wasConnected = true;
   const userMuted = iso.active ? iso.virtual : AC_MUTED_DESC.get.call(el);
   const paused = !!(el.paused || el.ended);
-  const waiting = !paused && el.readyState < 3;
+  const seeking = !!(el.seeking || forceSeeking);
+  const waiting = !paused && (el.readyState < 3 || seeking);
   acPost({
     type: 'iso-sync',
     mediaId: iso.mediaId,
@@ -1869,6 +1870,7 @@ function acIsoSendSync(iso, seeked) {
     mediaTime: Number.isFinite(el.currentTime) ? el.currentTime : 0,
     paused,
     waiting,
+    seeking,
     playbackRate: Number.isFinite(el.playbackRate) && el.playbackRate > 0 ? el.playbackRate : 1,
     volume: Number.isFinite(el.volume) ? el.volume : 1,
     userMuted: !!userMuted,
@@ -1993,17 +1995,20 @@ function acIsoTrackEl(el) {
     el.addEventListener(type, fn);
     iso.offs.push(() => el.removeEventListener(type, fn));
   };
-  const syncNormal = () => acIsoSendSync(iso, false);
-  const syncSeeked = () => acIsoSendSync(iso, true);
+  const syncNormal = () => acIsoSendSync(iso, false, false);
+  const syncSeeking = () => acIsoSendSync(iso, false, true);
+  const syncSeeked = () => acIsoSendSync(iso, true, false);
   const onSrcMayChange = () => {
     if (acSrcKey(el) !== iso.srcKey) acIsoReleaseEl(el);
   };
   on('play', syncNormal);
   on('playing', syncNormal);
+  on('canplay', syncNormal);
+  on('canplaythrough', syncNormal);
   on('pause', syncNormal);
   on('waiting', syncNormal);
   on('stalled', syncNormal);
-  on('seeking', syncNormal);
+  on('seeking', syncSeeking);
   on('seeked', syncSeeked);
   on('ended', syncNormal);
   on('ratechange', syncNormal);

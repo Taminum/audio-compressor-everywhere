@@ -11,7 +11,7 @@ const AceMp4AudioDemux = (() => {
 
   const MAX_PRE_MOOV_BYTES = 512 * 1024; // 512 КБ для небольших non-faststart файлов
   const MAX_MOOV_BYTES = 8 * 1024 * 1024; // защита от аномального moov
-  const SOFT_COMPRESSED_BYTES = 4 * 1024 * 1024;
+  const SOFT_COMPRESSED_BYTES = 6 * 1024 * 1024; // ~6.5 мин AAC 128k — позволяет мгновенный seek назад без сети
   const MAX_COMPRESSED_BYTES = 12 * 1024 * 1024;
   const MAX_PARTIAL_SAMPLES = 16;
 
@@ -514,7 +514,7 @@ const AceMp4AudioDemux = (() => {
 
     evictIfNeeded() {
       if (!this.track || this.compressedBytes <= SOFT_COMPRESSED_BYTES) return;
-      const pastCutoffUs = Math.max(0, this.focusSec - 5) * 1e6;
+      const pastCutoffUs = Math.max(0, this.focusSec - 30) * 1e6;
       // 1. Сначала удаляем давно проигранные сжатые сэмплы
       for (const [idx, buf] of this.samplePayloads.entries()) {
         if (this.compressedBytes <= SOFT_COMPRESSED_BYTES) return;
@@ -541,6 +541,16 @@ const AceMp4AudioDemux = (() => {
 
     getSample(idx) {
       return this.samplePayloads.get(idx) || null;
+    }
+
+    hasContiguousSamples(startIdx, minCount = 5) {
+      if (!this.track || !this.track.count) return false;
+      const idx = Math.max(0, Math.min(this.track.count - 1, startIdx));
+      const need = Math.max(1, Math.min(minCount, this.track.count - idx));
+      for (let i = 0; i < need; i++) {
+        if (!this.samplePayloads.has(idx + i)) return false;
+      }
+      return true;
     }
 
     clearTempBuffers() {

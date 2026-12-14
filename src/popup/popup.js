@@ -757,6 +757,12 @@
       ? {
           activeAudio: !!isoSess.activeAudio,
           workletActive: !!isoSess.workletActive,
+          recoveryState: isoSess.recoveryState || null,
+          recoveriesCount: isoSess.recoveriesCount || 0,
+          lastRecoveryMs: isoSess.lastRecoveryMs ?? null,
+          seekCount: isoSess.seekCount || 0,
+          starvationCount: isoSess.starvationCount || 0,
+          rangeRequestsFiltered: isoSess.rangeRequestsFiltered || 0,
           acState: isoSess.acState || null,
           acSampleRate: isoSess.acSampleRate || 0,
           codec: isoSess.codec || null,

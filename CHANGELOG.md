@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.4.2] — 2026-12-14 (Firefox)
+
+### Fixed — Automatic Recovery After Buffering, Seeking, Range 206 & Starvation
+- **Explicit recovery state machine & seek/buffering lifecycle (`src/iso_audio_bg.js`, `src/iso_audio_worklet.js`, `src/core/capture.js`):**
+  - Processes `seeking` and `seeked` events **before** the `paused`/`waiting` early return so `seeked` fired while `readyState < 3` is never lost, immediately silences/flushes stale PCM, and waits for an `80 ms` clean pre-roll before resuming `AudioWorklet` playback with exact `alignSec`.
+  - Replaced abrupt `fadeGain = 0` on Worklet `flush` with the existing `5 ms` fade-out ramp (`0` glitches even on forced resync).
+  - Introduced distinct `waiting_data` temporary fail-open (`suspendToNative`) vs `failed_permanent` (DRM/unsupported format): during temporary missing data (forward seek beyond buffered bytes or `buffer_starvation` > `1.5 s`), native audio plays cleanly with user `muted = true` preserved and zero resync loops, and `tryRecoverIfReady()` automatically re-engages `Isolated MP4` as soon as `>= 5` contiguous samples arrive at `mediaTime`.
+  - Added `finalUrlMap` (`finalNormUrl -> initialUrl` per tab/frame) in `AceIsoAudio` so `Range 206` requests sent directly to a final CDN URL after a cached `302` still feed the active `IsoSession` demuxer.
+  - Subscribed to `canplay` / `canplaythrough` in `src/core/capture.js` and expanded demuxer backward-seek window (`SOFT_COMPRESSED_BYTES = 6 MB`, `focusSec - 30 s`, `hasContiguousSamples()`) in `src/core/mp4_audio_demux.js`.
+- **Anonymized recovery telemetry (`src/popup/popup.js`, `src/iso_audio_bg.js`):**
+  - Extended `isolatedAudio` in `Copy diagnostics` with `recoveryState`, `recoveriesCount`, `lastRecoveryMs`, `seekCount`, `starvationCount`, and `rangeRequestsFiltered` (strictly without URLs, headers, PCM, or tokens).
+
+### Verification & report
+- Range / throttling / recovery verification (`tools/ace242_check.mjs`, 45 s progressive MP4 `3.09 MB`, Firefox 162, `mock-cubeb`, `media.autoplay.block_webaudio = true`): `9/9 PASS` — forced buffering (`THD+N 0.63%`, `deltaR 1.00`, `0` glitches), forward seek beyond buffer `0:32` via real `Range 206` (`150 ms`, `THD+N 0.63%`, `0` glitches), backward seek `0:03` (`141 ms`, `THD+N 1.17%`, `0` glitches), 4 rapid consecutive seeks (`THD+N 0.65%`, `0` glitches), starvation `> 1.5 s` fail-open preserving `userMuted=true` + automatic recovery on new `Range 206` (`517 ms`, `THD+N 0.84%`, `0` glitches), `4.5 s` pause suspend/resume + anonymized `Copy diagnostics` (`0` leaks), total network transfer `3.42 MB / 3.09 MB` (`1.11×`, `3` requests), plus `Auto-CORS` priority regression.
+- `node tools/ace2_unit.mjs`: `ALL PASS` (`54/54`); `web-ext lint --source-dir dist/firefox`: `0` errors / `0` warnings / `0` notices.
+
 ## [2.4.1] — 2026-12-14 (Firefox)
 
 ### Fixed — Isolated MP4 Audio Continuity, Startup Reliability & UI Diagnostics

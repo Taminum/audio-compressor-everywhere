@@ -6,13 +6,22 @@
  * + непрерывный AudioWorklet ring-buffer рендерер (iso_audio_worklet.js) +
  * общий DSP-граф ACE (src/core/dsp.js).
  *
+ * Жизненный цикл восстановления (2.4.2):
+ *   - Чёткий конечный автомат recoveryState:
+ *     init -> ready -> active <-> buffering / paused / waiting_data / ab_bypass -> failed_permanent.
+ *   - События seeking/seeked обрабатываются ДО ветки waiting/paused и немедленно сбрасывают
+ *     устаревшие PCM-данные, исключая проигрывание старого буфера после перемотки.
+ *   - При временном отсутствии данных (seek за пределы скачанного, длительный starvation >1.5с)
+ *     сессия переходит в waiting_data (нативный звук возвращается с сохранением userMuted,
+ *     без двойного вывода и без зацикливания reset) и автоматически восстанавливается,
+ *     как только в demux приходят последовательные сэмплы на текущем mediaTime (включая Range 206
+ *     как по исходному URL, так и напрямую по конечному CDN URL после кэшированного 302).
+ *
  * Инварианты безопасности и отказоустойчивости:
  *   - НИКОГДА не модифицирует заголовки Access-Control-Allow-Origin для страницы;
  *   - НИКОГДА не передаёт байты, PCM или redirect-URL странице;
  *   - filter.write(ev.data) всегда выполняется сквозным pass-through в try/finally;
- *   - при DRM (pssh/sinf/enca/encv/schm/tenc), ошибке декодера/ворклета,
- *     длительном starvation, отключении или обрыве связи немедленно возвращает
- *     нативное воспроизведение (fail-open) с сохранением пользовательского mute.
+ *   - при DRM (pssh/sinf/enca/encv/schm/tenc) немедленно переходит в failed_permanent (fail-open).
  */
 const AceIsoAudio = (() => {
   'use strict';
@@ -22,16 +31,29 @@ const AceIsoAudio = (() => {
   const DECODE_TARGET_SEC = 1.35; // целевой запас аудио в ring buffer (в лимите <= 1.25 МБ)
   const MAX_IN_FLIGHT_DECODES = 12;
   const MIN_START_BUFFER_SEC = 0.12; // минимум 120 мс в буфере до мьюта нативного элемента
-  const DRIFT_DEADBAND_SEC = 0.018; // ±18 мс — 0% модуляции скорости (ниже порога заметности A/V)
-  const DRIFT_HARD_RESYNC_SEC = 0.25; // >250 мс — плавный flush + fade-in
+  const MIN_CONTIGUOUS_SAMPLES = 5; // ~110 мс сжатых сэмплов для чистого старта/восстановления
+  const DRIFT_DEADBAND_SEC = 0.018; // ±18 мс — 0% модуляции скорости
+  const DRIFT_HARD_RESYNC_SEC = 0.35; // >350 мс — плавный flush + fade-in (меньшие дрифты сводятся мягким PLL)
   const PLL_GAIN = 0.15;
   const PLL_MAX_ADJUST = 0.005; // ±0.5% (< 9 центов — незаметно на слух)
   const STARVATION_FAILOPEN_MS = 1500;
+  const RECOVERY_COOLDOWN_MS = 180;
   const PAUSE_SUSPEND_MS = 4000;
   const PENDING_TTL_MS = 60000;
   const MAX_PENDING_DEMUX = 16;
+  const MAX_FINAL_URL_MAP = 64;
 
   const ALLOWED_CT = ['video/mp4', 'audio/mp4', 'application/octet-stream', 'binary/octet-stream'];
+  const PERMANENT_REASONS = new Set([
+    'drm_encrypted',
+    'not_mp4',
+    'fragmented_mp4_unsupported',
+    'no_supported_audio_track',
+    'unsupported_webcodecs',
+    'audiocontext_suspended',
+    'decoder_configure_error',
+    'disposed',
+  ]);
 
   function normalizeMediaUrl(raw) {
     if (typeof raw !== 'string') return '';
@@ -78,6 +100,7 @@ const AceIsoAudio = (() => {
       this.graphPromise = null;
 
       this.streamSeq = 1;
+      this.recoveringSeq = 0; // защита от повторного resetStream пока набираются первые 120 мс
       this.nextDecodeIdx = 0;
       this.inFlightDecodes = 0;
       this.decodeSeqQueue = [];
@@ -100,15 +123,26 @@ const AceIsoAudio = (() => {
 
       this.mediaPaused = true;
       this.mediaWaiting = false;
+      this.mediaSeeking = false;
       this.mediaTime = 0;
       this.playbackRate = 1;
       this.volume = 1;
       this.userMuted = false;
       this.abBypass = false;
 
+      // Состояние жизненного цикла и восстановления
+      this.recoveryState = 'init';
+      this.permanentFail = false;
+      this.wasEverActive = false;
+      this.pendingSeek = false;
+      this.pendingSeekSec = 0;
+      this.recoveryStartedAt = 0;
+      this.recoveryReadyAt = 0;
+
       this.filteredDrift = 0;
       this.rateAdjust = 0;
       this.activeAudio = false;
+      this.awaitingRefill = false;
       this.emptySince = 0;
       this.suspendedByPause = false;
       this.pumpTimer = 0;
@@ -129,12 +163,17 @@ const AceIsoAudio = (() => {
         channels: 0,
         samplesDecoded: 0,
         resyncCount: 0,
+        recoveriesCount: 0,
+        lastRecoveryMs: null,
+        seekCount: 0,
+        starvationCount: 0,
         driftMs: [],
         decErr: null,
         failReason: null,
         activatedAt: 0,
         bytesFiltered: 0,
         requestsFiltered: 0,
+        rangeRequestsFiltered: 0,
       };
     }
 
@@ -144,8 +183,7 @@ const AceIsoAudio = (() => {
       if (demux) {
         demux.setFocusSec(this.mediaTime);
         if (demux.encrypted || demux.failed) {
-          this.metrics.failReason = demux.failReason || 'demux_failed';
-          this.failOpen(this.metrics.failReason);
+          this.failOpen(demux.failReason || 'demux_failed', false);
           return;
         }
         if (demux.moovParsed && demux.track) this.onDemuxReady();
@@ -153,25 +191,34 @@ const AceIsoAudio = (() => {
     }
 
     onDemuxReady() {
-      if (this.disposed || !this.demux || !this.demux.track || this.demux.encrypted) return;
+      if (this.disposed || this.permanentFail || !this.demux || !this.demux.track || this.demux.encrypted) return;
       this.metrics.codec = this.demux.track.codec;
       this.metrics.sampleRate = this.demux.track.sampleRate;
       this.metrics.channels = this.demux.track.channels;
+      if (this.recoveryState === 'init') this.recoveryState = 'ready';
       if (this.abBypass || !this.mgr.isEnabledForTab(this.tabId)) return;
       this.ensureAudioGraph().then(ok => {
-        if (!ok || this.disposed) return;
+        if (!ok || this.disposed || this.permanentFail) return;
         this.initDecoder();
-        if (this.streamPushedFrames === 0) {
-          this.nextDecodeIdx = this.demux.findSampleBySec(this.mediaTime);
-          this.streamStartSec = this.mediaTime;
-          this.pushedUntilSec = this.mediaTime;
+        if (!this.activeAudio) {
+          this.tryRecoverIfReady();
+        } else {
+          this.pumpDecode();
         }
-        this.pumpDecode();
       });
     }
 
+    onDataArrived() {
+      if (this.disposed || this.permanentFail || !this.demux || !this.demux.moovParsed || this.demux.encrypted) return;
+      if (this.activeAudio) {
+        this.pumpDecode();
+      } else {
+        this.tryRecoverIfReady();
+      }
+    }
+
     ensureAudioGraph() {
-      if (this.disposed) return Promise.resolve(false);
+      if (this.disposed || this.permanentFail) return Promise.resolve(false);
       if (this.ac && this.worklet) {
         if (this.ac.state === 'suspended' && !this.mediaPaused && !this.abBypass) {
           return this.ac.resume().then(() => {
@@ -186,7 +233,7 @@ const AceIsoAudio = (() => {
 
       this.graphPromise = (async () => {
         if (typeof AudioContext !== 'function' || typeof AudioDecoder !== 'function' || typeof AudioWorkletNode !== 'function') {
-          this.failOpen('unsupported_webcodecs');
+          this.failOpen('unsupported_webcodecs', false);
           return false;
         }
         let ac = null;
@@ -197,7 +244,7 @@ const AceIsoAudio = (() => {
           this.metrics.acSampleRate = ac.sampleRate;
           if (ac.state !== 'running') {
             try { ac.close(); } catch {}
-            this.failOpen('audiocontext_suspended');
+            this.failOpen('audiocontext_suspended', false);
             return false;
           }
           if (this.disposed) {
@@ -238,12 +285,11 @@ const AceIsoAudio = (() => {
           this.inAn = inAn;
           this.outAn = outAn;
           this.outGain = outGain;
-          // Синхронизируем стартовый seq с ворклетом
           this.worklet.port.postMessage({ type: 'flush', seq: this.streamSeq });
           return true;
         } catch (e) {
           if (ac) try { ac.close(); } catch {}
-          this.failOpen('worklet_init_error:' + String(e));
+          this.failOpen('worklet_init_error:' + String(e), false);
           return false;
         } finally {
           this.graphPromise = null;
@@ -268,11 +314,12 @@ const AceIsoAudio = (() => {
       this.clippedSamples = msg.clippedSamples || 0;
       this.framesRendered = msg.framesRendered || 0;
 
-      if (this.activeAudio && !this.mediaPaused && !this.mediaWaiting) {
+      if (this.activeAudio && !this.mediaPaused && !this.mediaWaiting && !this.mediaSeeking) {
         if (this.workletBufferedMs === 0 || msg.starvedMs > 0) {
           if (!this.emptySince) this.emptySince = Date.now();
           if (msg.starvedMs > STARVATION_FAILOPEN_MS || Date.now() - this.emptySince >= STARVATION_FAILOPEN_MS) {
-            this.failOpen('buffer_starvation', true);
+            this.metrics.starvationCount++;
+            this.suspendToNative('buffer_starvation');
             return;
           }
         } else if (this.workletBufferedMs >= 40) {
@@ -281,7 +328,7 @@ const AceIsoAudio = (() => {
       } else {
         this.emptySince = 0;
       }
-      if (!this.mediaPaused && !this.mediaWaiting && !this.abBypass) {
+      if (!this.mediaPaused && !this.mediaWaiting && !this.mediaSeeking && !this.abBypass) {
         this.pumpDecode();
       }
     }
@@ -293,7 +340,12 @@ const AceIsoAudio = (() => {
     }
 
     initDecoder() {
-      if (this.decoder || this.disposed || !this.demux || !this.demux.track || this.demux.encrypted) return;
+      if (this.disposed || this.permanentFail || !this.demux || !this.demux.track || this.demux.encrypted) return;
+      if (this.decoder && this.decoder.state === 'configured') return;
+      if (this.decoder) {
+        try { this.decoder.close(); } catch {}
+        this.decoder = null;
+      }
       const track = this.demux.track;
       const cfg = {
         codec: track.codec,
@@ -346,59 +398,89 @@ const AceIsoAudio = (() => {
               }, transfer);
 
               const minFrames = Math.round(sr * MIN_START_BUFFER_SEC);
-              if (!this.activeAudio && this.streamPushedFrames >= minFrames && !this.mediaPaused && !this.mediaWaiting && !this.abBypass && this.mgr.isEnabledForTab(this.tabId)) {
+              const refillFrames = Math.round(sr * 0.08);
+              const nearEnd = this.demux && this.demux.track && this.nextDecodeIdx >= this.demux.track.count;
+              if (
+                this.activeAudio &&
+                this.awaitingRefill &&
+                (this.streamPushedFrames >= refillFrames || (nearEnd && this.streamPushedFrames > 0)) &&
+                !this.mediaPaused &&
+                !this.mediaWaiting &&
+                !this.mediaSeeking &&
+                !this.abBypass
+              ) {
+                this.awaitingRefill = false;
+                const latency = this.ac ? (this.ac.outputLatency || this.ac.baseLatency || 0) : 0;
+                this.postWorkletSync(true, this.mediaTime + latency * this.playbackRate);
+              } else if (
+                !this.activeAudio &&
+                (this.streamPushedFrames >= minFrames || (nearEnd && this.streamPushedFrames > 0)) &&
+                !this.mediaPaused &&
+                !this.mediaWaiting &&
+                !this.mediaSeeking &&
+                !this.abBypass &&
+                this.mgr.isEnabledForTab(this.tabId)
+              ) {
                 this.activateOutput();
               }
             } catch (e) {
               this.metrics.decErr = String(e);
-              this.failOpen('decoder_output_error');
+              this.suspendToNative('decoder_output_error');
             } finally {
               try { audioData.close(); } catch {}
             }
           },
           error: e => {
             this.metrics.decErr = String(e);
-            this.failOpen('decoder_error');
+            this.decoder = null;
+            this.suspendToNative('decoder_error');
           },
         });
         this.decoder.configure(cfg);
       } catch (e) {
         this.metrics.decErr = String(e);
-        this.failOpen('decoder_configure_error');
+        this.failOpen('decoder_configure_error', false);
+      }
+    }
+
+    flushWorkletOnly() {
+      this.streamSeq++;
+      this.recoveringSeq = 0;
+      this.hasTelemetry = false;
+      this.streamPushedFrames = 0;
+      this.workletBufferedMs = 0;
+      this.workletBufferedBytes = 0;
+      this.inFlightDecodes = 0;
+      this.decodeSeqQueue = [];
+      this.filteredDrift = 0;
+      this.rateAdjust = 0;
+      this.emptySince = 0;
+      if (this.worklet) {
+        try { this.worklet.port.postMessage({ type: 'flush', seq: this.streamSeq }); } catch {}
       }
     }
 
     resetStream(mediaSec, countResync) {
-      this.streamSeq++;
-      this.hasTelemetry = false;
-      this.streamPushedFrames = 0;
+      this.flushWorkletOnly();
       this.streamStartSec = mediaSec;
       this.pushedUntilSec = mediaSec;
-      this.filteredDrift = 0;
-      this.rateAdjust = 0;
-      this.inFlightDecodes = 0;
-      this.decodeSeqQueue = [];
-      this.workletBufferedMs = 0;
-      this.workletBufferedBytes = 0;
+      this.recoveringSeq = this.streamSeq;
 
-      if (this.worklet) {
-        this.worklet.port.postMessage({ type: 'flush', seq: this.streamSeq });
-      }
-      if (this.decoder && this.demux && this.demux.track) {
-        try {
-          if (this.decoder.state === 'configured') {
+      if (this.demux && this.demux.track && !this.demux.encrypted) {
+        if (!this.decoder || this.decoder.state !== 'configured') {
+          this.initDecoder();
+        } else {
+          try {
             this.decoder.reset();
             const track = this.demux.track;
             const cfg = { codec: track.codec, sampleRate: track.sampleRate, numberOfChannels: track.channels };
             if (track.description) cfg.description = track.description;
             this.decoder.configure(cfg);
+          } catch {
+            this.decoder = null;
+            this.initDecoder();
           }
-        } catch {
-          this.failOpen('decoder_reset_error');
-          return;
         }
-      }
-      if (this.demux && this.demux.track) {
         this.nextDecodeIdx = this.demux.findSampleBySec(mediaSec);
       }
       if (countResync) this.metrics.resyncCount++;
@@ -417,14 +499,87 @@ const AceIsoAudio = (() => {
       this.worklet.port.postMessage(msg);
     }
 
+    // Временный fail-open на нативный звук (при seek за пределы скачанного или starvation):
+    // demux сохраняется, при поступлении данных на mediaTime сессия автоматически восстановится.
+    suspendToNative(reason) {
+      if (reason) this.metrics.failReason = reason;
+      const wasActive = this.activeAudio;
+      this.activeAudio = false;
+      this.awaitingRefill = false;
+      this.recoveryState = 'waiting_data';
+      this.recoveryStartedAt = Date.now();
+      this.recoveryReadyAt = this.recoveryStartedAt + RECOVERY_COOLDOWN_MS;
+      this.postWorkletSync(false);
+      if (this.outGain && this.ac) {
+        try { this.outGain.gain.setTargetAtTime(0, this.ac.currentTime, 0.012); } catch {}
+      }
+      clearInterval(this.pumpTimer);
+      clearInterval(this.hbTimer);
+      this.pumpTimer = 0;
+      this.hbTimer = 0;
+      this.flushWorkletOnly();
+      if (wasActive || reason) {
+        this.mgr.postToFrame(this.tabId, this.frameId, {
+          type: 'iso-state',
+          mediaId: this.mediaId,
+          active: false,
+          reason: reason || 'waiting_data',
+        });
+      }
+    }
+
+    tryRecoverIfReady() {
+      if (this.disposed || this.permanentFail || this.activeAudio || this.abBypass) return false;
+      if (this.mediaPaused || this.mediaWaiting || this.mediaSeeking) return false;
+      if (!this.demux || !this.demux.moovParsed || !this.demux.track || this.demux.encrypted) return false;
+      if (!this.mgr.isEnabledForTab(this.tabId)) return false;
+      if (Date.now() < this.recoveryReadyAt) return false;
+
+      const startIdx = this.demux.findSampleBySec(this.mediaTime);
+      if (!this.demux.hasContiguousSamples(startIdx, MIN_CONTIGUOUS_SAMPLES)) {
+        if (this.wasEverActive && this.recoveryState !== 'waiting_data') {
+          this.recoveryState = 'waiting_data';
+          if (!this.recoveryStartedAt) this.recoveryStartedAt = Date.now();
+        }
+        return false;
+      }
+
+      if (!this.ac || !this.worklet) {
+        this.onDemuxReady();
+        return true;
+      }
+      if (this.ac.state === 'suspended') {
+        this.ac.resume().then(() => {
+          if (!this.disposed) this.tryRecoverIfReady();
+        }).catch(() => {});
+        return true;
+      }
+
+      // Уже запущен набор буфера для этого streamSeq в окрестности mediaTime — просто подкачиваем
+      if (
+        this.recoveringSeq === this.streamSeq &&
+        this.streamPushedFrames > 0 &&
+        Math.abs(this.streamStartSec - this.mediaTime) < 0.6
+      ) {
+        this.pumpDecode();
+        return true;
+      }
+
+      if (!this.recoveryStartedAt && this.wasEverActive) this.recoveryStartedAt = Date.now();
+      this.pendingSeek = false;
+      this.resetStream(this.mediaTime + 0.04 * this.playbackRate, this.wasEverActive);
+      return true;
+    }
+
     onSync(msg) {
-      if (this.disposed) return;
+      if (this.disposed || this.permanentFail) return;
       const prevPaused = this.mediaPaused;
       const prevWaiting = this.mediaWaiting;
       const prevRate = this.playbackRate;
 
       this.mediaPaused = !!msg.paused;
-      this.mediaWaiting = !!msg.waiting;
+      this.mediaSeeking = !!msg.seeking;
+      this.mediaWaiting = !!msg.waiting || this.mediaSeeking;
       this.playbackRate = Number.isFinite(msg.playbackRate) && msg.playbackRate > 0 ? msg.playbackRate : 1;
       this.volume = Number.isFinite(msg.volume) ? Math.max(0, Math.min(1, msg.volume)) : 1;
       this.userMuted = !!msg.userMuted;
@@ -441,24 +596,41 @@ const AceIsoAudio = (() => {
 
       if (this.abBypass || !this.mgr.isEnabledForTab(this.tabId)) return;
 
+      // КРИТИЧНО: seeking / seeked обрабатываются ДО раннего return при waiting/paused!
+      // Никогда не теряем seeked во время буферизации и не проигрываем старый PCM.
+      if (msg.seeking && !this.pendingSeek) {
+        this.pendingSeek = true;
+        this.pendingSeekSec = this.mediaTime;
+        this.metrics.seekCount++;
+        this.postWorkletSync(false);
+        this.flushWorkletOnly();
+      }
+      if (msg.seeked) {
+        if (!this.pendingSeek) this.metrics.seekCount++;
+        this.pendingSeek = true;
+        this.pendingSeekSec = this.mediaTime;
+        this.postWorkletSync(false);
+        this.flushWorkletOnly();
+      }
+
       if (this.mediaPaused || this.mediaWaiting) {
         this.postWorkletSync(false);
-        if (this.mediaPaused && !this.pauseSuspendTimer) {
-          this.pauseSuspendTimer = setTimeout(() => {
-            this.pauseSuspendTimer = 0;
-            if (this.mediaPaused && !this.disposed) {
-              this.suspendedByPause = true;
-              this.streamSeq++;
-              this.hasTelemetry = false;
-              this.streamPushedFrames = 0;
-              this.workletBufferedMs = 0;
-              this.workletBufferedBytes = 0;
-              this.inFlightDecodes = 0;
-              this.decodeSeqQueue = [];
-              if (this.worklet) this.worklet.port.postMessage({ type: 'flush', seq: this.streamSeq });
-              if (this.ac && this.ac.state === 'running') this.ac.suspend().catch(() => {});
-            }
-          }, PAUSE_SUSPEND_MS);
+        this.emptySince = 0;
+        if (this.mediaPaused) {
+          this.recoveryState = 'paused';
+          if (!this.pauseSuspendTimer) {
+            this.pauseSuspendTimer = setTimeout(() => {
+              this.pauseSuspendTimer = 0;
+              if (this.mediaPaused && !this.disposed) {
+                this.suspendedByPause = true;
+                this.flushWorkletOnly();
+                if (this.ac && this.ac.state === 'running') this.ac.suspend().catch(() => {});
+              }
+            }, PAUSE_SUSPEND_MS);
+          }
+        } else {
+          this.recoveryState = 'buffering';
+          if (!this.recoveryStartedAt && this.wasEverActive) this.recoveryStartedAt = Date.now();
         }
         return;
       }
@@ -473,24 +645,22 @@ const AceIsoAudio = (() => {
         this.suspendedByPause = false;
         this.ac.resume().then(() => {
           if (this.disposed || this.mediaPaused || this.mediaWaiting || this.abBypass) return;
-          if (wasLongPause || this.streamPushedFrames === 0) {
-            this.resetStream(this.mediaTime, false);
+          if (!this.activeAudio) {
+            this.tryRecoverIfReady();
+          } else if (wasLongPause || this.pendingSeek || this.streamPushedFrames === 0) {
+            this.handleActiveSeekOrRefill();
+          } else {
+            this.recoveryState = 'active';
+            this.postWorkletSync(true);
           }
-          if (this.activeAudio) this.postWorkletSync(true);
         }).catch(() => {});
         return;
       }
 
       if (this.activeAudio && this.ac && this.ac.state === 'running') {
-        if (this.suspendedByPause || this.streamPushedFrames === 0) {
+        if (this.suspendedByPause || this.pendingSeek || this.streamPushedFrames === 0) {
           this.suspendedByPause = false;
-          this.resetStream(this.mediaTime, false);
-          this.postWorkletSync(true);
-          return;
-        }
-        if (msg.seeked) {
-          this.resetStream(this.mediaTime, true);
-          this.postWorkletSync(true);
+          this.handleActiveSeekOrRefill();
           return;
         }
         if (this.hasTelemetry) {
@@ -509,18 +679,20 @@ const AceIsoAudio = (() => {
 
           if (jumpedBack || absDrift > DRIFT_HARD_RESYNC_SEC) {
             const targetIdx = this.demux && this.demux.track ? this.demux.findSampleBySec(this.mediaTime) : -1;
-            const hasTargetSample = targetIdx >= 0 && !!(this.demux && this.demux.getSample(targetIdx));
-            if (hasTargetSample) {
+            if (targetIdx >= 0 && this.demux.hasContiguousSamples(targetIdx, MIN_CONTIGUOUS_SAMPLES)) {
+              this.awaitingRefill = true;
               this.resetStream(this.mediaTime, true);
-              this.postWorkletSync(true);
               return;
             }
-            // Данных в demux на целевую позицию нет: не сбрасываем буфер в цикле — отслеживаем starvation
+            // Данных в demux на целевую позицию ещё нет — не зацикливаем reset, ждём или временно уходим в waiting_data
             if (!this.emptySince) this.emptySince = Date.now();
             if (Date.now() - this.emptySince >= STARVATION_FAILOPEN_MS) {
-              this.failOpen('buffer_starvation', true);
+              this.metrics.starvationCount++;
+              this.suspendToNative('buffer_starvation');
               return;
             }
+            this.postWorkletSync(false);
+            return;
           }
 
           this.filteredDrift = prevPaused || prevWaiting ? drift : this.filteredDrift * 0.65 + drift * 0.35;
@@ -530,41 +702,76 @@ const AceIsoAudio = (() => {
             this.rateAdjust = Math.max(-PLL_MAX_ADJUST, Math.min(PLL_MAX_ADJUST, this.filteredDrift * PLL_GAIN));
           }
         }
-        this.postWorkletSync(true);
+        this.recoveryState = 'active';
+        if (!this.awaitingRefill) this.postWorkletSync(true);
         this.pumpDecode();
-      } else if (this.demux && this.demux.moovParsed && this.demux.track && !this.demux.encrypted) {
-        if (!this.ac || !this.worklet) this.onDemuxReady();
-        else {
-          this.initDecoder();
-          if (msg.seeked || this.streamPushedFrames === 0) {
-            this.resetStream(this.mediaTime, false);
-          } else {
-            this.pumpDecode();
-          }
+      } else {
+        this.tryRecoverIfReady();
+      }
+    }
+
+    handleActiveSeekOrRefill() {
+      const targetSec = this.mediaTime;
+      const startIdx = this.demux && this.demux.track ? this.demux.findSampleBySec(targetSec) : -1;
+      if (startIdx >= 0 && this.demux.hasContiguousSamples(startIdx, MIN_CONTIGUOUS_SAMPLES)) {
+        const hadSeek = this.pendingSeek;
+        this.pendingSeek = false;
+        const wasBuffering = this.recoveryState === 'buffering';
+        this.awaitingRefill = true;
+        this.resetStream(targetSec + 0.04 * this.playbackRate, hadSeek);
+        this.recoveryState = 'active';
+        if (wasBuffering && this.recoveryStartedAt) {
+          this.metrics.recoveriesCount++;
+          this.metrics.lastRecoveryMs = Math.max(0, Date.now() - this.recoveryStartedAt);
+          this.recoveryStartedAt = 0;
         }
+      } else {
+        // После перемотки/буферизации видео уже играет, а новых байтов на targetSec ещё нет:
+        // немедленно возвращаем нативный звук (waiting_data), и восстановимся как только придут байты Range 206!
+        this.pendingSeek = false;
+        this.awaitingRefill = false;
+        this.suspendToNative('seeking_wait_data');
       }
     }
 
     setAbBypass(on) {
       this.abBypass = !!on;
       if (this.abBypass) {
+        this.recoveryState = 'ab_bypass';
         this.failOpen('ab_bypass', true);
-      } else if (this.demux && this.demux.moovParsed && !this.demux.encrypted && !this.mediaPaused) {
+      } else if (!this.permanentFail && this.demux && this.demux.moovParsed && !this.demux.encrypted) {
         this.metrics.failReason = null;
-        this.onDemuxReady();
+        this.recoveryState = 'ready';
+        this.recoveryReadyAt = 0;
+        if (!this.mediaPaused && !this.mediaWaiting) this.tryRecoverIfReady();
       }
     }
 
     activateOutput() {
-      if (this.disposed || !this.ac || this.ac.state !== 'running' || !this.worklet || !this.demux || !this.demux.track) return;
-      if (this.mediaPaused || this.mediaWaiting || this.abBypass) return;
+      if (this.disposed || this.permanentFail || !this.ac || this.ac.state !== 'running' || !this.worklet || !this.demux || !this.demux.track) return;
+      if (this.mediaPaused || this.mediaWaiting || this.mediaSeeking || this.abBypass) return;
 
+      const isRecovery = this.wasEverActive;
+      this.wasEverActive = true;
       this.activeAudio = true;
+      this.pendingSeek = false;
+      this.recoveryState = 'active';
+      this.metrics.failReason = null;
       this.metrics.activatedAt = Date.now();
+      if (isRecovery) {
+        this.metrics.recoveriesCount++;
+        if (this.recoveryStartedAt) {
+          this.metrics.lastRecoveryMs = Math.max(0, this.metrics.activatedAt - this.recoveryStartedAt);
+          this.recoveryStartedAt = 0;
+        }
+      }
       this.rateAdjust = 0;
       this.filteredDrift = 0;
       const latency = (this.ac.outputLatency || this.ac.baseLatency || 0);
-      // Точное выравнивание стартового сэмпла к текущему mediaTime (убирает начальный дрифт)
+      if (this.outGain) {
+        const targetGain = this.userMuted ? 0 : this.volume;
+        this.outGain.gain.setTargetAtTime(targetGain, this.ac.currentTime, 0.012);
+      }
       this.postWorkletSync(true, this.mediaTime + latency * this.playbackRate);
 
       this.mgr.postToFrame(this.tabId, this.frameId, {
@@ -612,8 +819,8 @@ const AceIsoAudio = (() => {
     }
 
     pumpDecode() {
-      if (this.disposed || !this.demux || !this.demux.track || this.demux.encrypted) return;
-      if (this.mediaPaused || this.mediaWaiting || this.abBypass) return;
+      if (this.disposed || this.permanentFail || !this.demux || !this.demux.track || this.demux.encrypted) return;
+      if (this.mediaPaused || this.mediaWaiting || this.mediaSeeking || this.abBypass) return;
       if (!this.decoder || this.decoder.state !== 'configured' || !this.worklet) return;
 
       const track = this.demux.track;
@@ -645,16 +852,22 @@ const AceIsoAudio = (() => {
           this.inFlightDecodes = Math.max(0, this.inFlightDecodes - 1);
           this.decodeSeqQueue.pop();
           this.metrics.decErr = String(e);
-          this.failOpen('decode_chunk_error');
+          this.suspendToNative('decode_chunk_error');
           return;
         }
       }
     }
 
     failOpen(reason, keepDemux = false) {
-      if (reason && reason !== 'ab_bypass' && !this.metrics.failReason) this.metrics.failReason = reason;
+      const isPermanent = !keepDemux && reason && (PERMANENT_REASONS.has(reason) || String(reason).startsWith('worklet_init_error'));
+      if (isPermanent) {
+        this.permanentFail = true;
+        this.recoveryState = 'failed_permanent';
+      }
+      if (reason && reason !== 'ab_bypass') this.metrics.failReason = reason;
       const wasActive = this.activeAudio;
       this.activeAudio = false;
+      this.awaitingRefill = false;
       this.emptySince = 0;
       this.postWorkletSync(false);
       if (this.outGain && this.ac) {
@@ -674,18 +887,7 @@ const AceIsoAudio = (() => {
           reason: reason || 'released',
         });
       }
-      if (!keepDemux) {
-        this.streamSeq++;
-        this.hasTelemetry = false;
-        this.streamPushedFrames = 0;
-        this.workletBufferedMs = 0;
-        this.workletBufferedBytes = 0;
-        this.inFlightDecodes = 0;
-        this.decodeSeqQueue = [];
-        if (this.worklet) {
-          try { this.worklet.port.postMessage({ type: 'flush', seq: this.streamSeq }); } catch {}
-        }
-      }
+      this.flushWorkletOnly();
     }
 
     dispose() {
@@ -726,6 +928,11 @@ const AceIsoAudio = (() => {
         mediaId: this.mediaId,
         activeAudio: this.activeAudio,
         workletActive: !!this.worklet,
+        recoveryState: this.recoveryState,
+        recoveriesCount: this.metrics.recoveriesCount,
+        lastRecoveryMs: this.metrics.lastRecoveryMs,
+        seekCount: this.metrics.seekCount,
+        starvationCount: this.metrics.starvationCount,
         abBypass: this.abBypass,
         acState: this.ac ? this.ac.state : this.metrics.acState,
         acSampleRate: this.ac ? this.ac.sampleRate : this.metrics.acSampleRate,
@@ -745,6 +952,7 @@ const AceIsoAudio = (() => {
         clippedSamples: this.clippedSamples,
         framesRendered: this.framesRendered,
         requestsFiltered: this.metrics.requestsFiltered,
+        rangeRequestsFiltered: this.metrics.rangeRequestsFiltered,
         bytesFiltered: this.metrics.bytesFiltered,
         resyncCount: this.metrics.resyncCount,
         driftSamplesCount: sorted.length,
@@ -764,7 +972,8 @@ const AceIsoAudio = (() => {
       this.allowedTabOrigins = new Map(); // tabId -> { topOrigin, allowed }
       this.ports = new Map(); // "tabId:frameId" -> { port, pageOrigin, tabId, frameId }
       this.sessions = new Map(); // "tabId:frameId:mediaId" -> IsoSession
-      this.pendingDemux = new Map(); // "tabId:frameId:normUrl" -> { sess, demux, createdAt, requestsFiltered, bytesFiltered }
+      this.pendingDemux = new Map(); // "tabId:frameId:normUrl" -> { sess, demux, createdAt, requestsFiltered, rangeRequestsFiltered, bytesFiltered }
+      this.finalUrlMap = new Map(); // "tabId:frameId:finalNormUrl" -> initialNormUrl (для Range 206 после кэшированного 302)
       this.reqMeta = new Map(); // requestId -> { tabId, frameId, initialUrl }
       this.activeFilters = new Set();
       this.hooked = false;
@@ -871,6 +1080,7 @@ const AceIsoAudio = (() => {
       }
       this.activeFilters.clear();
       this.reqMeta.clear();
+      this.finalUrlMap.clear();
       for (const s of [...this.sessions.values()]) this.disposeSession(s);
       for (const p of this.pendingDemux.values()) p.demux.dispose();
       this.pendingDemux.clear();
@@ -883,14 +1093,18 @@ const AceIsoAudio = (() => {
     }
 
     disposeTab(tabId) {
+      const prefix = tabId + ':';
       for (const s of [...this.sessions.values()]) {
         if (s.tabId === tabId) this.disposeSession(s);
       }
       for (const [k, p] of [...this.pendingDemux.entries()]) {
-        if (k.startsWith(tabId + ':')) {
+        if (k.startsWith(prefix)) {
           p.demux.dispose();
           this.pendingDemux.delete(k);
         }
+      }
+      for (const k of [...this.finalUrlMap.keys()]) {
+        if (k.startsWith(prefix)) this.finalUrlMap.delete(k);
       }
     }
 
@@ -960,6 +1174,7 @@ const AceIsoAudio = (() => {
           this.pendingDemux.delete(pKey);
           pend.sess = sess;
           sess.metrics.requestsFiltered += pend.requestsFiltered;
+          sess.metrics.rangeRequestsFiltered += pend.rangeRequestsFiltered || 0;
           sess.metrics.bytesFiltered += pend.bytesFiltered;
           sess.attachDemux(pend.demux);
         }
@@ -1016,18 +1231,40 @@ const AceIsoAudio = (() => {
       }
     }
 
-    findTargetForMedia(tabId, frameId, initialUrl) {
+    rememberFinalUrl(tabId, frameId, finalUrl, initialUrl) {
+      if (!finalUrl || !initialUrl || finalUrl === initialUrl) return;
+      const key = this.pendingKey(tabId, frameId, finalUrl);
+      if (this.finalUrlMap.size >= MAX_FINAL_URL_MAP && !this.finalUrlMap.has(key)) {
+        const oldest = this.finalUrlMap.keys().next().value;
+        this.finalUrlMap.delete(oldest);
+      }
+      this.finalUrlMap.set(key, initialUrl);
+    }
+
+    findTargetForMedia(tabId, frameId, initialUrl, finalUrl) {
+      const mappedInitial =
+        this.finalUrlMap.get(this.pendingKey(tabId, frameId, initialUrl)) ||
+        (finalUrl ? this.finalUrlMap.get(this.pendingKey(tabId, frameId, finalUrl)) : null) ||
+        initialUrl;
+
       for (const s of this.sessions.values()) {
-        if (s.tabId === tabId && s.frameId === frameId && s.srcUrl === initialUrl) {
+        if (s.tabId === tabId && s.frameId === frameId && (s.srcUrl === mappedInitial || s.srcUrl === initialUrl)) {
           if (!s.demux) s.attachDemux(new AceMp4AudioDemux.Demuxer());
-          return { sess: s, demux: s.demux, requestsFiltered: 0, bytesFiltered: 0 };
+          return { sess: s, demux: s.demux, requestsFiltered: 0, rangeRequestsFiltered: 0, bytesFiltered: 0 };
         }
       }
       this.prunePending();
-      const pKey = this.pendingKey(tabId, frameId, initialUrl);
+      const pKey = this.pendingKey(tabId, frameId, mappedInitial);
       let slot = this.pendingDemux.get(pKey);
       if (!slot) {
-        slot = { sess: null, demux: new AceMp4AudioDemux.Demuxer(), createdAt: Date.now(), requestsFiltered: 0, bytesFiltered: 0 };
+        slot = {
+          sess: null,
+          demux: new AceMp4AudioDemux.Demuxer(),
+          createdAt: Date.now(),
+          requestsFiltered: 0,
+          rangeRequestsFiltered: 0,
+          bytesFiltered: 0,
+        };
         this.pendingDemux.set(pKey, slot);
       }
       return slot;
@@ -1039,10 +1276,11 @@ const AceIsoAudio = (() => {
       this.stats.hdrRecv++;
       if (!this.requestAllowed(d)) { this.stats.skipAllow++; return; }
 
+      const finalNorm = normalizeMediaUrl(d.url);
       const meta = this.reqMeta.get(d.requestId) || {
         tabId: d.tabId,
         frameId: d.frameId ?? 0,
-        initialUrl: normalizeMediaUrl(d.url),
+        initialUrl: finalNorm,
       };
       if (!meta.initialUrl) return;
 
@@ -1077,11 +1315,18 @@ const AceIsoAudio = (() => {
         }
       }
 
-      const slot = this.findTargetForMedia(meta.tabId, meta.frameId, meta.initialUrl);
+      this.rememberFinalUrl(meta.tabId, meta.frameId, finalNorm, meta.initialUrl);
+      const slot = this.findTargetForMedia(meta.tabId, meta.frameId, meta.initialUrl, finalNorm);
       const demux = slot.demux;
       if (!demux || demux.failed || demux.encrypted) return;
-      if (slot.sess) slot.sess.metrics.requestsFiltered++;
-      else slot.requestsFiltered++;
+      const isRange = d.statusCode === 206;
+      if (slot.sess) {
+        slot.sess.metrics.requestsFiltered++;
+        if (isRange) slot.sess.metrics.rangeRequestsFiltered++;
+      } else {
+        slot.requestsFiltered++;
+        if (isRange) slot.rangeRequestsFiltered++;
+      }
 
       let filter;
       try {
@@ -1103,8 +1348,8 @@ const AceIsoAudio = (() => {
             if (sess && !sess.disposed) {
               sess.metrics.bytesFiltered += u8.byteLength;
               if (becameReady) sess.onDemuxReady();
-              else if (demux.encrypted || demux.failed) sess.failOpen(demux.failReason || 'demux_failed');
-              else if (demux.moovParsed) sess.pumpDecode();
+              else if (demux.encrypted || demux.failed) sess.failOpen(demux.failReason || 'demux_failed', false);
+              else if (demux.moovParsed) sess.onDataArrived();
             } else {
               slot.bytesFiltered += u8.byteLength;
             }

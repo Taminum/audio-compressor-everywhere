@@ -1,0 +1,671 @@
+{
+  "date": "2026-12-14T15:01:19.172Z",
+  "version": "2.4.2",
+  "checks": [
+    {
+      "name": "0. mock-cubeb audio isolation proven before any play()",
+      "ok": true,
+      "detail": {
+        "version": "162.0",
+        "mock": true,
+        "volumeScale": "0.0"
+      }
+    },
+    {
+      "name": "1. Forced buffering recovers automatically without reload + clean PCM",
+      "ok": true,
+      "detail": {
+        "midState": "buffering",
+        "midRs": 1,
+        "bufRecoveryMs": 5753,
+        "thd": 0.63,
+        "deltaR": 1,
+        "glitches": 0,
+        "recoveries": 1
+      }
+    },
+    {
+      "name": "2. Seek forward beyond buffered bytes (Range 206) recovers automatically + clean PCM",
+      "ok": true,
+      "detail": {
+        "seekFwdMs": 150,
+        "rangeReqs": 1,
+        "bgRangeReqs": 2,
+        "thd": 0.63,
+        "glitches": 0,
+        "driftMax": 330.1
+      }
+    },
+    {
+      "name": "3. Seek backward recovers cleanly without full redownload + clean PCM",
+      "ok": true,
+      "detail": {
+        "seekBackMs": 141,
+        "thd": 1.17,
+        "deltaR": 1,
+        "glitches": 0
+      }
+    },
+    {
+      "name": "4. Rapid consecutive seeks settle cleanly without stale PCM, loops or double output",
+      "ok": true,
+      "detail": {
+        "rapidMs": 5265,
+        "thd": 0.65,
+        "glitches": 0,
+        "seekCount": 6,
+        "resyncCount": 6
+      }
+    },
+    {
+      "name": "5a. Starvation (>1.5s) transitions to waiting_data fail-open & preserves user muted=true",
+      "ok": true,
+      "detail": {
+        "state": "waiting_data",
+        "starvationCount": 1,
+        "nativeMuted": true,
+        "virtualMuted": true
+      }
+    },
+    {
+      "name": "5b. Automatic recovery from starvation when new Range 206 bytes arrive + clean PCM",
+      "ok": true,
+      "detail": {
+        "starveRecMs": 517,
+        "recoveriesCount": 7,
+        "lastRecoveryMs": 577,
+        "thd": 0.84,
+        "glitches": 0
+      }
+    },
+    {
+      "name": "6. Pause suspend/resume works + Copy diagnostics exports anonymized recovery metrics (0 leaks)",
+      "ok": true,
+      "detail": {
+        "paused": {
+          "acState": "suspended",
+          "pcm": 0
+        },
+        "iso": {
+          "activeAudio": true,
+          "workletActive": true,
+          "recoveryState": "active",
+          "recoveriesCount": 7,
+          "lastRecoveryMs": 577,
+          "seekCount": 7,
+          "starvationCount": 1,
+          "rangeRequestsFiltered": 3,
+          "acState": "running",
+          "acSampleRate": 44100,
+          "codec": "mp4a.40.2",
+          "sampleRate": 44100,
+          "channels": 2,
+          "bufferedMs": 1202,
+          "decodedPcmBytes": 423936,
+          "maxDecodedPcmBytes": 561920,
+          "compressedBytes": 796621,
+          "underruns": 1,
+          "overruns": 0,
+          "clippedSamples": 0,
+          "resyncCount": 10,
+          "maxDriftMs": 1071.3,
+          "p95DriftMs": 665.1,
+          "rateAdjust": 0,
+          "failReason": null,
+          "nativeMuted": true
+        },
+        "noLeaks": true,
+        "totalBytesSent": 3422821,
+        "fileBytes": 3090053
+      }
+    },
+    {
+      "name": "7. Auto-CORS regression: native captureStream keeps priority over isolated MP4",
+      "ok": true,
+      "detail": {
+        "status": "active",
+        "detailReason": null,
+        "isoActive": 0,
+        "crossOrigin": "anonymous"
+      }
+    }
+  ],
+  "metrics": {
+    "buffering": {
+      "midBufState": "buffering",
+      "bufRecoveryMs": 5753,
+      "pcm": {
+        "samples": 30720,
+        "peak": 0.1737,
+        "deltaRatio": 1,
+        "glitches": 0,
+        "zeroGaps": 0,
+        "clipped": 0,
+        "thdPlusNPct": 0.63
+      },
+      "diag": {
+        "tabId": 5,
+        "frameId": 0,
+        "mediaId": "m1",
+        "activeAudio": true,
+        "workletActive": true,
+        "recoveryState": "active",
+        "recoveriesCount": 1,
+        "lastRecoveryMs": 6947,
+        "seekCount": 1,
+        "starvationCount": 0,
+        "abBypass": false,
+        "acState": "running",
+        "acSampleRate": 44100,
+        "codec": "mp4a.40.2",
+        "sampleRate": 44100,
+        "channels": 2,
+        "encrypted": false,
+        "moovParsed": true,
+        "moovOffset": 32,
+        "samplesExtracted": 647,
+        "samplesDecoded": 170,
+        "bufferedMs": 1211,
+        "decodedPcmBytes": 427368,
+        "maxDecodedPcmBytes": 507904,
+        "underruns": 0,
+        "overruns": 0,
+        "clippedSamples": 0,
+        "framesRendered": 60800,
+        "requestsFiltered": 1,
+        "rangeRequestsFiltered": 1,
+        "bytesFiltered": 1048352,
+        "resyncCount": 1,
+        "driftSamplesCount": 9,
+        "maxDriftMs": 330.1,
+        "p95DriftMs": 330.1,
+        "rateAdjust": -0.005,
+        "failReason": null,
+        "mem": {
+          "compressedBytes": 240444,
+          "maxCompressedBytes": 240444,
+          "compressedCount": 647,
+          "moovTableBytes": 46536,
+          "preMoovBytes": 0,
+          "moovBytes": 0,
+          "partialBytes": 0
+        }
+      }
+    },
+    "seekForward": {
+      "seekFwdMs": 150,
+      "newRangeReqs": [
+        {
+          "status": 206,
+          "start": 2195456,
+          "end": 3090052,
+          "len": 894597,
+          "at": 1797260493962
+        }
+      ],
+      "pcm": {
+        "samples": 30720,
+        "peak": 0.1739,
+        "deltaRatio": 1,
+        "glitches": 0,
+        "zeroGaps": 0,
+        "clipped": 0,
+        "thdPlusNPct": 0.63
+      },
+      "diag": {
+        "tabId": 5,
+        "frameId": 0,
+        "mediaId": "m1",
+        "activeAudio": true,
+        "workletActive": true,
+        "recoveryState": "active",
+        "recoveriesCount": 2,
+        "lastRecoveryMs": 10,
+        "seekCount": 2,
+        "starvationCount": 0,
+        "abBypass": false,
+        "acState": "running",
+        "acSampleRate": 44100,
+        "codec": "mp4a.40.2",
+        "sampleRate": 44100,
+        "channels": 2,
+        "encrypted": false,
+        "moovParsed": true,
+        "moovOffset": 32,
+        "samplesExtracted": 853,
+        "samplesDecoded": 274,
+        "bufferedMs": 1216,
+        "decodedPcmBytes": 428912,
+        "maxDecodedPcmBytes": 507904,
+        "underruns": 0,
+        "overruns": 0,
+        "clippedSamples": 0,
+        "framesRendered": 112640,
+        "requestsFiltered": 2,
+        "rangeRequestsFiltered": 2,
+        "bytesFiltered": 1364960,
+        "resyncCount": 2,
+        "driftSamplesCount": 15,
+        "maxDriftMs": 330.1,
+        "p95DriftMs": 330.1,
+        "rateAdjust": -0.005,
+        "failReason": null,
+        "mem": {
+          "compressedBytes": 317004,
+          "maxCompressedBytes": 317004,
+          "compressedCount": 853,
+          "moovTableBytes": 46536,
+          "preMoovBytes": 0,
+          "moovBytes": 0,
+          "partialBytes": 363
+        }
+      }
+    },
+    "seekBackward": {
+      "seekBackMs": 141,
+      "pcm": {
+        "samples": 29184,
+        "peak": 0.1774,
+        "deltaRatio": 1,
+        "glitches": 0,
+        "zeroGaps": 0,
+        "clipped": 0,
+        "thdPlusNPct": 1.17
+      },
+      "diag": {
+        "tabId": 5,
+        "frameId": 0,
+        "mediaId": "m1",
+        "activeAudio": true,
+        "workletActive": true,
+        "recoveryState": "active",
+        "recoveriesCount": 3,
+        "lastRecoveryMs": 11,
+        "seekCount": 3,
+        "starvationCount": 0,
+        "abBypass": false,
+        "acState": "running",
+        "acSampleRate": 44100,
+        "codec": "mp4a.40.2",
+        "sampleRate": 44100,
+        "channels": 2,
+        "encrypted": false,
+        "moovParsed": true,
+        "moovOffset": 32,
+        "samplesExtracted": 1031,
+        "samplesDecoded": 380,
+        "bufferedMs": 1260,
+        "decodedPcmBytes": 444656,
+        "maxDecodedPcmBytes": 507904,
+        "underruns": 0,
+        "overruns": 0,
+        "clippedSamples": 0,
+        "framesRendered": 163968,
+        "requestsFiltered": 3,
+        "rangeRequestsFiltered": 3,
+        "bytesFiltered": 1665184,
+        "resyncCount": 3,
+        "driftSamplesCount": 22,
+        "maxDriftMs": 330.1,
+        "p95DriftMs": 304,
+        "rateAdjust": -0.005,
+        "failReason": null,
+        "mem": {
+          "compressedBytes": 383109,
+          "maxCompressedBytes": 383109,
+          "compressedCount": 1031,
+          "moovTableBytes": 46536,
+          "preMoovBytes": 0,
+          "moovBytes": 0,
+          "partialBytes": 783
+        }
+      }
+    },
+    "rapidSeeks": {
+      "rapidMs": 5265,
+      "pcm": {
+        "samples": 32256,
+        "peak": 0.1738,
+        "deltaRatio": 1,
+        "glitches": 0,
+        "zeroGaps": 0,
+        "clipped": 0,
+        "thdPlusNPct": 0.65
+      },
+      "diag": {
+        "tabId": 5,
+        "frameId": 0,
+        "mediaId": "m1",
+        "activeAudio": true,
+        "workletActive": true,
+        "recoveryState": "active",
+        "recoveriesCount": 6,
+        "lastRecoveryMs": 5427,
+        "seekCount": 6,
+        "starvationCount": 0,
+        "abBypass": false,
+        "acState": "running",
+        "acSampleRate": 44100,
+        "codec": "mp4a.40.2",
+        "sampleRate": 44100,
+        "channels": 2,
+        "encrypted": false,
+        "moovParsed": true,
+        "moovOffset": 32,
+        "samplesExtracted": 1539,
+        "samplesDecoded": 599,
+        "bufferedMs": 1208,
+        "decodedPcmBytes": 426256,
+        "maxDecodedPcmBytes": 508088,
+        "underruns": 0,
+        "overruns": 0,
+        "clippedSamples": 0,
+        "framesRendered": 225024,
+        "requestsFiltered": 3,
+        "rangeRequestsFiltered": 3,
+        "bytesFiltered": 2468000,
+        "resyncCount": 6,
+        "driftSamplesCount": 30,
+        "maxDriftMs": 330.1,
+        "p95DriftMs": 304,
+        "rateAdjust": -0.005,
+        "failReason": null,
+        "mem": {
+          "compressedBytes": 571869,
+          "maxCompressedBytes": 571869,
+          "compressedCount": 1539,
+          "moovTableBytes": 46536,
+          "preMoovBytes": 0,
+          "moovBytes": 0,
+          "partialBytes": 387
+        }
+      }
+    },
+    "starvationRecovery": {
+      "starvedDiag": {
+        "tabId": 5,
+        "frameId": 0,
+        "mediaId": "m1",
+        "activeAudio": false,
+        "workletActive": true,
+        "recoveryState": "waiting_data",
+        "recoveriesCount": 6,
+        "lastRecoveryMs": 5427,
+        "seekCount": 6,
+        "starvationCount": 1,
+        "abBypass": false,
+        "acState": "running",
+        "acSampleRate": 44100,
+        "codec": "mp4a.40.2",
+        "sampleRate": 44100,
+        "channels": 2,
+        "encrypted": false,
+        "moovParsed": true,
+        "moovOffset": 32,
+        "samplesExtracted": 1814,
+        "samplesDecoded": 610,
+        "bufferedMs": 0,
+        "decodedPcmBytes": 0,
+        "maxDecodedPcmBytes": 508088,
+        "underruns": 1,
+        "overruns": 0,
+        "clippedSamples": 0,
+        "framesRendered": 296067,
+        "requestsFiltered": 3,
+        "rangeRequestsFiltered": 3,
+        "bytesFiltered": 2893984,
+        "resyncCount": 6,
+        "driftSamplesCount": 48,
+        "maxDriftMs": 1071.3,
+        "p95DriftMs": 665.1,
+        "rateAdjust": 0,
+        "failReason": "buffer_starvation",
+        "mem": {
+          "compressedBytes": 674039,
+          "maxCompressedBytes": 674039,
+          "compressedCount": 255,
+          "moovTableBytes": 46536,
+          "preMoovBytes": 0,
+          "moovBytes": 0,
+          "partialBytes": 0
+        }
+      },
+      "starvedPage": {
+        "status": "idle",
+        "detailReason": null,
+        "diag": {
+          "frameType": "top",
+          "autoCompat": "off",
+          "isoAudio": true,
+          "isoActive": 0,
+          "isoNativeMuted": false,
+          "captureStreamReady": true,
+          "sourceKind": "http",
+          "originRelation": "same-origin",
+          "hasQuery": true,
+          "hasCrossOriginAttr": null,
+          "probe": null,
+          "reason": "idle",
+          "detailReason": null,
+          "bridgeRuleStatus": "none",
+          "bridgeSkipReason": "same_origin_url",
+          "sensitivePathKind": "hex_segment",
+          "stats": {
+            "total": 1,
+            "active": 0,
+            "probing": 0,
+            "noSignal": 0,
+            "corsAvailable": 0,
+            "conflicts": 0,
+            "unsupported": 0
+          }
+        },
+        "nativeMuted": true,
+        "virtualMuted": true,
+        "paused": false,
+        "seeking": false,
+        "readyState": 4,
+        "t": 17.88,
+        "crossOrigin": null
+      },
+      "starveRecMs": 517,
+      "pcm": {
+        "samples": 29184,
+        "peak": 0.1744,
+        "deltaRatio": 1,
+        "glitches": 0,
+        "zeroGaps": 1,
+        "clipped": 0,
+        "thdPlusNPct": 0.84
+      },
+      "diag": {
+        "tabId": 5,
+        "frameId": 0,
+        "mediaId": "m1",
+        "activeAudio": true,
+        "workletActive": true,
+        "recoveryState": "active",
+        "recoveriesCount": 7,
+        "lastRecoveryMs": 577,
+        "seekCount": 7,
+        "starvationCount": 1,
+        "abBypass": false,
+        "acState": "running",
+        "acSampleRate": 44100,
+        "codec": "mp4a.40.2",
+        "sampleRate": 44100,
+        "channels": 2,
+        "encrypted": false,
+        "moovParsed": true,
+        "moovOffset": 32,
+        "samplesExtracted": 1944,
+        "samplesDecoded": 693,
+        "bufferedMs": 1375,
+        "decodedPcmBytes": 484944,
+        "maxDecodedPcmBytes": 530816,
+        "underruns": 1,
+        "overruns": 0,
+        "clippedSamples": 0,
+        "framesRendered": 320515,
+        "requestsFiltered": 3,
+        "rangeRequestsFiltered": 3,
+        "bytesFiltered": 3106976,
+        "resyncCount": 10,
+        "driftSamplesCount": 53,
+        "maxDriftMs": 1071.3,
+        "p95DriftMs": 665.1,
+        "rateAdjust": -0.00349,
+        "failReason": null,
+        "mem": {
+          "compressedBytes": 722364,
+          "maxCompressedBytes": 722364,
+          "compressedCount": 385,
+          "moovTableBytes": 46536,
+          "preMoovBytes": 0,
+          "moovBytes": 0,
+          "partialBytes": 0
+        }
+      }
+    },
+    "copyDiag": {
+      "version": "2.4.2",
+      "mode": "global",
+      "enabled": true,
+      "siteAllowed": true,
+      "siteExcluded": false,
+      "activeBackend": "isolated_mp4",
+      "autoCompat": "off",
+      "isoAudio": true,
+      "isoActive": 1,
+      "isolatedAudio": {
+        "activeAudio": true,
+        "workletActive": true,
+        "recoveryState": "active",
+        "recoveriesCount": 7,
+        "lastRecoveryMs": 577,
+        "seekCount": 7,
+        "starvationCount": 1,
+        "rangeRequestsFiltered": 3,
+        "acState": "running",
+        "acSampleRate": 44100,
+        "codec": "mp4a.40.2",
+        "sampleRate": 44100,
+        "channels": 2,
+        "bufferedMs": 1202,
+        "decodedPcmBytes": 423936,
+        "maxDecodedPcmBytes": 561920,
+        "compressedBytes": 796621,
+        "underruns": 1,
+        "overruns": 0,
+        "clippedSamples": 0,
+        "resyncCount": 10,
+        "maxDriftMs": 1071.3,
+        "p95DriftMs": 665.1,
+        "rateAdjust": 0,
+        "failReason": null,
+        "nativeMuted": true
+      },
+      "frameType": "top",
+      "sourceKind": "http",
+      "originRelation": "same-origin",
+      "hasQuery": true,
+      "hasCrossOriginAttr": null,
+      "captureStreamReady": true,
+      "probe": null,
+      "reason": "active",
+      "detailReason": "isolated_mp4_active",
+      "bridgeRuleStatus": "none",
+      "bridgeSkipReason": null,
+      "sensitivePathKind": null,
+      "sensitivePathHop": null,
+      "finalCachePublic": null,
+      "bridgeBlockReason": null,
+      "permissions": {
+        "allUrls": true,
+        "siteGranted": true,
+        "webRequest": true,
+        "webRequestRead": true,
+        "bridgeOriginsGranted": null
+      },
+      "networkTrace": null,
+      "historicalNetworkTrace": null,
+      "stats": {
+        "total": 2,
+        "active": 1,
+        "probing": 0,
+        "noSignal": 0,
+        "corsAvailable": 0,
+        "conflicts": 0,
+        "unsupported": 0
+      }
+    },
+    "networkSummary": {
+      "fileBytes": 3090053,
+      "totalBytesSent": 3422821,
+      "requestsCount": 3
+    }
+  },
+  "isolation": {
+    "prefs": {
+      "hasServices": true,
+      "mock": true,
+      "mockIsUser": true,
+      "volumeScale": "0.0",
+      "volumeScaleIsUser": true,
+      "prompts": false,
+      "version": "162.0"
+    },
+    "devices": [
+      {
+        "kind": "audioinput",
+        "label": "",
+        "id": ""
+      },
+      {
+        "kind": "videoinput",
+        "label": "",
+        "id": ""
+      }
+    ],
+    "devicesAfterGum": [
+      {
+        "kind": "audioinput",
+        "label": "Fake Audio Input 2 (PREFERRED)",
+        "id": "9cbbuGMJgatC1pDbHCHuRtCyb30nWOPu522Eg3Hpw7Y="
+      },
+      {
+        "kind": "audioinput",
+        "label": "Fake Audio Input 1",
+        "id": "IskYNo2a/WeQnd4wkdbeRUJN6PvsMll9wp6mV7gV5tw="
+      },
+      {
+        "kind": "audioinput",
+        "label": "Fake Audio Input 3",
+        "id": "9fjfZc/2DO/kSk+8oL8KBBeh0ZpIlcf1Khajj5x/6rU="
+      },
+      {
+        "kind": "videoinput",
+        "label": "",
+        "id": ""
+      },
+      {
+        "kind": "audiooutput",
+        "label": "Fake Audio Output 1 (PREFERRED)",
+        "id": "Uud8qkqoahzrfl53gx1/kSSaFQ4tk95dGulHnZDa00g="
+      },
+      {
+        "kind": "audiooutput",
+        "label": "Fake Audio Output 2",
+        "id": "u4PqG7JEy40vtszzFbA21vsdhp44z2qduJcLN+gGjq4="
+      }
+    ],
+    "gum": "ok 1",
+    "webAudio": "running",
+    "latency": {
+      "base": 0,
+      "out": 0
+    },
+    "fakeInputSeen": true,
+    "fakeOutputSeen": true
+  }
+}

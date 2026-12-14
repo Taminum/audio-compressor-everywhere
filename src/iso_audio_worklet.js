@@ -75,7 +75,7 @@ class AceIsoProcessor extends AudioWorkletProcessor {
         this.curRateAdjust = 0;
         this.inUnderrun = false;
         this.underrunStartTime = 0;
-        this.fadeGain = 0;
+        // Не обнуляем fadeGain резко: ветка !hasStream плавно доведёт lastL/lastR до нуля за 5 мс (0 щелчков)
         this.ringL.fill(0);
         this.ringR.fill(0);
         this.sendTelemetry();
