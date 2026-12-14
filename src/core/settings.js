@@ -207,6 +207,8 @@ function acNormalizeSettings(raw) {
         const key = `${u1.origin}|${u2.origin}|exact|${u3.href}`;
         const prev = byTarget.get(key);
         const item = { page: u1.origin, cdn: u2.origin, scope: 'exact', action, persistence, url: u3.href };
+        if (persistence === 'session' && r.allowRedirect === true) item.allowRedirect = true;
+        if (persistence === 'session' && r.publicHexConfirmed === true) item.publicHexConfirmed = true;
         if (!prev || action === 'block' || (prev.action !== 'block' && persistence === 'local')) byTarget.set(key, item);
       } catch {}
     }

@@ -99,16 +99,20 @@ const AC_SENSITIVE_PATH = new Set([
   'jwt', 'account', 'admin', 'billing', 'dm', 'messages',
 ]);
 
-function acIsSensitivePath(pathname) {
-  if (typeof pathname !== 'string' || !pathname) return true;
+function acClassifySensitivePath(pathname) {
+  if (typeof pathname !== 'string' || !pathname) return 'invalid_path';
   const segs = pathname.split('/').filter(Boolean);
   for (let i = 0; i < segs.length; i++) {
     const seg = segs[i];
-    if (AC_SENSITIVE_PATH.has(seg.toLowerCase())) return true;
-    if (/^eyJ[A-Za-z0-9_-]{16,}/i.test(seg)) return true;
-    if (i < segs.length - 1 && /^[a-f0-9]{32,}$/i.test(seg)) return true;
+    if (AC_SENSITIVE_PATH.has(seg.toLowerCase())) return 'named_segment';
+    if (/^eyJ[A-Za-z0-9_-]{16,}/i.test(seg)) return 'jwt_segment';
+    if (i < segs.length - 1 && /^[a-f0-9]{32,}$/i.test(seg)) return 'hex_segment';
   }
-  return false;
+  return null;
+}
+
+function acIsSensitivePath(pathname) {
+  return acClassifySensitivePath(pathname) !== null;
 }
 
 function acNormalizeBridgeUrl(urlStr) {
@@ -147,13 +151,18 @@ function acResolveBridgeRule(url) {
   } catch {
     return null;
   }
-  if (acIsSensitivePath(u.pathname)) return null;
+  const pathKind = acClassifySensitivePath(u.pathname);
+  if (pathKind && pathKind !== 'hex_segment') return null;
   if (!acIsPrivateHost(AC_HOST) && acIsPrivateHost(u.hostname)) return null;
 
   let allowExact = null;
   let allowCol = null;
   for (const r of acBridgeRulesHere()) {
     if (!acRuleMatchesUrl(r, norm, u)) continue;
+    if (pathKind === 'hex_segment') {
+      if (r.scope !== 'exact' || r.persistence !== 'session') continue;
+      if (r.action === 'allow' && r.publicHexConfirmed !== true) continue;
+    }
     if (r.action === 'block') return r;
     if (r.scope === 'collection') {
       if (!allowCol || (r.pathPrefix && r.pathPrefix.length > allowCol.pathPrefix.length)) allowCol = r;
@@ -219,20 +228,24 @@ function acEligibleBridgeCdn(url) {
 
 function acRedirectCandidateCheck(url) {
   const norm = acNormalizeBridgeUrl(url);
-  if (!norm) return { ok: false, reason: 'invalid_url', url: null };
-  if (acHasSignedQuery(norm)) return { ok: false, reason: 'signed_query_blocked', url: null };
+  if (!norm) return { ok: false, reason: 'invalid_url', pathKind: 'invalid_path', url: null };
+  if (acHasSignedQuery(norm)) return { ok: false, reason: 'signed_query_blocked', pathKind: null, url: null };
   try {
     const u = new URL(norm);
-    if (acIsSensitivePath(u.pathname)) return { ok: false, reason: 'sensitive_path_blocked', url: null };
+    const pathKind = acClassifySensitivePath(u.pathname);
     if (!acIsPrivateHost(AC_HOST) && acIsPrivateHost(u.hostname)) {
-      return { ok: false, reason: 'excluded_or_private_target', url: null };
+      return { ok: false, reason: 'excluded_or_private_target', pathKind, url: null };
     }
     if (AC_BLOCKLIST.some(h => u.hostname === h || u.hostname.endsWith('.' + h))) {
-      return { ok: false, reason: 'excluded_or_private_target', url: null };
+      return { ok: false, reason: 'excluded_or_private_target', pathKind, url: null };
     }
-    return { ok: true, reason: null, url: norm };
+    if (pathKind === 'named_segment') return { ok: false, reason: 'sensitive_named_blocked', pathKind, url: null };
+    if (pathKind === 'jwt_segment') return { ok: false, reason: 'sensitive_jwt_blocked', pathKind, url: null };
+    if (pathKind === 'invalid_path') return { ok: false, reason: 'invalid_url', pathKind, url: null };
+    if (pathKind === 'hex_segment') return { ok: false, reason: 'hex_path_unverified', pathKind, url: norm };
+    return { ok: true, reason: null, pathKind: null, url: norm };
   } catch {
-    return { ok: false, reason: 'invalid_url', url: null };
+    return { ok: false, reason: 'invalid_url', pathKind: 'invalid_path', url: null };
   }
 }
 
@@ -1551,10 +1564,10 @@ function acPushStatus() {
   if (sourceKind !== 'http') bridgeSkipReason = 'non_http_source';
   else if (originRelation === 'same-origin') bridgeSkipReason = 'same_origin_url';
   else if (dUrl && acHasSignedQuery(dUrl)) bridgeSkipReason = 'signed_query_blocked';
-  else if (originRelation === 'unknown_after_redirect') {
+  else if (redirCheck && (redirCheck.reason === 'sensitive_named_blocked' || redirCheck.reason === 'sensitive_jwt_blocked' || redirCheck.reason === 'hex_path_unverified' || redirCheck.reason === 'excluded_or_private_target')) {
+    bridgeSkipReason = redirCheck.reason;
+  } else if (originRelation === 'unknown_after_redirect') {
     bridgeSkipReason = redirCheck && !redirCheck.ok ? redirCheck.reason : 'opaque_redirect_unknown_target';
-  } else if (redirCheck && redirCheck.reason === 'sensitive_path_blocked') {
-    bridgeSkipReason = 'sensitive_path_blocked';
   } else if (dUrl && !acEligibleBridgeCdn(dUrl)) bridgeSkipReason = 'excluded_or_private_target';
   else if (hasQuery) bridgeSkipReason = 'query_session_only';
   else bridgeSkipReason = 'eligible';
@@ -1590,11 +1603,16 @@ function acPushStatus() {
     detailReason,
     bridgeRuleStatus,
     bridgeSkipReason,
+    sensitivePathKind: redirCheck ? redirCheck.pathKind : null,
     stats: { ...acStats },
   };
 
   const normRedirectUrl =
     !rrDiag && originRelation === 'unknown_after_redirect' && redirCheck && redirCheck.ok
+      ? redirCheck.url
+      : null;
+  const hexCandidateUrl =
+    !rrDiag && redirCheck && redirCheck.reason === 'hex_path_unverified' && (originRelation === 'unknown_after_redirect' || originRelation === 'cross-origin')
       ? redirCheck.url
       : null;
 
@@ -1603,6 +1621,7 @@ function acPushStatus() {
     detailReason,
     diag,
     redirectCandidateUrl: normRedirectUrl,
+    hexCandidateUrl,
     legacy: acLegacy,
     media,
     noCorsResources: [...noCorsMap.values()],

@@ -493,10 +493,11 @@
     if (!origin || !cand || !cand.cdn || !cand.url) return;
     const effPers = action === 'forget'
       ? persistence
-      : (cand.allowRedirect ? 'session' : persistence);
+      : (cand.allowRedirect || cand.publicHexConfirmed ? 'session' : persistence);
     const rulePayload = action === 'forget'
       ? null
       : {
+          tabId: tab && tab.id >= 0 ? tab.id : -1,
           page: origin,
           cdn: cand.cdn,
           scope: 'exact',
@@ -504,6 +505,7 @@
           persistence: effPers,
           url: cand.url,
           allowRedirect: !!cand.allowRedirect,
+          publicHexConfirmed: !!cand.publicHexConfirmed,
         };
     if (rulePayload) {
       const pre = AceSites.validateBridgeRule(rulePayload, settings.excludedSites, effPers);
@@ -663,10 +665,16 @@
       note = translateKey(redirectBlockedReason);
     } else if (netDiagTrace && netDiagTrace.ruleBlockReason) {
       note = translateKey(netDiagTrace.ruleBlockReason);
+    } else if (st && st.diag && st.diag.bridgeSkipReason === 'sensitive_named_blocked') {
+      note = acT('bridgeErrNamedSensitiveSegment');
+    } else if (st && st.diag && st.diag.bridgeSkipReason === 'sensitive_jwt_blocked') {
+      note = acT('bridgeErrJwtSegment');
     } else if (st && st.diag && st.diag.bridgeSkipReason === 'sensitive_path_blocked') {
       note = acT('bridgeErrSensitivePath');
     } else if (st && st.diag && st.diag.bridgeSkipReason === 'signed_query_blocked') {
       note = acT('bridgeErrSignedQuery');
+    } else if (!netDiagTrace && st && st.diag && st.diag.bridgeSkipReason === 'hex_path_unverified') {
+      note = acT('bridgeNoteHexUnverifiedHint');
     } else if (netDiagTrace && netDiagTrace.diagnosis) {
       if (netDiagTrace.diagnosis === 'redirect_set_cookie_only') {
         if (bridgeMatchedRule && bridgeMatchedRule.action === 'allow') {
@@ -725,6 +733,9 @@
       detailReason,
       bridgeRuleStatus,
       bridgeSkipReason: d.bridgeSkipReason || null,
+      sensitivePathKind: d.sensitivePathKind || (netDiagTrace && netDiagTrace.sensitivePathKind) || null,
+      sensitivePathHop: (netDiagTrace && netDiagTrace.sensitivePathHop) || null,
+      finalCachePublic: netDiagTrace ? !!netDiagTrace.finalCachePublic : null,
       bridgeBlockReason: (lastBridgeError && lastBridgeError.key) || lastRedirectBlockedReason || (netDiagTrace && netDiagTrace.ruleBlockReason) || null,
       permissions: {
         allUrls: !!permAll,
@@ -756,17 +767,20 @@
       null;
     let redirectOfferCand = null;
     let redirectBlockedReason = null;
+    const rawOfferUrl = st && (st.redirectCandidateUrl || (netDiagOffer && netDiagOffer.cachePublic === true ? st.hexCandidateUrl : null));
     if (
       !cand &&
       allowedHere() &&
       settings.enabled &&
       st &&
       st.reason === 'nosignal' &&
-      st.redirectCandidateUrl &&
+      rawOfferUrl &&
       netDiagOffer &&
       netDiagOffer.page === origin &&
       netDiagOffer.cdn
     ) {
+      const isPublicHexOffer = !!(st.hexCandidateUrl && rawOfferUrl === st.hexCandidateUrl && netDiagOffer.cachePublic === true);
+      const isRedirOffer = !!(st.redirectCandidateUrl || (st.diag && st.diag.originRelation === 'unknown_after_redirect'));
       const checkRes = AceSites.validateBridgeRule(
         {
           page: origin,
@@ -774,14 +788,20 @@
           scope: 'exact',
           action: 'allow',
           persistence: 'session',
-          url: st.redirectCandidateUrl,
-          allowRedirect: true,
+          url: rawOfferUrl,
+          allowRedirect: isRedirOffer,
+          publicHexConfirmed: isPublicHexOffer,
         },
         settings.excludedSites,
         'session',
       );
       if (checkRes.ok) {
-        redirectOfferCand = { cdn: netDiagOffer.cdn, url: checkRes.rule.url, allowRedirect: true };
+        redirectOfferCand = {
+          cdn: netDiagOffer.cdn,
+          url: checkRes.rule.url,
+          allowRedirect: !!checkRes.rule.allowRedirect,
+          publicHexConfirmed: !!checkRes.rule.publicHexConfirmed,
+        };
       } else {
         redirectBlockedReason = checkRes.reason;
       }
@@ -880,27 +900,30 @@
       }
 
       const isRedir = !!(bridgeCandidate.allowRedirect || (mr && mr.allowRedirect));
+      const isHexPub = !!(bridgeCandidate.publicHexConfirmed || (mr && mr.publicHexConfirmed));
       const errForCand = lastBridgeError && lastBridgeError.url === bridgeCandidate.url ? lastBridgeError.key : null;
-      els.bridgeNote.hidden = !errForCand && stable && !isMissingPerms && !isRedir;
+      els.bridgeNote.hidden = !errForCand && stable && !isMissingPerms && !isRedir && !isHexPub;
       els.bridgeNote.textContent = errForCand
         ? translateKey(errForCand)
         : isMissingPerms
           ? acT('bridgeNoteNoPerm')
-          : isRedir
-            ? acT('bridgeNoteRedirect')
-            : !stable
-              ? acT('bridgeNoteQuery')
-              : '';
+          : isHexPub
+            ? acT('bridgeNotePublicHex')
+            : isRedir
+              ? acT('bridgeNoteRedirect')
+              : !stable
+                ? acT('bridgeNoteQuery')
+                : '';
 
       els.bridgeBtn.hidden = !!errForCand || !!(mr && mr.action === 'allow' && mr.persistence === 'session' && !isMissingPerms);
-      els.bridgeAlwaysBtn.hidden = !!errForCand || isRedir || !!(mr && mr.action === 'allow' && mr.persistence === 'local');
-      els.bridgeAlwaysBtn.disabled = !stable || isRedir;
-      if (!stable || isRedir) els.bridgeAlwaysBtn.title = isRedir ? acT('bridgeNoteRedirect') : acT('bridgeNoteQuery');
+      els.bridgeAlwaysBtn.hidden = !!errForCand || isRedir || isHexPub || !!(mr && mr.action === 'allow' && mr.persistence === 'local');
+      els.bridgeAlwaysBtn.disabled = !stable || isRedir || isHexPub;
+      if (!stable || isRedir || isHexPub) els.bridgeAlwaysBtn.title = isHexPub ? acT('bridgeNotePublicHex') : isRedir ? acT('bridgeNoteRedirect') : acT('bridgeNoteQuery');
       else els.bridgeAlwaysBtn.title = acT('bridgeAlwaysTip');
       els.bridgeGrantBtn.hidden = !isMissingPerms;
       els.bridgeBlockBtn.hidden = isBlocked;
       els.bridgeForgetBtn.hidden = !mr;
-      els.bridgeEditBtn.hidden = !!errForCand || isRedir || !stable || !origin || AceSites.isExcluded(origin, settings.excludedSites) || AceSites.isExcluded(bridgeCandidate.cdn, settings.excludedSites);
+      els.bridgeEditBtn.hidden = !!errForCand || isRedir || isHexPub || !stable || !origin || AceSites.isExcluded(origin, settings.excludedSites) || AceSites.isExcluded(bridgeCandidate.cdn, settings.excludedSites);
     }
     renderNetDiag(st, redirectBlockedReason);
     // обходить нечего: на странице ни один плеер не обрабатывается

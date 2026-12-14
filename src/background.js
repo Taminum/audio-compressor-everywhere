@@ -302,11 +302,13 @@ function onBridgeBeforeRedirect(d) {
   })();
   const blocked = AceSites.resolveBridgeRule(bridgeRuntime.allRules, rule.page, d.redirectUrl, bridgeRuntime.excludedSites);
   const okOrigin = redirOrigin === rule.cdn || (rule.allowRedirect && redirOrigin === rule.page);
+  const redirKind = AceSites.classifySensitivePath(redirPathname);
+  const redirPathUnsafe = !!(redirKind && !(rule.publicHexConfirmed && redirKind === 'hex_segment'));
   if (
     !redir ||
     !redirOrigin ||
     AceSites.hasSignedQuery(d.redirectUrl) ||
-    AceSites.isSensitivePath(redirPathname) ||
+    redirPathUnsafe ||
     AceSites.isExcluded(redirOrigin, bridgeRuntime.excludedSites) ||
     (blocked && blocked.action === 'block') ||
     !okOrigin
@@ -342,12 +344,24 @@ function onBridgeSendHeaders(d) {
   }
 }
 
+function parseCacheControlTokens(headers) {
+  const low = (netDiagHeaderVal(headers, 'cache-control') || '').toLowerCase();
+  const tokens = new Set();
+  for (const part of low.split(',')) {
+    const t = part.trim().split('=')[0].trim();
+    if (t) tokens.add(t);
+  }
+  return tokens;
+}
+
 function onBridgeHeadersReceived(d) {
   if (!bridgeRuntime.active || d.type !== 'media' || d.tabId < 0) return;
   const rule = bridgeRuntime.approvedReqs.get(d.requestId);
   if (!rule) return;
   if (d.statusCode !== 200 && d.statusCode !== 206 && !(d.statusCode >= 300 && d.statusCode < 400)) return;
   if (bridgeRuntime.unsafeReq.has(d.requestId) || AceSites.hasSignedQuery(d.url) || !bridgeContextOk(d)) return;
+  const reqKind = AceSites.classifySensitiveUrlPath(d.url);
+  if (reqKind && !(rule.publicHexConfirmed && reqKind === 'hex_segment')) return;
 
   const docOrigin = originOf(d.documentUrl || d.originUrl);
   const targetOrigin = originOf(d.url);
@@ -356,9 +370,10 @@ function onBridgeHeadersReceived(d) {
   const allowedHop = targetOrigin === rule.cdn || (isRedirect && targetOrigin === rule.page);
   if (!allowedHop) return;
 
+  const ccTokens = parseCacheControlTokens(d.responseHeaders);
   if (
     hasHeader(d.responseHeaders, 'www-authenticate') ||
-    hasHeader(d.responseHeaders, 'cache-control', 'private')
+    ccTokens.has('private')
   ) {
     bridgeRuntime.unsafeReq.add(d.requestId);
     bridgeRuntime.approvedReqs.delete(d.requestId);
@@ -380,6 +395,10 @@ function onBridgeHeadersReceived(d) {
   }
 
   if (!isRedirect && targetOrigin !== rule.cdn) return;
+  // Подтверждённое hex-правило обязано перепроверять явную публичность реального ответа CDN перед выдачей ACAO
+  if (!isRedirect && rule.publicHexConfirmed && (!ccTokens.has('public') || ccTokens.has('no-store'))) {
+    return;
+  }
 
   if (!isRedirect && rule.allowRedirect) {
     const finalNorm = AceSites.normalizeBridgeUrl(d.url);
@@ -642,7 +661,23 @@ function changeConsent(op, payload) {
       }
       if (op === 'bridgeAdd') {
         const pers = payload && payload.persistence === 'local' ? 'local' : 'session';
-        const vres = AceSites.validateBridgeRule(payload, st.excludedSites, pers);
+        const offer = typeof (payload && payload.tabId) === 'number' ? netDiagBridgeOffers.get(payload.tabId) : null;
+        const normUrl = AceSites.normalizeBridgeUrl(payload && payload.url);
+        const serverVerifiedHex = !!(
+          payload &&
+          payload.publicHexConfirmed === true &&
+          offer &&
+          offer.cachePublic === true &&
+          offer.page === originOf(payload.page) &&
+          offer.cdn === originOf(payload.cdn) &&
+          offer.exactUrl &&
+          normUrl &&
+          offer.exactUrl === normUrl
+        );
+        const checkedPayload = payload && typeof payload === 'object'
+          ? { ...payload, publicHexConfirmed: serverVerifiedHex }
+          : payload;
+        const vres = AceSites.validateBridgeRule(checkedPayload, st.excludedSites, pers);
         if (!vres.ok) return { ok: false, error: 'invalidBridgeRule', reason: vres.reason };
         const cand = vres.rule;
         if (cand.action === 'allow' && !(payload && payload.allowMissingPerms)) {
@@ -1003,14 +1038,16 @@ function netDiagAnalyzeHeaders(headers, pageOrigin) {
   else if (acao) {
     acaoMatch = pageOrigin && acao === pageOrigin ? 'matches_page' : 'mismatch';
   }
-  const cc = (netDiagHeaderVal(headers, 'cache-control') || '').toLowerCase();
+  const ccTokens = parseCacheControlTokens(headers);
   return {
     hasAcao: acao !== null,
     acaoMatch,
     hasVaryOrigin: (netDiagHeaderVal(headers, 'vary') || '').toLowerCase().includes('origin'),
     hasSetCookie: netDiagHeaderVal(headers, 'set-cookie') !== null,
     hasAuthChallenge: netDiagHeaderVal(headers, 'www-authenticate') !== null,
-    cachePrivate: cc.includes('private'),
+    cachePrivate: ccTokens.has('private'),
+    cacheNoStore: ccTokens.has('no-store'),
+    cachePublic: ccTokens.has('public') && !ccTokens.has('private') && !ccTokens.has('no-store'),
     mediaKind: netDiagMediaKind(headers),
   };
 }
@@ -1047,6 +1084,8 @@ function netDiagBuildTrace(tabId) {
     finalAcaoMatch: c.finalAcaoMatch,
     finalMediaKind: c.finalMediaKind || 'unknown',
     finalTargetRole: c.finalTargetRole || 'unknown',
+    finalCachePublic: !!c.finalCachePublic,
+    finalCacheNoStore: !!c.finalCacheNoStore,
     errored: c.errored,
     hops: c.hops.map(h => ({
       kind: h.kind,
@@ -1062,6 +1101,8 @@ function netDiagBuildTrace(tabId) {
       hasSetCookie: !!h.hasSetCookie,
       hasAuthChallenge: !!h.hasAuthChallenge,
       cachePrivate: !!h.cachePrivate,
+      cacheNoStore: !!h.cacheNoStore,
+      cachePublic: !!h.cachePublic,
       mediaKind: h.mediaKind || 'unknown',
       isPrivateIp: !!h.isPrivateIp,
     })),
@@ -1092,7 +1133,24 @@ function netDiagBuildTrace(tabId) {
   let diagnosis = 'no_requests_captured';
   let bridgeEligibility = 'no_requests';
   let ruleBlockReason = null;
+  let sensitivePathKind = null;
+  let sensitivePathHop = null;
+  let publicHexVerified = false;
   let eligibleOffer = false;
+
+  const inspectChainSens = c => {
+    if (!c) return { kind: null, hop: null };
+    if (c.hasNamedSensitive) return { kind: 'named_segment', hop: c.sourceSensitiveKind === 'named_segment' ? 'source_url' : 'redirect_target' };
+    if (c.hasJwtSensitive) return { kind: 'jwt_segment', hop: c.sourceSensitiveKind === 'jwt_segment' ? 'source_url' : 'redirect_target' };
+    if (c.sourceHasHex || c.redirectHasHex || c.finalHasHex) {
+      return { kind: 'hex_segment', hop: c.sourceHasHex ? 'source_url' : 'redirect_target' };
+    }
+    if (c.hasInvalidPath) return { kind: 'invalid_path', hop: 'source_url' };
+    return { kind: null, hop: null };
+  };
+  const sensSummary = inspectChainSens(rawRef) ;
+  sensitivePathKind = sensSummary.kind;
+  sensitivePathHop = sensSummary.hop;
 
   if (sanitizedChains.length) {
     const anyAuth = sanitizedChains.some(c => c.reqAuthPresent || c.hops.some(h => h.reqHasAuth || h.hasAuthChallenge));
@@ -1134,15 +1192,28 @@ function netDiagBuildTrace(tabId) {
     } else if (ref && !ref.finalHasAcao) {
       diagnosis = anyRedirectSetCookie ? 'redirect_set_cookie_only' : 'no_acao_on_final_response';
       const anySigned = (rawRef && rawRef.hasSignedQuery) || (rawGet && rawGet.hasSignedQuery) || (rawMedia && rawMedia.hasSignedQuery);
-      const anySens = (rawRef && rawRef.hasSensitivePath) || (rawGet && rawGet.hasSensitivePath) || (rawMedia && rawMedia.hasSensitivePath);
+      const refSens = inspectChainSens(rawRef);
       if (anySigned) {
         ruleBlockReason = 'bridgeErrSignedQuery';
         bridgeEligibility = 'blocked_sensitive_or_signed';
-      } else if (anySens) {
-        ruleBlockReason = 'bridgeErrSensitivePath';
+      } else if (refSens.kind === 'named_segment') {
+        ruleBlockReason = 'bridgeErrNamedSensitiveSegment';
         bridgeEligibility = 'blocked_sensitive_or_signed';
-      } else if (originChanged && rec && rec.pageOrigin && candCdn) {
-        const startOrig = (rawRef && rawRef.startOrigin) || rec.pageOrigin;
+      } else if (refSens.kind === 'jwt_segment') {
+        ruleBlockReason = 'bridgeErrJwtSegment';
+        bridgeEligibility = 'blocked_sensitive_or_signed';
+      } else if (refSens.kind === 'invalid_path') {
+        ruleBlockReason = 'bridgeErrInvalidUrl';
+        bridgeEligibility = 'blocked_sensitive_or_signed';
+      } else if (refSens.kind === 'hex_segment' && rawRef && !rawRef.sourceHasHex) {
+        ruleBlockReason = 'bridgeErrHiddenRedirectHex';
+        bridgeEligibility = 'blocked_sensitive_or_signed';
+      } else if (refSens.kind === 'hex_segment' && !(ref.finalCachePublic && !ref.finalCacheNoStore)) {
+        ruleBlockReason = 'bridgeErrHexUnverified';
+        bridgeEligibility = 'blocked_hex_unverified';
+      } else if ((originChanged || (refSens.kind === 'hex_segment' && ref.finalTargetRole !== 'page')) && rec && rec.pageOrigin && candCdn) {
+        const isPublicHex = refSens.kind === 'hex_segment' && !!ref.finalCachePublic && !ref.finalCacheNoStore;
+        const testUrl = (rawRef && rawRef.sourceUrl) || (((rawRef && rawRef.startOrigin) || rec.pageOrigin) + '/probe');
         const val = AceSites.validateBridgeRule(
           {
             page: rec.pageOrigin,
@@ -1150,15 +1221,21 @@ function netDiagBuildTrace(tabId) {
             scope: 'exact',
             action: 'allow',
             persistence: 'session',
-            url: startOrig + '/probe',
-            allowRedirect: true,
+            url: testUrl,
+            allowRedirect: originChanged,
+            publicHexConfirmed: isPublicHex,
           },
           bridgeRuntime.excludedSites,
           'session',
         );
         if (val.ok) {
           eligibleOffer = true;
-          bridgeEligibility = candRole === 'same_site_subdomain' ? 'eligible_same_site_redirect' : 'eligible_external_redirect';
+          publicHexVerified = isPublicHex;
+          bridgeEligibility = isPublicHex
+            ? 'eligible_public_hex'
+            : candRole === 'same_site_subdomain'
+              ? 'eligible_same_site_redirect'
+              : 'eligible_external_redirect';
         } else {
           ruleBlockReason = val.reason;
           bridgeEligibility = val.reason === 'bridgeErrOriginMismatch'
@@ -1180,6 +1257,8 @@ function netDiagBuildTrace(tabId) {
       cdn: candCdn,
       originRole: candRole || 'third_party',
       bridgeEligibility,
+      cachePublic: publicHexVerified,
+      exactUrl: (rawRef && rawRef.sourceUrl) || null,
     });
   } else if (rec && sanitizedChains.length) {
     netDiagBridgeOffers.delete(tabId);
@@ -1195,6 +1274,9 @@ function netDiagBuildTrace(tabId) {
     originChanged,
     distinctOriginsCount: distinctIdx.size,
     finalTargetRole: (ref && ref.finalTargetRole) || candRole || 'unknown',
+    finalCachePublic: !!(ref && ref.finalCachePublic),
+    sensitivePathKind,
+    sensitivePathHop,
     diagnosis,
     bridgeEligibility,
     ruleBlockReason,
@@ -1225,7 +1307,14 @@ function ensureNetDiagChain(d) {
     reqCookieOnCrossOrigin: false,
     reqAuthPresent: false,
     hasSignedQuery: false,
-    hasSensitivePath: false,
+    hasNamedSensitive: false,
+    hasJwtSensitive: false,
+    hasInvalidPath: false,
+    sourceSensitiveKind: null,
+    sourceHasHex: false,
+    redirectHasHex: false,
+    finalHasHex: false,
+    sourceUrl: null,
     startOrigin: null,
     candidateCdn: null,
     candidateRole: null,
@@ -1235,6 +1324,8 @@ function ensureNetDiagChain(d) {
     finalAcaoMatch: 'none',
     finalMediaKind: 'unknown',
     finalTargetRole: 'unknown',
+    finalCachePublic: false,
+    finalCacheNoStore: false,
     errored: false,
     hops: [],
   };
@@ -1243,12 +1334,22 @@ function ensureNetDiagChain(d) {
   return c;
 }
 
-function noteNetDiagChainUrl(c, rawUrl) {
+function noteNetDiagChainUrl(c, rawUrl, hopKind) {
   if (!c || typeof rawUrl !== 'string') return;
   const orig = originOf(rawUrl);
   if (!c.startOrigin && orig) c.startOrigin = orig;
+  if (!c.sourceUrl && hopKind === 'start') c.sourceUrl = AceSites.normalizeBridgeUrl(rawUrl);
   if (AceSites.hasSignedQuery(rawUrl)) c.hasSignedQuery = true;
-  if (AceSites.isSensitiveUrlPath(rawUrl)) c.hasSensitivePath = true;
+  const kind = AceSites.classifySensitiveUrlPath(rawUrl);
+  if (hopKind === 'start' && !c.sourceSensitiveKind && kind) c.sourceSensitiveKind = kind;
+  if (kind === 'named_segment') c.hasNamedSensitive = true;
+  else if (kind === 'jwt_segment') c.hasJwtSensitive = true;
+  else if (kind === 'invalid_path') c.hasInvalidPath = true;
+  else if (kind === 'hex_segment') {
+    if (hopKind === 'start' && c.redirectsCount === 0) c.sourceHasHex = true;
+    else if (hopKind === 'redirect') c.redirectHasHex = true;
+    else if (hopKind === 'response') c.finalHasHex = true;
+  }
   if (orig && netDiagState.pageOrigin && orig !== netDiagState.pageOrigin) {
     const role = netDiagOriginRole(orig, netDiagState.pageOrigin);
     c.candidateCdn = orig;
@@ -1264,7 +1365,7 @@ function onNetDiagSendHeaders(d) {
   if (!netDiagState.active || d.tabId !== netDiagState.tabId) return;
   const c = ensureNetDiagChain(d);
   if (!c) return;
-  noteNetDiagChainUrl(c, d.url);
+  noteNetDiagChainUrl(c, d.url, c.hops.length === 0 ? 'start' : 'response');
   const orig = originOf(d.url);
   const hasCookie = hasHeader(d.requestHeaders, 'cookie');
   const hasAuth = hasHeader(d.requestHeaders, 'authorization');
@@ -1282,8 +1383,8 @@ function onNetDiagRedirect(d) {
   if (!c || c.hops.length >= 8) return;
   const orig = originOf(d.url);
   const nextOrig = originOf(d.redirectUrl);
-  noteNetDiagChainUrl(c, d.url);
-  noteNetDiagChainUrl(c, d.redirectUrl);
+  noteNetDiagChainUrl(c, d.url, c.redirectsCount === 0 ? 'start' : 'redirect');
+  noteNetDiagChainUrl(c, d.redirectUrl, 'redirect');
   const oIdx = netDiagOriginIdx(orig);
   const nIdx = netDiagOriginIdx(nextOrig);
   const changed = !!(orig && nextOrig && orig !== nextOrig);
@@ -1315,7 +1416,7 @@ function onNetDiagHeaders(d) {
   const c = ensureNetDiagChain(d);
   if (!c || c.hops.length >= 8) return;
   const orig = originOf(d.url);
-  noteNetDiagChainUrl(c, d.url);
+  noteNetDiagChainUrl(c, d.url, c.redirectsCount === 0 && !c.sourceUrl ? 'start' : 'response');
   const oIdx = netDiagOriginIdx(orig);
   const role = netDiagOriginRole(orig, netDiagState.pageOrigin);
   const sm = c.pendingSendMeta || { reqHasCookie: false, reqHasAuth: false };
@@ -1326,6 +1427,8 @@ function onNetDiagHeaders(d) {
   c.finalAcaoMatch = ha.acaoMatch;
   c.finalMediaKind = ha.mediaKind;
   c.finalTargetRole = role;
+  c.finalCachePublic = !!ha.cachePublic;
+  c.finalCacheNoStore = !!ha.cacheNoStore;
   c.hops.push({
     kind: 'response',
     statusCode: c.finalStatus,

@@ -1,0 +1,111 @@
+{
+  "date": "2026-12-14T00:28:48.017Z",
+  "version": "2.3.5",
+  "checks": [
+    {
+      "name": "0. mock-cubeb isolation proven before play",
+      "ok": true,
+      "detail": {
+        "hasServices": true,
+        "mock": true,
+        "mockIsUser": true,
+        "volumeScale": "0.0",
+        "volumeScaleIsUser": true,
+        "prompts": false,
+        "version": "162.0"
+      }
+    },
+    {
+      "name": "1.1 before Check redirect: unverified 32-hex keeps Allow once hidden and shows verification hint",
+      "ok": true,
+      "detail": {
+        "preInspectPub": {
+          "btnHidden": true,
+          "note": "Long hex ID detected in URL — run Check redirect (read-only) to verify server publicity."
+        },
+        "kind": "hex_segment",
+        "skip": "hex_path_unverified"
+      }
+    },
+    {
+      "name": "1.2 public 32-hex (Cache-Control: public) compresses PCM via Allow once with no repeated reloads",
+      "ok": true,
+      "detail": {
+        "lvlPub": {
+          "inRange": 19.96,
+          "outRange": 7.44,
+          "nLoud": 222,
+          "nQuiet": 195
+        },
+        "loadsBeforeRec": 1,
+        "loadsAfter": 1
+      }
+    },
+    {
+      "name": "1.3 Forget restores native playback on public 32-hex stream",
+      "ok": true,
+      "detail": {
+        "paused": false,
+        "nativeMuted": false,
+        "t": 5.82,
+        "crossOrigin": null,
+        "src": "http://127.0.0.1:54847/redir-pub-hex/1/0123456789abcdef0123456789abcdef/100/tone.mp4?file=pub1"
+      }
+    },
+    {
+      "name": "1.4 capability 32-hex without Cache-Control: public stays blocked (even after 206 & spoofed flag), zero leaks",
+      "ok": true,
+      "detail": {
+        "resCap": {
+          "bridgeRowHidden": true,
+          "btnHidden": true,
+          "note": "CORS bridge unavailable: URL contains a long hex ID without server Cache-Control: public confirmation — playing original."
+        },
+        "reason": "bridgeErrHexUnverified",
+        "elig": "blocked_hex_unverified",
+        "spoofAdd": {
+          "ok": false,
+          "error": "invalidBridgeRule",
+          "reason": "bridgeErrHexUnverified"
+        },
+        "noCapLeak": true
+      }
+    },
+    {
+      "name": "2.1 named segment (/token/) rejected even when CDN sends Cache-Control: public",
+      "ok": true,
+      "detail": {
+        "resTok": {
+          "btnHidden": true,
+          "note": "CORS bridge unavailable: URL path contains an auth/session/token/private segment — playing original."
+        },
+        "kind": "named_segment",
+        "reason": "bridgeErrNamedSensitiveSegment"
+      }
+    },
+    {
+      "name": "2.2 hidden 32-hex introduced only after 302 Location rejected (bridgeErrHiddenRedirectHex)",
+      "ok": true,
+      "detail": {
+        "resHid": {
+          "btnHidden": true,
+          "note": "CORS bridge unavailable: redirect target introduced a hidden hex token — playing original."
+        },
+        "hop": "redirect_target",
+        "reason": "bridgeErrHiddenRedirectHex"
+      }
+    },
+    {
+      "name": "3.1 Automatic Compatibility compresses 302+HEAD405->GET206 without bridge",
+      "ok": true,
+      "detail": {
+        "paused": false,
+        "nativeMuted": true,
+        "t": 0.51,
+        "crossOrigin": "anonymous",
+        "src": "http://127.0.0.1/redir-head405-getcors/tone.mp4?file=r1"
+      }
+    }
+  ],
+  "failed": 0
+}

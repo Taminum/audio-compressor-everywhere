@@ -218,19 +218,23 @@ const AceSites = (() => {
     'jwt', 'account', 'admin', 'billing', 'dm', 'messages',
   ]);
 
-  function isSensitivePath(pathname) {
-    if (typeof pathname !== 'string' || !pathname) return true;
+  function classifySensitivePath(pathname) {
+    if (typeof pathname !== 'string' || !pathname) return 'invalid_path';
     const segs = pathname.split('/').filter(Boolean);
     for (let i = 0; i < segs.length; i++) {
       const seg = segs[i];
       const low = seg.toLowerCase();
-      if (SENSITIVE_PATH_SEGMENTS.has(low)) return true;
-      if (/^eyJ[A-Za-z0-9_-]{16,}/i.test(seg)) return true;
+      if (SENSITIVE_PATH_SEGMENTS.has(low)) return 'named_segment';
+      if (/^eyJ[A-Za-z0-9_-]{16,}/i.test(seg)) return 'jwt_segment';
       const isLast = i === segs.length - 1;
-      // Длинные случайные/hex-токены в промежуточных сегментах каталога считаем чувствительными
-      if (!isLast && /^[a-f0-9]{32,}$/i.test(seg)) return true;
+      // Длинные случайные/hex-токены в промежуточных сегментах каталога требуют явного подтверждения публичности
+      if (!isLast && /^[a-f0-9]{32,}$/i.test(seg)) return 'hex_segment';
     }
-    return false;
+    return null;
+  }
+
+  function isSensitivePath(pathname) {
+    return classifySensitivePath(pathname) !== null;
   }
 
   function normalizeCollectionPrefix(raw) {
@@ -275,13 +279,17 @@ const AceSites = (() => {
     }
   }
 
-  function isSensitiveUrlPath(urlStr) {
-    if (typeof urlStr !== 'string') return true;
+  function classifySensitiveUrlPath(urlStr) {
+    if (typeof urlStr !== 'string') return 'invalid_path';
     try {
-      return isSensitivePath(new URL(urlStr).pathname);
+      return classifySensitivePath(new URL(urlStr).pathname);
     } catch {
-      return true;
+      return 'invalid_path';
     }
+  }
+
+  function isSensitiveUrlPath(urlStr) {
+    return classifySensitiveUrlPath(urlStr) !== null;
   }
 
   function bridgeHostsReason(page, cdn, excludedList) {
@@ -338,13 +346,24 @@ const AceSites = (() => {
       return { ok: false, reason: 'bridgeErrInvalidUrl' };
     }
     if (hasSignedQuery(url)) return { ok: false, reason: 'bridgeErrSignedQuery' };
-    if (isSensitivePath(u.pathname)) return { ok: false, reason: 'bridgeErrSensitivePath' };
+    const pathKind = classifySensitivePath(u.pathname);
+    if (pathKind === 'named_segment') return { ok: false, reason: 'bridgeErrNamedSensitiveSegment' };
+    if (pathKind === 'jwt_segment') return { ok: false, reason: 'bridgeErrJwtSegment' };
+    if (pathKind === 'invalid_path') return { ok: false, reason: 'bridgeErrInvalidUrl' };
+    const publicHexConfirmed = pathKind === 'hex_segment'
+      && persistence === 'session'
+      && scope === 'exact'
+      && action === 'allow'
+      && item.publicHexConfirmed === true;
+    if (pathKind === 'hex_segment' && !publicHexConfirmed && !(action === 'block' && persistence === 'session' && scope === 'exact')) {
+      return { ok: false, reason: persistence === 'local' ? 'bridgeErrQueryPermanent' : 'bridgeErrHexUnverified' };
+    }
     if (persistence === 'local' && !isStablePublicExactUrl(url)) return { ok: false, reason: 'bridgeErrQueryPermanent' };
 
     const allowRedirect = persistence === 'session' && urlOrig === page;
-    const rule = allowRedirect
-      ? { page, cdn, scope: 'exact', action, persistence, url, allowRedirect: true }
-      : { page, cdn, scope: 'exact', action, persistence, url };
+    const rule = { page, cdn, scope: 'exact', action, persistence, url };
+    if (allowRedirect) rule.allowRedirect = true;
+    if (publicHexConfirmed) rule.publicHexConfirmed = true;
     return { ok: true, rule };
   }
 
@@ -405,9 +424,12 @@ const AceSites = (() => {
     const targetOrig = originOf(norm);
     const excl = Array.isArray(excludedList) ? excludedList : DEFAULT_EXCLUSIONS;
     if (isExcluded(page, excl) || (targetOrig && isExcluded(targetOrig, excl))) return null;
+    let pathKind = null;
     try {
       const u = new URL(norm);
-      if (hasSignedQuery(norm) || isSensitivePath(u.pathname)) return null;
+      if (hasSignedQuery(norm)) return null;
+      pathKind = classifySensitivePath(u.pathname);
+      if (pathKind && pathKind !== 'hex_segment') return null;
       const ph = new URL(page).hostname;
       if (!isPrivateOrLocalHost(ph) && isPrivateOrLocalHost(u.hostname)) return null;
     } catch {
@@ -419,6 +441,10 @@ const AceSites = (() => {
     for (const r of rules) {
       if (!ruleMatchesUrl(r, page, norm)) continue;
       if (isExcluded(r.cdn, excl)) continue;
+      if (pathKind === 'hex_segment') {
+        if (r.scope !== 'exact' || r.persistence !== 'session') continue;
+        if (r.action === 'allow' && r.publicHexConfirmed !== true) continue;
+      }
       if (r.action === 'block') return r; // Любой запрет (exact или collection) перекрывает allow
       if (r.scope === 'exact') allowExact = r;
       else if (!allowCol || r.pathPrefix.length > allowCol.pathPrefix.length) allowCol = r;
@@ -440,6 +466,8 @@ const AceSites = (() => {
     parseBatchOrigins,
     isPrivateOrLocalHost,
     hasSignedQuery,
+    classifySensitivePath,
+    classifySensitiveUrlPath,
     isSensitivePath,
     isSensitiveUrlPath,
     cleanPairs,

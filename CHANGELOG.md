@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.3.5] — 2026-12-14 (Firefox)
+
+### Changed & Fixed
+- **Granular sensitive-path classification & server-verified public `hex_segment` bridge:**
+  - Replaced binary `isSensitivePath()` with `AceSites.classifySensitivePath()` / `acClassifySensitivePath()`
+    distinguishing `'named_segment'` (`/token/`, `/auth/`, `/session/`, `/private/`, etc.), `'jwt_segment'` (`eyJ...`),
+    `'hex_segment'` (intermediate 32+ hex directory IDs), and `'invalid_path'`, without leaking path segments or URLs
+    into anonymized diagnostics (`sensitivePathKind`, `sensitivePathHop`, `finalCachePublic`).
+  - Investigated and proved on Firefox 162 (`mock-cubeb`) that even in an extension `ISOLATED` world content script
+    (`ExpandedPrincipal` with `*://*/*`), `captureStream()` outputs silence (`maxPeakCaptureStream: 0`) on cross-origin
+    and `302`-redirected non-CORS media, confirming CORS-less capture without ACAO is not possible in Firefox MV2.
+  - Kept unconditional rejections for `'named_segment'`, `'jwt_segment'`, hidden 32-hex segments introduced only after a
+    `302 Location` (`bridgeErrHiddenRedirectHex`), `local` / `collection` rules, and unverified/capability 32-hex URLs
+    lacking server `Cache-Control: public` (even if returning anonymous `200`/`206`).
+  - Enabled session-only `Allow once` (`exact` URL) for `hex_segment` media URLs present in the initial `source_url`
+    when `Check redirect (read-only)` confirms explicit server `Cache-Control: public` (no `private`, `no-store`,
+    `Set-Cookie`, cross-origin `Cookie`, or `Authorization`), server-authenticated via `netDiagBridgeOffers` in
+    `background.js` (`publicHexConfirmed: true`) and re-verified on live media response headers in `onBridgeHeadersReceived`.
+
+### Verification & report
+- Targeted `mock-cubeb` verification (`ace235_check.mjs`): `8/8 PASS` (proving `mock-cubeb` isolation, compression of
+  public 32-hex + `Cache-Control: public` media `19.96 → 7.44`, rejection of same-shape capability 32-hex without
+  `public` even with spoofed flags, rejection of `/token/` and hidden redirect hex, and `Auto-CORS` regression),
+  `ace2_unit.mjs`: `ALL PASS`, `web-ext lint`: `0` errors/warnings.
+
 ## [2.3.4] — 2026-12-14 (Firefox)
 
 ### Fixed & Improved
