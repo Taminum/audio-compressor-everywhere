@@ -26,6 +26,7 @@
     excludedSites: null,
     autoCorsGlobal: false,
     autoCorsSites: [],
+    isoAudio: false,
     corsBridgeRules: [],
     preset: 'ffz',
     threshold: -50,
@@ -90,6 +91,7 @@
     noticeOk: $('#noticeOk'),
     redirectDiagRow: $('#redirectDiagRow'),
     netDiagNote: $('#netDiagNote'),
+    isoEnableBtn: $('#isoEnableBtn'),
     inspectNetBtn: $('#inspectNetBtn'),
     copyDiagBtn: $('#copyDiagBtn'),
     optBtn: $('#optBtn'),
@@ -195,6 +197,7 @@
         : {};
     settings.allowedSites = AceSites.clean(settings.allowedSites);
     settings.autoCorsGlobal = settings.autoCorsGlobal === true;
+    settings.isoAudio = settings.isoAudio === true;
     settings.autoCorsSites = AceSites.clean(settings.autoCorsSites);
     settings.excludedSites =
       settings.excludedSites === null || !Array.isArray(settings.excludedSites)
@@ -291,6 +294,7 @@
     if (Array.isArray(r.excludedSites)) settings.excludedSites = AceSites.cleanHosts(r.excludedSites);
     if (Array.isArray(r.autoCorsSites)) settings.autoCorsSites = AceSites.clean(r.autoCorsSites);
     if (Array.isArray(r.corsBridgeRules)) settings.corsBridgeRules = AceSites.cleanBridgeRules(r.corsBridgeRules, settings.excludedSites);
+    if (typeof r.isoAudio === 'boolean') settings.isoAudio = r.isoAudio;
     if (r.mode) {
       settings.mode = r.mode;
       settings.enabled = r.mode !== 'disabled';
@@ -655,12 +659,26 @@
       st.diag.sourceKind === 'http' &&
       (st.reason === 'nosignal' || !!netDiagTrace)
     );
+    const isoActiveOn = !!(settings.isoAudio && bridgePermissions && bridgePermissions.hasWebReq && bridgePermissions.hasAllUrls);
+    const showIsoEnable = !!(
+      allowedHere() &&
+      settings.enabled &&
+      !isoActiveOn &&
+      st &&
+      st.reason === 'nosignal' &&
+      st.diag &&
+      st.diag.sourceKind === 'http' &&
+      st.diag.originRelation !== 'same-origin'
+    );
+    els.isoEnableBtn.hidden = !showIsoEnable;
     const activeErrKey = lastBridgeError && (!bridgeCandidate || lastBridgeError.url === bridgeCandidate.url)
       ? lastBridgeError.key
       : null;
     let note = '';
     if (activeErrKey) {
       note = translateKey(activeErrKey);
+    } else if (isoActiveOn && !netDiagTrace && st && st.reason === 'nosignal' && st.diag && st.diag.sourceKind === 'http') {
+      note = acT('isoCachedHint');
     } else if (redirectBlockedReason) {
       note = translateKey(redirectBlockedReason);
     } else if (netDiagTrace && netDiagTrace.ruleBlockReason) {
@@ -689,10 +707,12 @@
       }
     } else if (!bridgeCandidate && st && st.diag && st.diag.bridgeSkipReason === 'opaque_redirect_unknown_target') {
       note = acT('netDiagBridgeOpaque');
+    } else if (isoActiveOn && st && st.reason === 'nosignal' && st.diag && st.diag.sourceKind === 'http') {
+      note = acT('isoCachedHint');
     }
     els.netDiagNote.textContent = note;
     els.netDiagNote.hidden = !note;
-    els.redirectDiagRow.hidden = !(showInspect || !!note);
+    els.redirectDiagRow.hidden = !(showInspect || showIsoEnable || !!note);
   }
 
   function buildAnonymizedDiag() {
@@ -722,6 +742,8 @@
       siteAllowed: !!allowedHere(),
       siteExcluded: !!excludedHere(),
       autoCompat,
+      isoAudio: !!(settings && settings.isoAudio && bridgePermissions && bridgePermissions.hasWebReq && bridgePermissions.hasAllUrls),
+      isoActive: Number(d.isoActive) || 0,
       frameType: d.frameType || (frames.size ? 'top' : 'unknown'),
       sourceKind: d.sourceKind || 'none',
       originRelation: d.originRelation || 'unknown',
@@ -840,7 +862,7 @@
         else if (r === 'corsavailable') [key, cls] = ['corsAvailable', 'warn'];
         else if (r === 'nosignal') [key, cls] = [resolveNoSignalKey(st), 'warn'];
         else if (r === 'unsupported') [key, cls] = ['unsupported', 'warn'];
-        else if (r === 'active') [key, cls, params] = ['working', 'on', { n: st.stats.active, f: acT('playerForms') }];
+        else if (r === 'active') [key, cls, params] = [st.detailReason === 'isolated_mp4_active' ? 'workingIso' : 'working', 'on', { n: st.stats.active, f: acT('playerForms') }];
         else if (r === 'probing') [key, cls] = ['probing', 'warn'];
         else if (r === 'disallowed') [key, cls] = ['notAllowed', 'off'];
         else if (r === 'off') [key, cls] = ['offGlobal', 'off'];
@@ -1170,6 +1192,28 @@
       save(layerPatch({ [key]: value, preset: settings.preset }));
     });
   }
+
+  els.isoEnableBtn.addEventListener('click', async () => {
+    const hasPerms = !!(bridgePermissions && bridgePermissions.hasWebReq && bridgePermissions.hasAllUrls);
+    const permPromise = hasPerms
+      ? Promise.resolve(true)
+      : api.permissions.request({ permissions: ['webRequest', 'webRequestBlocking'], origins: ['*://*/*'] });
+    els.isoEnableBtn.disabled = true;
+    try {
+      const granted = await permPromise;
+      if (!granted) {
+        flash(acT('permDenied'));
+        return;
+      }
+      await consent('isoAudio', { enabled: true });
+      await refreshBridgeState();
+    } catch (e) {
+      flash(formatBridgeError(e));
+    } finally {
+      els.isoEnableBtn.disabled = false;
+      renderControls();
+    }
+  });
 
   els.inspectNetBtn.addEventListener('click', async () => {
     if (!tab || tab.id < 0 || !origin) return;

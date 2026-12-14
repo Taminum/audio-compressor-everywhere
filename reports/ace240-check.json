@@ -1,0 +1,413 @@
+{
+  "date": "2026-12-14T02:15:59.132Z",
+  "version": "2.4.0",
+  "checks": [
+    {
+      "name": "0. mock-cubeb audio isolation proven before any play()",
+      "ok": true,
+      "detail": {
+        "version": "162.0",
+        "mock": true,
+        "volumeScale": "0.0",
+        "fakeIn": true,
+        "fakeOut": true
+      }
+    },
+    {
+      "name": "0b. ACE 2.4.0 installed in Firefox",
+      "ok": true,
+      "detail": {
+        "uuid": "653ef044-720c-41ee-a0c2-5b83122a4434",
+        "version": "2.4.0",
+        "perms": [],
+        "optional": [
+          "*://*/*"
+        ]
+      }
+    },
+    {
+      "name": "1a. Popup offers Isolated MP4 button on cross-origin/302 nosignal",
+      "ok": true
+    },
+    {
+      "name": "1b. faststart MP4 compressed in isolated background (real PCM)",
+      "ok": true,
+      "detail": {
+        "inRange": 19.92,
+        "outRange": 4.19,
+        "minGr": -21.15,
+        "codec": "mp4a.40.2"
+      }
+    },
+    {
+      "name": "1c. SOP & privacy preserved + single download (no ACAO/crossOrigin leak)",
+      "ok": true,
+      "detail": {
+        "crossOrigin": null,
+        "corsRejected": true,
+        "capPeak": 0,
+        "virtualMuted": false,
+        "nativeMuted": true,
+        "paused": false,
+        "currentTime": 3.22,
+        "cdnHitsDelta": 1,
+        "cdnBytesDelta": 219052,
+        "fileBytes": 219052
+      }
+    },
+    {
+      "name": "1d. Popup shows honest isolated MP4 active status & anonymized diagnostics",
+      "ok": true,
+      "detail": {
+        "statusText": "Работает: 1 плеер (изолир. MP4)",
+        "statusCls": "status on",
+        "noLeaks": true
+      }
+    },
+    {
+      "name": "1e. Live DSP settings update propagates to active IsoSession",
+      "ok": true,
+      "detail": {
+        "ratio": 18,
+        "threshold": -55
+      }
+    },
+    {
+      "name": "1f. A/B bypass returns native audio and re-engages cleanly",
+      "ok": true,
+      "detail": {
+        "abOn": {
+          "status": "ab",
+          "nativeMuted": false
+        },
+        "abOff": {
+          "status": "active",
+          "nativeMuted": true
+        }
+      }
+    },
+    {
+      "name": "2. Non-faststart (moov-at-EOF) MP4 compressed without full redownload",
+      "ok": true,
+      "detail": {
+        "inRange": 23.78,
+        "outRange": 3.66,
+        "moovOffset": 216714,
+        "cdnHitsDelta": 1
+      }
+    },
+    {
+      "name": "3a. Seek, playbackRate=1.25, volume=0.5 & bounded drift/RAM",
+      "ok": true,
+      "detail": {
+        "outGain": 0.5,
+        "playbackRate": 1.25,
+        "maxDriftMs": 41.5,
+        "p95DriftMs": 41.5,
+        "resyncCount": 2,
+        "decodedPcmBytes": 819200,
+        "maxDecodedPcmBytes": 835584,
+        "compressedBytes": 216670,
+        "moovTableBytes": 9336
+      }
+    },
+    {
+      "name": "3b. Pause suspends AudioContext and frees decoded PCM; resume recovers cleanly",
+      "ok": true,
+      "detail": {
+        "paused": {
+          "pcm": 0,
+          "acState": "suspended"
+        },
+        "resumed": {
+          "acState": "running",
+          "active": true
+        }
+      }
+    },
+    {
+      "name": "3c. User muted=true is preserved on fail-open / isoAudio disable (never unmuted!)",
+      "ok": true,
+      "detail": {
+        "mutedDuring": {
+          "userMuted": true,
+          "gain": 0
+        },
+        "afterDisable": {
+          "nativeMuted": true,
+          "virtualMuted": true
+        }
+      }
+    },
+    {
+      "name": "3d. Src change + 2 concurrent tabs isolated & tab close cleans only closed tab",
+      "ok": true,
+      "detail": {
+        "twoActive": 2,
+        "afterClose": 1,
+        "tab1Status": "active"
+      }
+    },
+    {
+      "name": "4a. Independent watchdog restores nativeMuted=false if background stops heartbeating",
+      "ok": true,
+      "detail": {
+        "nativeMuted": false,
+        "virtualMuted": false,
+        "status": "probing",
+        "recoveryMs": 2966
+      }
+    },
+    {
+      "name": "4b. DRM MP4 (pssh) rejected with encrypted=true and native playback untouched",
+      "ok": true,
+      "detail": {
+        "encrypted": true,
+        "failReason": "drm_encrypted",
+        "nativeMuted": false
+      }
+    },
+    {
+      "name": "4c. Unallowed origin gets 0 filtered requests and untouched native playback",
+      "ok": true,
+      "detail": {
+        "cdnExclHits": 1,
+        "reqsDelta": 0,
+        "exclStatus": null
+      }
+    },
+    {
+      "name": "4d. Revoking webRequestBlocking immediately stops listeners and restores native audio",
+      "ok": true,
+      "detail": {
+        "bgActive": false,
+        "bgHooked": false,
+        "nativeMuted": false
+      }
+    },
+    {
+      "name": "5. Already-cached media triggers 0 forced redownloads and shows honest cached hint",
+      "ok": true,
+      "detail": {
+        "hitsBefore": 1,
+        "hitsAfter": 1,
+        "note": "Изолированное MP4-аудио включено: если видео уже было в кэше, обработка подключится при следующей загрузке или перемотке (без принудительного скачивания)."
+      }
+    },
+    {
+      "name": "6. Auto-CORS (302 + HEAD 405 -> GET 206 ACAO) keeps native captureStream priority over isoAudio",
+      "ok": true,
+      "detail": {
+        "status": "active",
+        "detailReason": null,
+        "isoActive": 0,
+        "crossOrigin": "anonymous"
+      }
+    }
+  ],
+  "metrics": {
+    "faststart": {
+      "pcm": {
+        "nLoud": 2,
+        "nQuiet": 1,
+        "inRange": 19.92,
+        "outRange": 4.19,
+        "minGr": -21.15,
+        "diag": {
+          "tabId": 5,
+          "frameId": 0,
+          "mediaId": "m1",
+          "activeAudio": true,
+          "abBypass": false,
+          "acState": "running",
+          "codec": "mp4a.40.2",
+          "sampleRate": 44100,
+          "channels": 2,
+          "encrypted": false,
+          "moovParsed": true,
+          "moovOffset": 28,
+          "samplesExtracted": 389,
+          "samplesDecoded": 246,
+          "decodedPcmBytes": 688128,
+          "maxDecodedPcmBytes": 688128,
+          "scheduledCount": 25,
+          "requestsFiltered": 1,
+          "bytesFiltered": 219052,
+          "resyncCount": 0,
+          "driftSamplesCount": 13,
+          "maxDriftMs": 62.5,
+          "p95DriftMs": 62.5,
+          "failReason": null,
+          "mem": {
+            "compressedBytes": 216670,
+            "maxCompressedBytes": 216670,
+            "compressedCount": 389,
+            "moovTableBytes": 9336,
+            "preMoovBytes": 0,
+            "moovBytes": 0,
+            "partialBytes": 0
+          }
+        }
+      },
+      "sop": {
+        "crossOrigin": null,
+        "corsRejected": true,
+        "capPeak": 0,
+        "virtualMuted": false,
+        "nativeMuted": true,
+        "paused": false,
+        "currentTime": 3.22
+      },
+      "cdnHitsDelta": 1,
+      "cdnBytesDelta": 219052,
+      "fileBytes": 219052
+    },
+    "moovAtEnd": {
+      "pcm": {
+        "nLoud": 1,
+        "nQuiet": 1,
+        "inRange": 23.78,
+        "outRange": 3.66,
+        "minGr": -24.69,
+        "diag": {
+          "tabId": 5,
+          "frameId": 0,
+          "mediaId": "m2",
+          "activeAudio": true,
+          "abBypass": false,
+          "acState": "running",
+          "codec": "mp4a.40.2",
+          "sampleRate": 44100,
+          "channels": 2,
+          "encrypted": false,
+          "moovParsed": true,
+          "moovOffset": 216714,
+          "samplesExtracted": 389,
+          "samplesDecoded": 243,
+          "decodedPcmBytes": 688128,
+          "maxDecodedPcmBytes": 688128,
+          "scheduledCount": 25,
+          "requestsFiltered": 1,
+          "bytesFiltered": 219052,
+          "resyncCount": 0,
+          "driftSamplesCount": 13,
+          "maxDriftMs": 61.6,
+          "p95DriftMs": 61.6,
+          "failReason": null,
+          "mem": {
+            "compressedBytes": 216670,
+            "maxCompressedBytes": 216670,
+            "compressedCount": 389,
+            "moovTableBytes": 9336,
+            "preMoovBytes": 0,
+            "moovBytes": 0,
+            "partialBytes": 0
+          }
+        }
+      },
+      "cdnHitsDelta": 1
+    },
+    "lifecycle": {
+      "diag": {
+        "tabId": 5,
+        "frameId": 0,
+        "mediaId": "m3",
+        "activeAudio": true,
+        "abBypass": false,
+        "acState": "running",
+        "codec": "mp4a.40.2",
+        "sampleRate": 44100,
+        "channels": 2,
+        "encrypted": false,
+        "moovParsed": true,
+        "moovOffset": 28,
+        "samplesExtracted": 389,
+        "samplesDecoded": 537,
+        "decodedPcmBytes": 819200,
+        "maxDecodedPcmBytes": 835584,
+        "scheduledCount": 29,
+        "requestsFiltered": 1,
+        "bytesFiltered": 219052,
+        "resyncCount": 2,
+        "driftSamplesCount": 14,
+        "maxDriftMs": 41.5,
+        "p95DriftMs": 41.5,
+        "failReason": null,
+        "mem": {
+          "compressedBytes": 216670,
+          "maxCompressedBytes": 216670,
+          "compressedCount": 389,
+          "moovTableBytes": 9336,
+          "preMoovBytes": 0,
+          "moovBytes": 0,
+          "partialBytes": 0
+        }
+      },
+      "outGain": 0.5,
+      "playbackRate": 1.25
+    }
+  },
+  "isolation": {
+    "prefs": {
+      "hasServices": true,
+      "mock": true,
+      "mockIsUser": true,
+      "volumeScale": "0.0",
+      "volumeScaleIsUser": true,
+      "prompts": false,
+      "version": "162.0"
+    },
+    "devices": [
+      {
+        "kind": "audioinput",
+        "label": "",
+        "id": ""
+      },
+      {
+        "kind": "videoinput",
+        "label": "",
+        "id": ""
+      }
+    ],
+    "devicesAfterGum": [
+      {
+        "kind": "audioinput",
+        "label": "Fake Audio Input 2 (PREFERRED)",
+        "id": "YYyC6sVvFUw4WckHZWVT1S0vSfQL9Fni6RwTQJLZkLQ="
+      },
+      {
+        "kind": "audioinput",
+        "label": "Fake Audio Input 1",
+        "id": "PFkFLMaZ9HFpq0k4K1G2SQw6p9XqI3y9nKF7xEhO6dM="
+      },
+      {
+        "kind": "audioinput",
+        "label": "Fake Audio Input 3",
+        "id": "JNSIb8tfcy/iwPgGWRIBLvlJKXf/TnQDcsn/wgx2C3A="
+      },
+      {
+        "kind": "videoinput",
+        "label": "",
+        "id": ""
+      },
+      {
+        "kind": "audiooutput",
+        "label": "Fake Audio Output 1 (PREFERRED)",
+        "id": "6ih2UdDr9bouFQpqW8kVw+fonfUDaw51mXb6sdT4T9I="
+      },
+      {
+        "kind": "audiooutput",
+        "label": "Fake Audio Output 2",
+        "id": "bT57ZhHylgmZvNh4939BiwPFSe3+/I++ee+4PhEQTIc="
+      }
+    ],
+    "gum": "ok 1",
+    "webAudio": "running",
+    "latency": {
+      "base": 0,
+      "out": 0
+    },
+    "fakeInputSeen": true,
+    "fakeOutputSeen": true
+  }
+}

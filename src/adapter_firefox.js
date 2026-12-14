@@ -40,6 +40,15 @@ function acOnIn(e) {
     case 'netdiag-probe':
       acNetDiagProbe();
       break;
+    case 'iso-state':
+      acIsoOnState(d);
+      break;
+    case 'iso-hb':
+      acIsoOnHb(d);
+      break;
+    case 'iso-release-all':
+      acIsoReleaseAll();
+      break;
     // pong: релей жив (acNoteMessage выше)
   }
 }

@@ -439,11 +439,15 @@ function acArmGesture() {
 function acMaybeAttach(el) {
   if (!acArmed || acAbBypass || acLegacy) return;
   if (!(el instanceof HTMLMediaElement) || !acPlaying(el)) return;
+  if (acIsoIsActive(el)) return; // уже обрабатывается изолированным конвейером
   if (acStates.has(el)) return; // повторная обработка одного элемента исключена
   const key = acSrcKey(el);
   if (acSkip.get(el) === key) return; // конфликт с этим источником — не воюем
   const v = acVerdict.get(el);
-  if (v && v.key === key) return;
+  if (v && v.key === key) {
+    if (v.why === 'nosignal' && acIsoEnabled()) acIsoTrackEl(el);
+    return;
+  }
   if (el.muted || !el.volume) return; // страница/пользователь выключили звук
 
   const fn = acCapFn(el);
@@ -469,7 +473,9 @@ function acMaybeAttach(el) {
     return;
   }
   if (!ac || ac.state !== 'running') {
-    // заблокирован autoplay-политикой: ждём жеста пользователя, оригинал играет
+    // заблокирован autoplay-политикой: ждём жеста пользователя, оригинал играет;
+    // изолированный MP4-конвейер в background может работать независимо от autoplay страницы
+    if (acIsoEnabled()) acIsoTrackEl(el);
     acArmGesture();
     acMaybeCloseCtx();
     return;
@@ -647,10 +653,12 @@ function acProbeCorsHead(st, el, url) {
     }
   };
   const markNoCors = () => {
-    if (!eligCdn || !normUrl) return;
-    const res = { cdn: eligCdn, url: normUrl };
-    acNoCorsOrigins.set(el, { key: acSrcKey(el), ...res });
-    if (!st.dead && st.el === el) st.noCorsResource = res;
+    if (eligCdn && normUrl) {
+      const res = { cdn: eligCdn, url: normUrl };
+      acNoCorsOrigins.set(el, { key: acSrcKey(el), ...res });
+      if (!st.dead && st.el === el) st.noCorsResource = res;
+    }
+    if (acIsoEnabled() && !acCorsReloading.has(el)) acIsoTrackEl(el);
     acPushStatus();
   };
   const cached = acCorsProbeCache.get(url);
@@ -775,12 +783,14 @@ function acProbe(st) {
     if (zeroMs >= AC_GIVEUP_MS) {
       // сигнала нет слишком долго: отпустить захват, оригинал продолжает играть;
       // новая проба — при следующем playing (пауза/возобновление, смена источника)
+      if (!st.corsAvailable && acIsoEnabled() && !acCorsReloading.has(el)) acIsoTrackEl(el);
       acRelease(st, st.corsAvailable ? 'corsavailable' : 'nosignal');
       return;
     }
     if (zeroMs >= AC_NO_SIGNAL_MS && !st.noSignal) {
       st.noSignal = true;
       acStats.noSignal++;
+      if (!st.corsAvailable && acIsoEnabled() && !acCorsReloading.has(el)) acIsoTrackEl(el);
       acPushStatus();
     }
     return;
@@ -794,6 +804,8 @@ function acProbe(st) {
 
 function acActivate(st) {
   const el = st.el;
+  // Нативный captureStream() всегда приоритетнее изолированного конвейера
+  acIsoReleaseEl(el);
   clearInterval(st.timer);
   st.timer = 0;
   st.noSignal = false;
@@ -889,7 +901,7 @@ function acRelease(st, why) {
   }
   if (st.dsp || st.srcNode) setTimeout(() => acDispose(st), 60);
   acMaybeCloseCtx();
-  if (why === 'srcchange' || why === 'track' || why === 'corsreload') acVerdict.delete(el);
+  if (why === 'srcchange' || why === 'track' || why === 'corsreload' || why === 'iso') acVerdict.delete(el);
   else if (why === 'noaudio' || why === 'nosignal' || why === 'corsavailable') acSetVerdict(el, why);
   else if (why === 'conflict') {
     acStats.conflicts++;
@@ -1334,6 +1346,7 @@ function acDisarm() {
   document.removeEventListener('volumechange', acOnDocVolume, true);
   document.removeEventListener('visibilitychange', acOnVisible);
   acDisarmGesture();
+  acIsoReleaseAll();
   acReleaseAll('disarm');
   acKnownDetached.clear();
 }
@@ -1381,6 +1394,13 @@ function acApplySettings() {
       }
     }
     acSyncHooks();
+    if (!acIsoEnabled()) {
+      if (acAbBypass) {
+        for (const iso of acIsoMap.values()) acIsoDeactivate(iso);
+      } else {
+        acIsoReleaseAll();
+      }
+    }
     acScanPlaying();
   }
   acRevertRemovedBridges();
@@ -1397,8 +1417,14 @@ function acApplyAll() {
  * а не граф с ratio=1: в обходе звук элемента — оригинальный. */
 function acSetAb(bypass) {
   acAbBypass = !!bypass;
+  if (acAbBypass) {
+    for (const iso of acIsoMap.values()) acIsoDeactivate(iso);
+  }
   acReleaseAll('ab');
   acApplySettings();
+  if (!acAbBypass) {
+    for (const iso of acIsoMap.values()) acIsoSendSync(iso, false);
+  }
 }
 
 function acTeardown() {
@@ -1416,6 +1442,7 @@ let acClipUntil = 0;
 
 function acPushStatus() {
   let active = 0;
+  let isoActive = 0;
   let probing = 0;
   let noSignal = 0;
   let corsAvailable = 0;
@@ -1425,6 +1452,12 @@ function acPushStatus() {
       probing++;
       if (st.corsAvailable) corsAvailable++;
       else if (st.noSignal) noSignal++;
+    }
+  }
+  for (const iso of acIsoMap.values()) {
+    if (iso.active && !iso.dead) {
+      isoActive++;
+      active++;
     }
   }
   // элементы, играющие с вердиктом (захват отпущен): статус не должен выдавать их за паузу
@@ -1441,7 +1474,7 @@ function acPushStatus() {
       const playing = acPlaying(el);
       const key = acSrcKey(el);
       const stForEl = acStates.get(el);
-      const prio = stForEl && stForEl.phase === 'active' ? 4 : playing ? 3 : stForEl ? 2 : 1;
+      const prio = (stForEl && stForEl.phase === 'active') || acIsoIsActive(el) ? 4 : playing ? 3 : stForEl ? 2 : 1;
       if (prio > diagPriority) {
         diagPriority = prio;
         diagEl = el;
@@ -1573,7 +1606,8 @@ function acPushStatus() {
   else bridgeSkipReason = 'eligible';
 
   let detailReason = null;
-  if (reason === 'block' || reason === 'excluded') detailReason = 'excluded_or_drm';
+  if (reason === 'active' && isoActive && active === isoActive) detailReason = 'isolated_mp4_active';
+  else if (reason === 'block' || reason === 'excluded') detailReason = 'excluded_or_drm';
   else if (reason === 'probing') detailReason = 'waiting_signal';
   else if (reason === 'corsavailable') detailReason = 'cors_available';
   else if (reason === 'conflict') detailReason = 'conflict';
@@ -1593,6 +1627,8 @@ function acPushStatus() {
   const diag = {
     frameType: window === window.top ? 'top' : 'iframe',
     autoCompat: !s ? 'off' : s.autoCorsGlobal ? 'global' : acAutoCorsHere() ? 'site' : 'off',
+    isoAudio: !!(s && s.isoAudio),
+    isoActive,
     captureStreamReady: typeof HTMLMediaElement !== 'undefined' && typeof HTMLMediaElement.prototype.captureStream === 'function',
     sourceKind,
     originRelation,
@@ -1646,6 +1682,10 @@ function acDispatchMeter() {
     acHoldIn = Math.max(acHoldIn, pin);
     acHoldOut = Math.max(acHoldOut, pout);
     if (pout >= 0.999) acClipUntil = performance.now() + 1200;
+  }
+  if (!active && acIsoHasActive() && acIsoLastMeter && Date.now() - acIsoLastMeterAt < AC_ISO_HB_TIMEOUT_MS) {
+    if (acOnMeter) acOnMeter(acIsoLastMeter);
+    return;
   }
   if (acOnMeter) {
     acOnMeter({
@@ -1749,4 +1789,281 @@ function acNetDiagProbe() {
       })
       .catch(() => {});
   }, 40);
+}
+
+/* --- Isolated Extension Audio Pipeline (MP4 sync + независимый fail-open watchdog) --- */
+
+const AC_ISO_HB_TIMEOUT_MS = 1800;
+const acIsoMap = new Map(); // el -> iso
+const acIsoById = new Map(); // mediaId -> iso
+let acIsoSeq = 0;
+let acIsoWatchdogTimer = 0;
+let acIsoLastMeter = null;
+let acIsoLastMeterAt = 0;
+
+function acIsoEnabled() {
+  return !!(acArmed && acAllowed && !acAbBypass && !acLegacy && s && s.isoAudio === true && !acSiteBlocked());
+}
+
+function acIsoIsActive(el) {
+  const iso = acIsoMap.get(el);
+  return !!(iso && iso.active && !iso.dead);
+}
+
+function acIsoHasActive() {
+  for (const iso of acIsoMap.values()) {
+    if (iso.active && !iso.dead) return true;
+  }
+  return false;
+}
+
+function acIsoEnsureWatchdog() {
+  if (acIsoWatchdogTimer) return;
+  acIsoWatchdogTimer = setInterval(() => {
+    const now = Date.now();
+    let anyActive = false;
+    for (const iso of [...acIsoMap.values()]) {
+      if (!iso.active || iso.dead) continue;
+      if (now - iso.lastHb > AC_ISO_HB_TIMEOUT_MS) {
+        acIsoDeactivate(iso);
+      } else {
+        anyActive = true;
+      }
+    }
+    if (!anyActive) {
+      clearInterval(acIsoWatchdogTimer);
+      acIsoWatchdogTimer = 0;
+    }
+  }, 400);
+}
+
+function acIsoStopWatchdogIfIdle() {
+  if (!acIsoWatchdogTimer || acIsoHasActive()) return;
+  clearInterval(acIsoWatchdogTimer);
+  acIsoWatchdogTimer = 0;
+}
+
+function acIsoSendSync(iso, seeked) {
+  if (!iso || iso.dead) return;
+  const el = iso.el;
+  const curKey = acSrcKey(el);
+  if (curKey !== iso.srcKey) {
+    acIsoReleaseEl(el);
+    return;
+  }
+  if (iso.wasConnected && !el.isConnected) {
+    acIsoReleaseEl(el);
+    return;
+  }
+  if (el.isConnected) iso.wasConnected = true;
+  const userMuted = iso.active ? iso.virtual : AC_MUTED_DESC.get.call(el);
+  const paused = !!(el.paused || el.ended);
+  const waiting = !paused && el.readyState < 3;
+  acPost({
+    type: 'iso-sync',
+    mediaId: iso.mediaId,
+    srcUrl: iso.srcUrl,
+    mediaTime: Number.isFinite(el.currentTime) ? el.currentTime : 0,
+    paused,
+    waiting,
+    playbackRate: Number.isFinite(el.playbackRate) && el.playbackRate > 0 ? el.playbackRate : 1,
+    volume: Number.isFinite(el.volume) ? el.volume : 1,
+    userMuted: !!userMuted,
+    seeked: !!seeked,
+    wallNow: Date.now(),
+  });
+}
+
+function acIsoVirtualMute(iso, v) {
+  v = !!v;
+  if (iso.dead || !iso.active || v === iso.virtual) return;
+  iso.virtual = v;
+  acIsoSendSync(iso, false);
+  setTimeout(() => {
+    if (!iso.dead) iso.el.dispatchEvent(new Event('volumechange'));
+  }, 0);
+}
+
+function acIsoOnVolume(iso) {
+  if (iso.dead) return;
+  const el = iso.el;
+  if (iso.active && AC_MUTED_DESC.get.call(el) !== true) {
+    // Кто-то размьютил элемент в обход нашего свойства — уходим без борьбы
+    acSkip.set(el, iso.srcKey);
+    acIsoReleaseEl(el);
+    return;
+  }
+  acIsoSendSync(iso, false);
+}
+
+function acIsoActivate(iso) {
+  if (!iso || iso.dead) return;
+  if (iso.active) {
+    iso.lastHb = Date.now();
+    return;
+  }
+  if (!acIsoEnabled()) {
+    acIsoReleaseEl(iso.el);
+    return;
+  }
+  const el = iso.el;
+  const st = acStates.get(el);
+  if (st) {
+    if (st.phase === 'active') {
+      acIsoReleaseEl(el);
+      return;
+    }
+    acRelease(st, 'iso');
+  }
+  iso.virtual = AC_MUTED_DESC.get.call(el);
+  try {
+    Object.defineProperty(el, 'muted', {
+      configurable: true,
+      enumerable: false,
+      get: () => iso.virtual,
+      set: v => acIsoVirtualMute(iso, v),
+    });
+  } catch {
+    acIsoReleaseEl(el);
+    return;
+  }
+  iso.nativeMuted = true;
+  AC_MUTED_DESC.set.call(el, true);
+  iso.active = true;
+  iso.lastHb = Date.now();
+  acVerdict.delete(el);
+  acIsoEnsureWatchdog();
+  acPushStatus();
+}
+
+function acIsoDeactivate(iso) {
+  if (!iso) return;
+  const wasActive = iso.active;
+  iso.active = false;
+  if (iso.nativeMuted !== null) {
+    const v = iso.virtual;
+    iso.nativeMuted = null;
+    try { delete iso.el.muted; } catch {}
+    try { AC_MUTED_DESC.set.call(iso.el, v); } catch {}
+  }
+  acIsoStopWatchdogIfIdle();
+  if (wasActive) acPushStatus();
+}
+
+function acIsoTrackEl(el) {
+  if (!acIsoEnabled() || !(el instanceof HTMLMediaElement)) return;
+  const st = acStates.get(el);
+  if (st && st.phase === 'active') return;
+  const url = acMediaHttpUrl(el);
+  if (!url) return;
+  const key = acSrcKey(el);
+  if (acSkip.get(el) === key) return;
+
+  const existing = acIsoMap.get(el);
+  if (existing && !existing.dead) {
+    if (existing.srcKey === key) {
+      acIsoSendSync(existing, false);
+      return;
+    }
+    acIsoReleaseEl(el);
+  }
+
+  const mediaId = 'm' + (++acIsoSeq);
+  const iso = {
+    el,
+    mediaId,
+    srcUrl: url,
+    srcKey: key,
+    active: false,
+    virtual: false,
+    nativeMuted: null,
+    lastHb: 0,
+    syncTimer: 0,
+    offs: [],
+    wasConnected: el.isConnected,
+    dead: false,
+  };
+  acIsoMap.set(el, iso);
+  acIsoById.set(mediaId, iso);
+
+  const on = (type, fn) => {
+    el.addEventListener(type, fn);
+    iso.offs.push(() => el.removeEventListener(type, fn));
+  };
+  const syncNormal = () => acIsoSendSync(iso, false);
+  const syncSeeked = () => acIsoSendSync(iso, true);
+  const onSrcMayChange = () => {
+    if (acSrcKey(el) !== iso.srcKey) acIsoReleaseEl(el);
+  };
+  on('play', syncNormal);
+  on('playing', syncNormal);
+  on('pause', syncNormal);
+  on('waiting', syncNormal);
+  on('stalled', syncNormal);
+  on('seeking', syncNormal);
+  on('seeked', syncSeeked);
+  on('ended', syncNormal);
+  on('ratechange', syncNormal);
+  on('volumechange', () => acIsoOnVolume(iso));
+  on('emptied', onSrcMayChange);
+  on('loadstart', onSrcMayChange);
+
+  iso.syncTimer = setInterval(() => {
+    if (iso.dead) return;
+    if (acSrcKey(el) !== iso.srcKey || (iso.wasConnected && !el.isConnected)) {
+      acIsoReleaseEl(el);
+      return;
+    }
+    if (!el.paused && !el.ended) acIsoSendSync(iso, false);
+  }, 250);
+
+  acIsoSendSync(iso, false);
+}
+
+function acIsoReleaseEl(el) {
+  const iso = acIsoMap.get(el);
+  if (!iso || iso.dead) return;
+  iso.dead = true;
+  acIsoMap.delete(el);
+  acIsoById.delete(iso.mediaId);
+  clearInterval(iso.syncTimer);
+  iso.syncTimer = 0;
+  for (const off of iso.offs) {
+    try { off(); } catch {}
+  }
+  iso.offs = [];
+  acIsoDeactivate(iso);
+  acPost({ type: 'iso-drop', mediaId: iso.mediaId });
+}
+
+function acIsoReleaseAll() {
+  acIsoLastMeter = null;
+  acIsoLastMeterAt = 0;
+  for (const el of [...acIsoMap.keys()]) acIsoReleaseEl(el);
+  if (acIsoWatchdogTimer) {
+    clearInterval(acIsoWatchdogTimer);
+    acIsoWatchdogTimer = 0;
+  }
+}
+
+function acIsoOnState(d) {
+  if (!d || !d.mediaId) return;
+  const iso = acIsoById.get(d.mediaId);
+  if (!iso || iso.dead) {
+    if (d.active) acPost({ type: 'iso-drop', mediaId: d.mediaId });
+    return;
+  }
+  if (d.active) acIsoActivate(iso);
+  else acIsoDeactivate(iso);
+}
+
+function acIsoOnHb(d) {
+  if (!d || !d.mediaId) return;
+  const iso = acIsoById.get(d.mediaId);
+  if (!iso || iso.dead || !iso.active) return;
+  iso.lastHb = Date.now();
+  if (d.meter) {
+    acIsoLastMeter = d.meter;
+    acIsoLastMeterAt = iso.lastHb;
+  }
 }

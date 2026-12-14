@@ -47,6 +47,8 @@ const AC_DEFAULTS = {
   excludedSites: null,
   autoCorsGlobal: false,
   autoCorsSites: [],
+  // 2.4: изолированная обработка progressive MP4 аудио в контексте расширения (без модификации ACAO)
+  isoAudio: false,
   // 2.2: экспериментальный CORS-мост (только явно согласованные точные ресурсы { page, cdn, url })
   corsBridgeRules: [],
 };
@@ -163,6 +165,7 @@ function acNormalizeSettings(raw) {
     s.excludedSites = src.excludedSites.filter(x => typeof x === 'string' && x).map(x => x.toLowerCase());
   }
   s.autoCorsGlobal = src.autoCorsGlobal === true;
+  s.isoAudio = src.isoAudio === true;
   if (Array.isArray(src.autoCorsSites)) {
     const seenCors = new Set();
     for (const x of src.autoCorsSites) {

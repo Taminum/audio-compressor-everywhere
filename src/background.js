@@ -23,6 +23,7 @@ const DEFAULTS = {
   excludedSites: null,
   autoCorsGlobal: false,
   autoCorsSites: [],
+  isoAudio: false,
   preset: 'ffz',
   threshold: -50,
   knee: 40,
@@ -126,6 +127,7 @@ function ruleHasPerms(r, permSnap) {
 
 async function load() {
   const v = await api.storage.sync.get(DEFAULTS);
+  v.isoAudio = v.isoAudio === true;
   v.allowedSites = cleanSites(v.allowedSites);
   v.autoCorsSites = cleanSites(v.autoCorsSites);
   v.excludedSites =
@@ -473,20 +475,28 @@ async function syncBridge(st) {
   if (!st) st = await load();
   bridgeRuntime.excludedSites = st.excludedSites || [];
   const allowRules = (st.corsBridgeRules || []).filter(r => r.action === 'allow');
+
+  if (st.enabled && st.mode !== 'disabled' && (allowRules.length || st.isoAudio)) {
+    try {
+      const tabs = await api.tabs.query({});
+      for (const t of tabs) {
+        if (t.id == null) continue;
+        const top = originOf(await topUrlOf(t.id));
+        if (top) bridgeRuntime.tabTops.set(t.id, top);
+      }
+    } catch {}
+  }
+
+  if (typeof AceIsoAudio !== 'undefined') {
+    AceIsoAudio.sync(st, bridgeRuntime.tabTops);
+  }
+
   if (!st.enabled || st.mode === 'disabled' || !allowRules.length || !api.webRequest) {
     stopBridgeListeners();
     return;
   }
 
   const origins = [...new Set(allowRules.flatMap(r => [patternOf(r.page), patternOf(r.cdn)]))].sort();
-  try {
-    const tabs = await api.tabs.query({});
-    for (const t of tabs) {
-      if (t.id == null) continue;
-      const top = originOf(await topUrlOf(t.id));
-      if (top) bridgeRuntime.tabTops.set(t.id, top);
-    }
-  } catch {}
 
   const urlsKey = origins.join('|');
   bridgeRuntime.allRules = st.allBridgeRules || st.corsBridgeRules;
@@ -522,6 +532,7 @@ api.webNavigation.onCommitted.addListener(d => {
     const o = originOf(d.url);
     if (o) bridgeRuntime.tabTops.set(d.tabId, o);
     else bridgeRuntime.tabTops.delete(d.tabId);
+    if (typeof AceIsoAudio !== 'undefined') AceIsoAudio.setTabTopOrigin(d.tabId, o);
   }
 });
 
@@ -569,7 +580,7 @@ async function injectOpen() {
 async function revokeUnusedBridgePerms(st, nextAllRules, extraOriginsToCheck) {
   const permSnap = await getPermSnapshot();
   const activeAllow = nextAllRules.filter(r => r.action === 'allow' && ruleHasPerms(r, permSnap));
-  if (!activeAllow.length && permSnap.hasWebReq) {
+  if (!activeAllow.length && !st.isoAudio && permSnap.hasWebReq) {
     try { await api.permissions.remove({ permissions: ['webRequest', 'webRequestBlocking'] }); } catch {}
   }
   if (st.mode !== 'global') {
@@ -642,7 +653,7 @@ function changeConsent(op, payload) {
         if (target === 'global' && !(await hasAllUrlsAccess())) return { ok: false, error: 'allUrlsDenied' };
         const nextLast = target === 'disabled' ? st.lastMode : target;
         await api.storage.sync.set({ mode: target, lastMode: nextLast, enabled: target !== 'disabled' });
-        if (target === 'allowlist' && st.mode === 'global') {
+        if (target === 'allowlist' && st.mode === 'global' && !st.isoAudio) {
           try {
             await api.permissions.remove({ origins: ['*://*/*'] });
           } catch {}
@@ -678,6 +689,24 @@ function changeConsent(op, payload) {
         const enabled = !!(payload && payload.enabled);
         await api.storage.sync.set({ autoCorsGlobal: enabled });
         return { ok: true, autoCorsGlobal: enabled };
+      }
+      if (op === 'isoAudio') {
+        const enabled = !!(payload && payload.enabled);
+        if (enabled && !(st._permSnap && st._permSnap.hasWebReq && st._permSnap.hasAllUrls)) {
+          return { ok: false, error: 'bridgePermMissing' };
+        }
+        await api.storage.sync.set({ isoAudio: enabled });
+        if (!enabled) {
+          if (typeof AceIsoAudio !== 'undefined') AceIsoAudio.stop();
+          await revokeUnusedBridgePerms({ ...st, isoAudio: false }, st.allBridgeRules, []);
+          if (st.mode !== 'global') {
+            try { await api.permissions.remove({ origins: ['*://*/*'] }); } catch {}
+          }
+        }
+        const fresh = await load();
+        await syncBridge(fresh);
+        await recheckAll();
+        return { ok: true, isoAudio: fresh.isoAudio === true, ...bridgeStatePayload(fresh) };
       }
       if (op === 'bridgeAdd') {
         const pers = payload && payload.persistence === 'local' ? 'local' : 'session';
@@ -936,6 +965,18 @@ api.runtime.onMessage.addListener((msg, sender) => {
     sender.url.startsWith(api.runtime.getURL(''))
   ) {
     return Promise.resolve({ ok: true, offer: netDiagBridgeOffers.get(msg.tabId) || null });
+  }
+
+  if (
+    msg.type === 'ac-iso-diag' &&
+    sender.id === api.runtime.id &&
+    typeof sender.url === 'string' &&
+    sender.url.startsWith(api.runtime.getURL(''))
+  ) {
+    return Promise.resolve({
+      ok: true,
+      diag: typeof AceIsoAudio !== 'undefined' ? AceIsoAudio.getDiagnostics() : null,
+    });
   }
 
   // менять согласие, режим, исключения и правила CORS-моста могут только собственные страницы расширения
@@ -1537,9 +1578,16 @@ async function startNetDiag(tabId, rawOrigin) {
 /* --- изменения --- */
 
 api.storage.onChanged.addListener((ch, area) => {
-  if (area === 'sync' && (ch.allowedSites || ch.mode || ch.excludedSites || ch.enabled || ch.autoCorsGlobal || ch.autoCorsSites)) {
-    if (ch.mode || ch.excludedSites || ch.enabled || ch.autoCorsGlobal || ch.autoCorsSites) recheckAll();
+  if (area !== 'sync') return;
+  if (ch.allowedSites || ch.mode || ch.excludedSites || ch.enabled || ch.autoCorsGlobal || ch.autoCorsSites || ch.isoAudio) {
+    if (ch.mode || ch.excludedSites || ch.enabled || ch.autoCorsGlobal || ch.autoCorsSites || ch.isoAudio) recheckAll();
     else sync();
+  } else if (
+    typeof AceIsoAudio !== 'undefined' &&
+    AceIsoAudio.active &&
+    (ch.threshold || ch.knee || ch.ratio || ch.attack || ch.release || ch.makeupGain || ch.limiter || ch.profiles || ch.preset || ch.userPresets)
+  ) {
+    load().then(s => AceIsoAudio.sync(s)).catch(() => {});
   }
 });
 

@@ -32,6 +32,7 @@
     excludedSites: null,
     autoCorsGlobal: false,
     autoCorsSites: [],
+    isoAudio: false,
     preset: 'ffz',
     threshold: -50,
     knee: 40,
@@ -71,6 +72,7 @@
     const v = await api.storage.sync.get(SYNC_DEFAULTS);
     v.allowedSites = AceSites.clean(v.allowedSites);
     v.autoCorsGlobal = v.autoCorsGlobal === true;
+    v.isoAudio = v.isoAudio === true;
     v.autoCorsSites = AceSites.clean(v.autoCorsSites);
     v.excludedSites =
       v.excludedSites === null || !Array.isArray(v.excludedSites)
@@ -427,7 +429,7 @@
     const perm = v.permissions || { hasAllUrls: false, hasWebReq: false, origins: [] };
     const lines = [
       `Version: ${api.runtime.getManifest().version}`,
-      `Mode: ${v.mode} (last: ${v.lastMode}, enabled: ${v.enabled}, autoCompatGlobal: ${!!v.autoCorsGlobal})`,
+      `Mode: ${v.mode} (last: ${v.lastMode}, enabled: ${v.enabled}, autoCompatGlobal: ${!!v.autoCorsGlobal}, isoAudio: ${!!v.isoAudio})`,
       `Firefox permissions: allUrls=${!!perm.hasAllUrls}, webRequestBlocking=${!!perm.hasWebReq}, origins=${(perm.origins || []).length}`,
       `Rules: local=${v.corsBridgeRules.filter(r => r.persistence === 'local').length}, session=${v.corsBridgeRules.filter(r => r.persistence === 'session').length}, missingPerms=${v.corsBridgeRules.filter(r => r.action === 'allow' && r.hasPerms === false).length}`,
       `Lists: allowed=${v.allowedSites.length}, excluded=${v.excludedSites.length}, autoCors=${v.autoCorsSites.length}, profiles=${Object.keys(v.profiles).length}`,
@@ -444,6 +446,8 @@
     }
     const gSw = $('#autoCorsGlobalSw');
     if (gSw) gSw.checked = !!v.autoCorsGlobal;
+    const isoSw = $('#isoAudioSw');
+    if (isoSw) isoSw.checked = !!(v.isoAudio && v.permissions && v.permissions.hasWebReq && v.permissions.hasAllUrls);
     $('#optLangSel').value = v.lang || 'auto';
     $('#optThemeSel').value = v.theme || 'dark';
     renderAudioAndPresets(v);
@@ -549,6 +553,31 @@
       showErr('#modeError', String(ex.message || ex));
     }
     render();
+  });
+
+  $('#isoAudioSw').addEventListener('change', async () => {
+    const sw = $('#isoAudioSw');
+    const want = sw.checked;
+    showErr('#modeError', '');
+    // Запрос optional permissions синхронно в user gesture ДО await
+    const permPromise = want ? ensurePerms({ permissions: ['webRequest', 'webRequestBlocking'], origins: ['*://*/*'] }) : null;
+    sw.disabled = true;
+    try {
+      if (permPromise) {
+        const granted = await permPromise;
+        if (!granted) {
+          showErr('#modeError', acT('permDenied'));
+          sw.checked = false;
+          return;
+        }
+      }
+      await sendConsent('isoAudio', { enabled: want });
+    } catch (ex) {
+      showErr('#modeError', translateKey(String((ex && (ex.code || ex.message)) || ex)));
+    } finally {
+      sw.disabled = false;
+      render();
+    }
   });
 
   $('#optLangSel').addEventListener('change', async () => {

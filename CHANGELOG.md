@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.4.0] — 2026-12-14 (Firefox)
+
+### Added — Isolated Extension Audio Pipeline (Progressive MP4)
+- **Streaming MP4 Audio Demuxer (`src/core/mp4_audio_demux.js`):**
+  - Parses progressive MP4 boxes (`ftyp`, `moov`, `trak`, `mdia`, `mdhd` v0/v1, `hdlr`, `stbl`, `stsd` v0/v1/v2, `esds`, `stts`, `stsc`, `stsz`/`stz2`, `stco`/`co64`) for AAC-LC/HE-AAC, MP3, and Opus tracks.
+  - Supports both faststart MP4 and `moov`-at-EOF MP4 via bounded pre-`moov` range capture (`512 KB`) and `Range 206` streaming.
+  - Detects encrypted/DRM tracks (`pssh`, `sinf`, `enca`, `encv`, `schm`, `tenc`) and rejects them immediately (`fail-open`, native playback untouched).
+  - Separates compressed sample storage (`SOFT 4 MB` / `MAX 12 MB`, focus-aware eviction) from decoded PCM.
+- **Isolated Background Audio Engine (`src/iso_audio_bg.js`):**
+  - Attaches `webRequest.filterResponseData` strictly to `types: ['media']` responses on explicitly allowed, non-excluded tabs/frames with unconditional `filter.write(ev.data)` pass-through in `try/finally` and zero `Access-Control-Allow-Origin` or `crossorigin` modifications on the page.
+  - Decodes compressed audio samples via `WebCodecs AudioDecoder` inside `moz-extension://` and processes them through ACE's native DSP graph (`src/core/dsp.js`: compressor, make-up gain, soft limiter, site profiles, live meter, A/B bypass).
+  - Keeps decoded PCM strictly bounded (`<= 1.5 MB`), cleans buffers in `onended`, suspends `AudioContext` and frees all decoded PCM after 4 s of pause.
+  - Synchronizes playback (`play`, `pause`, `waiting`, `seeked`, `loop`, `playbackRate`, `volume`, `userMuted`), supports multiple concurrent tabs/players, and preserves `captureStream()` + `Auto-CORS` priority.
+- **Fail-open & Independent Watchdog (`src/core/capture.js`, `src/relay.js`, `src/adapter_firefox.js`):**
+  - Mutes the native `<video>/<audio>` element only after synchronized extension audio is active, using ACE's virtual `muted` property so user-initiated mute is always preserved on fail-open or disable.
+  - Independent heartbeat watchdog (`1.8 s` timeout) + Port `onDisconnect` handler guarantee automatic return to native playback even if the non-persistent background page terminates silently.
+  - Preserves A/B bypass without destroying the demuxed MP4 state (instant toggle without re-downloading).
+- **UI & Permissions (`src/popup/*`, `src/options/*`, `src/background.js`, `src/core/i18n.js`):**
+  - Opt-in toggle in Options (`#isoAudioSw`) and one-click enable button in Popup (`#isoEnableBtn`) requesting optional `webRequest`, `webRequestBlocking`, and `*://*/*` (while keeping `allowlist` scoping intact and revoking unused optional permissions on disable).
+  - Honest status label (`workingIso`) and cached-media hint (`isoCachedHint`) without forcing a second full download on already-cached media.
+
+### Verification & report
+- Targeted `mock-cubeb` verification (`tools/ace240_check.mjs`, Firefox 162, `media.autoplay.block_webaudio = true`): `18/18 PASS` — faststart cross-origin 302+32-hex scenario (`19.92 → 4.19 dB`, `1` CDN download `219 052 / 219 052 B`, SOP/privacy verified), `moov`-at-EOF (`23.78 → 3.66 dB`, `1` CDN download), sync/seek/`playbackRate=1.25`/`volume=0.5` (`maxDriftMs: 41.5 ms`, `maxDecodedPcmBytes: 835 584 B`), pause suspend (`decodedPcmBytes: 0`, `acState: suspended`), user `muted=true` preservation on fail-open, 2 concurrent tabs, independent watchdog recovery (`2 966 ms`), DRM `pssh` rejection, unallowed origin `0` filtered requests, permission revocation fail-open, cached-media zero-redownload, and `Auto-CORS` priority regression.
+- `node tools/ace2_unit.mjs`: `ALL PASS`; `web-ext lint --source-dir dist/firefox`: `0` errors / `0` warnings / `0` notices.
+
 ## [2.3.5] — 2026-12-14 (Firefox)
 
 ### Changed & Fixed

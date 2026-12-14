@@ -35,8 +35,50 @@
   let forwardTimer = 0;
   let checking = false;
   let checkPromise = null;
+  let isoPort = null;
 
   const toEngine = m => window.postMessage({ __aceIn: true, ...m }, '*');
+
+  function closeIsoPort() {
+    if (!isoPort) return;
+    const p = isoPort;
+    isoPort = null;
+    try { p.disconnect(); } catch {}
+  }
+
+  function ensureIsoPort() {
+    const want = !!(armed && settings && settings.enabled && settings.isoAudio === true);
+    if (!want) {
+      closeIsoPort();
+      return null;
+    }
+    if (isoPort) return isoPort;
+    try {
+      const p = api.runtime.connect({ name: 'ace-iso' });
+      isoPort = p;
+      p.onMessage.addListener(m => {
+        if (!m || typeof m !== 'object') return;
+        if (m.type === 'iso-hb' && m.meter) {
+          lastMeter = {
+            reduction: m.meter.reduction,
+            active: m.meter.active,
+            in: m.meter.in,
+            out: m.meter.out,
+            clip: m.meter.clip,
+          };
+        }
+        toEngine(m);
+      });
+      p.onDisconnect.addListener(() => {
+        if (isoPort === p) isoPort = null;
+        toEngine({ type: 'iso-release-all' });
+      });
+      return p;
+    } catch {
+      isoPort = null;
+      return null;
+    }
+  }
 
   function badgeState(d) {
     switch (d && d.reason) {
@@ -68,7 +110,10 @@
     }
     if (d.type === 'hello') {
       engineUp = true;
-      if (armed && settings) toEngine({ type: 'settings', allowed: true, settings });
+      if (armed && settings) {
+      ensureIsoPort();
+      toEngine({ type: 'settings', allowed: true, settings });
+    }
       return;
     }
     if (d.type === 'meter') {
@@ -88,6 +133,13 @@
         lastBadge = st;
         api.runtime.sendMessage({ type: 'badge', state: st }).catch(() => {});
       }
+      return;
+    }
+    if (d.type === 'iso-sync' || d.type === 'iso-drop') {
+      const p = d.type === 'iso-sync' ? ensureIsoPort() : isoPort;
+      if (p) {
+        try { p.postMessage(d); } catch {}
+      }
     }
   });
 
@@ -96,6 +148,7 @@
   function lost(isExcluded) {
     armed = false;
     excluded = !!isExcluded;
+    closeIsoPort();
     toEngine({ type: 'teardown' });
     lastStatus = excluded ? { reason: 'excluded', legacy: false, media: 0, stats: {} } : null;
     lastBadge = excluded ? 'offsite' : null;
@@ -114,7 +167,10 @@
       }
       excluded = false;
     }
-    if (armed && settings) toEngine({ type: 'settings', allowed: true, settings });
+    if (armed && settings) {
+      ensureIsoPort();
+      toEngine({ type: 'settings', allowed: true, settings });
+    }
   }
 
   function check() {
@@ -182,8 +238,11 @@
         status: excluded ? { reason: 'excluded', detailReason: 'excluded_or_drm', diag: null } : armed ? lastStatus : null,
       });
     } else if (msg.type === 'ac-ab') {
-      // A/B из попапа → движок этого фрейма
+      // A/B из попапа → движок этого фрейма (+ изолированный конвейер в background)
       toEngine({ type: 'ab', value: !!msg.value });
+      if (isoPort) {
+        try { isoPort.postMessage({ type: 'iso-ab', value: !!msg.value }); } catch {}
+      }
       sendResponse({ ok: true });
     } else if (msg.type === 'ac-cors-reload') {
       check().then(() => {

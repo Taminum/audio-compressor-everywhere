@@ -31,6 +31,10 @@
   "background": {
     "scripts": [
       "sites.js",
+      "core_settings.js",
+      "core_dsp.js",
+      "mp4_audio_demux.js",
+      "iso_audio_bg.js",
       "background.js"
     ],
     "persistent": false

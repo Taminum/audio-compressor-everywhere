@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const AceSites = require(path.join(ROOT, 'src', 'sites.js'));
+const AceMp4AudioDemux = require(path.join(ROOT, 'src', 'core', 'mp4_audio_demux.js'));
 
 let failed = 0;
 const check = (name, ok, detail) => {
@@ -129,12 +130,12 @@ if (fs.existsSync(path.join(dist, 'manifest.json'))) {
   // устаревший mozCaptureStream*() отключает элементу собственный звук — только стандартный API
   check('engine uses standard captureStream() only', eng.includes("? 'captureStream' : null") && !/'mozCaptureStream'/.test(eng) && !/mozCaptureStreamUntilEnded/.test(eng));
   check('manifest: no host permissions, optional *://*/* + webRequestBlocking, no static content scripts', eq(mf.permissions, ['storage', 'scripting', 'webNavigation']) && eq(mf.optional_permissions, ['*://*/*', 'webRequest', 'webRequestBlocking']) && !('content_scripts' in mf));
-  check('manifest: background loads sites.js first', eq(mf.background.scripts, ['sites.js', 'background.js']));
+  check('manifest: background loads sites.js, core_settings, core_dsp, mp4_audio_demux, iso_audio_bg, background.js', eq(mf.background.scripts, ['sites.js', 'core_settings.js', 'core_dsp.js', 'mp4_audio_demux.js', 'iso_audio_bg.js', 'background.js']));
   check('extension id preserved', mf.browser_specific_settings.gecko.id === 'audio-compressor-everywhere@taminum.addons');
   // стандартный captureStream() включён по умолчанию с Firefox 149 (баг 2017708)
   check('manifest: min Firefox 149+ (standard captureStream)', Number(String(mf.browser_specific_settings.gecko.strict_min_version).split('.')[0]) >= 149);
   const settJs = fs.readFileSync(path.join(ROOT, 'src', 'core', 'settings.js'), 'utf8');
-  check('autoCorsGlobal defaults to false', /autoCorsGlobal:\s*false/.test(settJs));
+  check('autoCorsGlobal and isoAudio default to false', /autoCorsGlobal:\s*false/.test(settJs) && /isoAudio:\s*false/.test(settJs));
   const i18nSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'i18n.js'), 'utf8');
   const i18nMod = new Function(i18nSrc + '; return { AC_I18N, acT, acSetLang, acHasKey };')();
   i18nMod.acSetLang('en');
@@ -143,9 +144,149 @@ if (fs.existsSync(path.join(dist, 'manifest.json'))) {
   check('EN working pluralization has no Russian words', workingEn === 'Working: 1 player' && workingEn2 === 'Working: 2 players' && !/[а-яё]/i.test(workingEn), { workingEn, workingEn2 });
   const errKeys = ['invalidBridgeRule', 'bridgeErrSensitivePath', 'bridgeErrNamedSensitiveSegment', 'bridgeErrJwtSegment', 'bridgeErrHiddenRedirectHex', 'bridgeErrHexUnverified', 'bridgeErrOriginMismatch', 'bridgeErrSignedQuery', 'bridgeErrExcluded', 'bridgeErrPrivateHost'];
   check('Bridge error keys localized in EN and RU', errKeys.every(k => i18nMod.acHasKey(k) && typeof i18nMod.AC_I18N.en[k] === 'string' && !/[а-яё]/i.test(i18nMod.AC_I18N.en[k]) && typeof i18nMod.AC_I18N.ru[k] === 'string'));
+  const isoKeys = ['workingIso', 'isoAudioLabel', 'isoAudioHint', 'isoEnableBtn', 'isoEnableTip', 'isoCachedHint'];
+  check('Isolated audio i18n keys localized in EN and RU', isoKeys.every(k => i18nMod.acHasKey(k) && typeof i18nMod.AC_I18N.en[k] === 'string' && !/[а-яё]/i.test(i18nMod.AC_I18N.en[k]) && typeof i18nMod.AC_I18N.ru[k] === 'string'));
   check('EN unexcludeBtn unified and detail keys present', i18nMod.AC_I18N.en.unexcludeBtn === 'Remove exclusion' && typeof i18nMod.AC_I18N.en.detailAutoFailed === 'string' && typeof i18nMod.AC_I18N.en.detailRedirectCorsUnconfirmed === 'string' && /Redirect detected — CORS unconfirmed/.test(i18nMod.AC_I18N.en.detailRedirectCorsUnconfirmed) && typeof i18nMod.AC_I18N.en.copyDiagBtn === 'string' && typeof i18nMod.AC_I18N.en.inspectNetBtn === 'string' && fs.existsSync(dist));
 } else {
   check('build exists (run python build.py first)', false);
 }
+
+/* --- AceMp4AudioDemux (2.4.0): faststart, moov-at-EOF, DRM detection, memory bounds --- */
+function makeBox(type, payload) {
+  const buf = new Uint8Array(8 + payload.byteLength);
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(0, buf.byteLength);
+  for (let i = 0; i < 4; i++) buf[4 + i] = type.charCodeAt(i);
+  buf.set(payload, 8);
+  return buf;
+}
+function concatU8(...arrs) {
+  const total = arrs.reduce((a, b) => a + b.byteLength, 0);
+  const out = new Uint8Array(total);
+  let p = 0;
+  for (const a of arrs) { out.set(a, p); p += a.byteLength; }
+  return out;
+}
+function buildSynthMp4({ moovAtEnd = false, drmBox = null, sampleCount = 4, sampleSize = 16 }) {
+  const ftyp = makeBox('ftyp', new Uint8Array([0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 1, 0x69, 0x73, 0x6f, 0x6d]));
+  const samples = [];
+  for (let i = 0; i < sampleCount; i++) {
+    const s = new Uint8Array(sampleSize);
+    s.fill(0x10 + (i % 200));
+    samples.push(s);
+  }
+  const mdatPayload = concatU8(...samples);
+  const mdat = makeBox('mdat', mdatPayload);
+
+  // mdhd (v0, timescale = 48000)
+  const mdhdP = new Uint8Array(24);
+  new DataView(mdhdP.buffer).setUint32(12, 48000);
+  const mdhd = makeBox('mdhd', mdhdP);
+
+  // hdlr (soun)
+  const hdlrP = new Uint8Array(24);
+  hdlrP.set([0x73, 0x6f, 0x75, 0x6e], 8);
+  const hdlr = makeBox('hdlr', hdlrP);
+
+  // esds (AAC-LC 48kHz stereo: ASC = 0x11 0x90)
+  const esdsPayload = new Uint8Array([
+    0, 0, 0, 0, // version/flags
+    0x03, 0x19, 0x00, 0x01, 0x00,
+    0x04, 0x11, 0x40, 0x15, 0x00, 0x00, 0x00, 0x00, 0x01, 0xf4, 0x00, 0x00, 0x01, 0xf4, 0x00,
+    0x05, 0x02, 0x11, 0x90,
+  ]);
+  const esds = makeBox('esds', esdsPayload);
+  const entryHead = new Uint8Array(28);
+  const edv = new DataView(entryHead.buffer);
+  edv.setUint16(16, 2); // channels
+  edv.setUint16(18, 16); // sampleSize
+  edv.setUint32(24, 48000 << 16); // sampleRate 16.16
+  const entryType = drmBox === 'enca' ? 'enca' : 'mp4a';
+  const entry = makeBox(entryType, concatU8(entryHead, esds));
+  const stsdHead = new Uint8Array(8);
+  new DataView(stsdHead.buffer).setUint32(4, 1);
+  const stsd = makeBox('stsd', concatU8(stsdHead, entry));
+
+  // stts: sampleCount samples, delta 1024
+  const sttsP = new Uint8Array(16);
+  const sttsDv = new DataView(sttsP.buffer);
+  sttsDv.setUint32(4, 1);
+  sttsDv.setUint32(8, sampleCount);
+  sttsDv.setUint32(12, 1024);
+  const stts = makeBox('stts', sttsP);
+
+  // stsc: 1 entry (firstChunk=1, samplesPerChunk=sampleCount, desc=1)
+  const stscP = new Uint8Array(20);
+  const stscDv = new DataView(stscP.buffer);
+  stscDv.setUint32(4, 1);
+  stscDv.setUint32(8, 1);
+  stscDv.setUint32(12, sampleCount);
+  stscDv.setUint32(16, 1);
+  const stsc = makeBox('stsc', stscP);
+
+  // stsz: uniform sampleSize
+  const stszP = new Uint8Array(12);
+  const stszDv = new DataView(stszP.buffer);
+  stszDv.setUint32(4, sampleSize);
+  stszDv.setUint32(8, sampleCount);
+  const stsz = makeBox('stsz', stszP);
+
+  // Build stco with placeholder offset, then fix once we know moov size
+  const makeMoov = chunkOff => {
+    const stcoP = new Uint8Array(12);
+    const stcoDv = new DataView(stcoP.buffer);
+    stcoDv.setUint32(4, 1);
+    stcoDv.setUint32(8, chunkOff);
+    const stco = makeBox('stco', stcoP);
+    const stbl = makeBox('stbl', concatU8(stsd, stts, stsc, stsz, stco));
+    const minf = makeBox('minf', stbl);
+    const mdia = makeBox('mdia', concatU8(mdhd, hdlr, minf));
+    const trak = makeBox('trak', mdia);
+    const extra = drmBox === 'pssh' ? makeBox('pssh', new Uint8Array(20)) : new Uint8Array(0);
+    return makeBox('moov', concatU8(trak, extra));
+  };
+
+  if (moovAtEnd) {
+    const chunkOff = ftyp.byteLength + 8;
+    const moov = makeMoov(chunkOff);
+    return concatU8(ftyp, mdat, moov);
+  } else {
+    const moovTmp = makeMoov(0);
+    const chunkOff = ftyp.byteLength + moovTmp.byteLength + 8;
+    const moov = makeMoov(chunkOff);
+    return concatU8(ftyp, moov, mdat);
+  }
+}
+
+(() => {
+  // 1. Faststart MP4 (chunked streaming)
+  const fsMp4 = buildSynthMp4({ moovAtEnd: false, sampleCount: 6, sampleSize: 24 });
+  const d1 = new AceMp4AudioDemux.Demuxer();
+  for (let off = 0; off < fsMp4.byteLength; off += 37) {
+    d1.feedRange(off, fsMp4.subarray(off, Math.min(fsMp4.byteLength, off + 37)), fsMp4.byteLength);
+  }
+  const s0 = d1.getSample(0);
+  const s5 = d1.getSample(5);
+  const m1 = d1.getMemoryStats();
+  check('AceMp4AudioDemux faststart streaming parses moov & extracts all samples', d1.moovParsed && !d1.encrypted && d1.track.codec === 'mp4a.40.2' && d1.track.sampleRate === 48000 && d1.track.channels === 2 && d1.samplesExtracted === 6 && s0 && s0[0] === 0x10 && s5 && s5[0] === 0x15 && m1.compressedBytes === 6 * 24, m1);
+
+  // 2. moov-at-EOF MP4 (single 200 stream where mdat precedes moov)
+  const eofMp4 = buildSynthMp4({ moovAtEnd: true, sampleCount: 5, sampleSize: 20 });
+  const d2 = new AceMp4AudioDemux.Demuxer();
+  d2.feedRange(0, eofMp4, eofMp4.byteLength);
+  const e0 = d2.getSample(0);
+  const e4 = d2.getSample(4);
+  const m2 = d2.getMemoryStats();
+  check('AceMp4AudioDemux moov-at-EOF replays preMoovRanges & clears temp buffer', d2.moovParsed && !d2.encrypted && d2.samplesExtracted === 5 && e0 && e0[0] === 0x10 && e4 && e4[0] === 0x14 && m2.preMoovBytes === 0, m2);
+
+  // 3. DRM detection: pssh & enca must reject immediately
+  const psshMp4 = buildSynthMp4({ moovAtEnd: false, drmBox: 'pssh' });
+  const d3 = new AceMp4AudioDemux.Demuxer();
+  d3.feedRange(0, psshMp4, psshMp4.byteLength);
+  const encaMp4 = buildSynthMp4({ moovAtEnd: false, drmBox: 'enca' });
+  const d4 = new AceMp4AudioDemux.Demuxer();
+  d4.feedRange(0, encaMp4, encaMp4.byteLength);
+  check('AceMp4AudioDemux rejects DRM (pssh / enca) with fail-open', d3.encrypted === true && d3.failReason === 'drm_encrypted' && d3.track === null && d4.encrypted === true && d4.failReason === 'drm_encrypted' && d4.track === null);
+})();
 console.log(failed ? `FAILED: ${failed}` : 'ALL PASS');
 process.exit(failed ? 1 : 0);
