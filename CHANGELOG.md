@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.4.1] — 2026-12-14 (Firefox)
+
+### Fixed — Isolated MP4 Audio Continuity, Startup Reliability & UI Diagnostics
+- **Root-cause fix for audible crackling/distortion in Isolated MP4 (`src/iso_audio_worklet.js`, `src/iso_audio_bg.js`):**
+  - Diagnosed on neutral continuous 440 Hz AAC test signals (Firefox 162, `mock-cubeb`): raw `AudioDecoder` frames were clean (`THD+N 1.35%`), whereas the 2.4.0 per-frame `AudioBufferSourceNode` scheduler + discrete `baseAcTime` jumps produced `4–10.6 ms` frame overlaps and phase discontinuities (`PRE-DSP THD+N 75–93%`, sample jumps `8–10×` above sine slope) across all presets.
+  - Replaced `AudioBufferSourceNode` scheduling with a continuous `AudioWorkletProcessor` (`src/iso_audio_worklet.js`) backed by a preallocated stereo ring buffer (`163 840` frames, `~1.25 MB`, zero GC allocations in `process()`), 4-point Hermite (Catmull-Rom) resampling for mismatched source/output sample rates, smooth PLL rate adjustment (`±0.5%`, `±18 ms` deadband, exponentially smoothed `curRateAdjust`), exact start alignment, and `5 ms` fade-in/fade-out ramps on start, pause, seek, and underrun.
+  - Added real starvation fail-open (`buffer_starvation` after `1.5 s` without new samples while `<video>` is playing, avoiding hard-resync loops when the demuxer has no samples at target time) while preserving user-initiated `muted = true` and preventing double audio output.
+- **Startup race & multi-player reliability (`src/background.js`, `src/iso_audio_bg.js`):**
+  - Registers `webRequest` listeners immediately after `load()` in `syncNow()` (before `scripting.registerContentScripts`) and removes the pre-connected-port gate in `AceIsoAudio.requestAllowed()` while keeping `allowlist` and `excludedSites` enforcement intact.
+  - Extended `pendingDemux` TTL to `60 s` (up to `16` slots) for `preload="metadata"` players.
+- **Popup UI cleanup & anonymized isolated diagnostics (`src/popup/popup.js`, `src/core/capture.js`, `src/background.js`):**
+  - Hides stale CORS-bridge warnings, `#bridgeRow`, and the irrelevant `Check redirect (read-only)` button while `isolated_mp4_active` is running.
+  - Extended `Copy diagnostics` with `activeBackend` (`'isolated_mp4' | 'capture_stream' | 'none'`), compact anonymized `isolatedAudio` metrics (`codec`, `sampleRate`, `acSampleRate`, `channels`, `bufferedMs`, `decodedPcmBytes`, `maxDecodedPcmBytes`, `compressedBytes`, `underruns`, `overruns`, `clippedSamples`, `resyncCount`, `maxDriftMs`, `p95DriftMs`, `rateAdjust`, `failReason`, `nativeMuted`, `workletActive`), and separated `historicalNetworkTrace` from active `networkTrace`.
+
+### Verification & report
+- Waveform continuity & P1 suite (`tools/ace241_check.mjs`, Firefox 162, `mock-cubeb`, `media.autoplay.block_webaudio = true`): `15/15 PASS` — `44.1 kHz` stereo NEUTRAL (`THD+N 1.63% / 1.57%`, `deltaRatio 1.00`, `0` glitches/gaps/underruns/overruns), `44.1 kHz` stereo Soft (`THD+N 1.78% / 1.73%`), `48.0 kHz` stereo Hermite resampling (`THD+N 1.41% / 1.38%`), `44.1 kHz` mono (`THD+N 0.26% / 0.32%`), dynamic signal (`19.98 → 7.35 dB`, `0` underruns/clipping), `5.5 s` burst/jitter delivery (`THD+N 1.61% / 1.37%`), seek/pause/resume/A-B single-output invariant, first-load autoplay, two-player page, `buffer_starvation` fail-open preserving user mute, clean popup UI & anonymized `Copy diagnostics`, plus DRM & `Auto-CORS` priority regressions.
+- `node tools/ace2_unit.mjs`: `ALL PASS`; `web-ext lint --source-dir dist/firefox`: `0` errors / `0` warnings / `0` notices.
+
 ## [2.4.0] — 2026-12-14 (Firefox)
 
 ### Added — Isolated Extension Audio Pipeline (Progressive MP4)

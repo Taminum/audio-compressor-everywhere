@@ -649,6 +649,17 @@
   }
 
   function renderNetDiag(st, redirectBlockedReason) {
+    const isIsoRunning = !!(st && st.reason === 'active' && st.detailReason === 'isolated_mp4_active');
+    if (isIsoRunning) {
+      // При активном isolated MP4 не показываем противоречивые предупреждения старого CORS-моста
+      // и скрываем неактуальную кнопку Check redirect
+      els.isoEnableBtn.hidden = true;
+      els.inspectNetBtn.hidden = true;
+      els.netDiagNote.textContent = '';
+      els.netDiagNote.hidden = true;
+      els.redirectDiagRow.hidden = true;
+      return;
+    }
     const showInspect = !!(
       allowedHere() &&
       settings.enabled &&
@@ -659,6 +670,7 @@
       st.diag.sourceKind === 'http' &&
       (st.reason === 'nosignal' || !!netDiagTrace)
     );
+    els.inspectNetBtn.hidden = !showInspect;
     const isoActiveOn = !!(settings.isoAudio && bridgePermissions && bridgePermissions.hasWebReq && bridgePermissions.hasAllUrls);
     const showIsoEnable = !!(
       allowedHere() &&
@@ -715,9 +727,13 @@
     els.redirectDiagRow.hidden = !(showInspect || showIsoEnable || !!note);
   }
 
-  function buildAnonymizedDiag() {
+  function buildAnonymizedDiag(isoDiagRaw = null) {
     const st = bestFrame();
     const d = (st && st.diag) || {};
+    const activeBackend = st && st.reason === 'active'
+      ? (st.detailReason === 'isolated_mp4_active' ? 'isolated_mp4' : 'capture_stream')
+      : 'none';
+    const isIsoRunning = activeBackend === 'isolated_mp4';
     const autoCompat = settings && settings.autoCorsGlobal
       ? 'global'
       : origin && settings && Array.isArray(settings.autoCorsSites) && settings.autoCorsSites.includes(origin)
@@ -735,15 +751,43 @@
     if (st && st.reason === 'nosignal' && bridgeMatchedRule && bridgeMatchedRule.action === 'allow' && bridgeMatchedRule.hasPerms === false) {
       detailReason = 'rule_missing_perms';
     }
+    const isoSessions = isoDiagRaw && Array.isArray(isoDiagRaw.sessions) ? isoDiagRaw.sessions : [];
+    const isoSess = isoSessions.find(x => x.activeAudio) || isoSessions[0] || null;
+    const isolatedAudio = isoSess
+      ? {
+          activeAudio: !!isoSess.activeAudio,
+          workletActive: !!isoSess.workletActive,
+          acState: isoSess.acState || null,
+          acSampleRate: isoSess.acSampleRate || 0,
+          codec: isoSess.codec || null,
+          sampleRate: isoSess.sampleRate || 0,
+          channels: isoSess.channels || 0,
+          bufferedMs: isoSess.bufferedMs || 0,
+          decodedPcmBytes: isoSess.decodedPcmBytes || 0,
+          maxDecodedPcmBytes: isoSess.maxDecodedPcmBytes || 0,
+          compressedBytes: isoSess.mem ? isoSess.mem.compressedBytes : 0,
+          underruns: isoSess.underruns || 0,
+          overruns: isoSess.overruns || 0,
+          clippedSamples: isoSess.clippedSamples || 0,
+          resyncCount: isoSess.resyncCount || 0,
+          maxDriftMs: isoSess.maxDriftMs ?? null,
+          p95DriftMs: isoSess.p95DriftMs ?? null,
+          rateAdjust: isoSess.rateAdjust || 0,
+          failReason: isoSess.failReason || null,
+          nativeMuted: !!d.isoNativeMuted,
+        }
+      : null;
     return {
       version: api.runtime.getManifest().version,
       mode: effectiveScopeMode(),
       enabled: !!(settings && settings.enabled),
       siteAllowed: !!allowedHere(),
       siteExcluded: !!excludedHere(),
+      activeBackend,
       autoCompat,
       isoAudio: !!(settings && settings.isoAudio && bridgePermissions && bridgePermissions.hasWebReq && bridgePermissions.hasAllUrls),
       isoActive: Number(d.isoActive) || 0,
+      isolatedAudio,
       frameType: d.frameType || (frames.size ? 'top' : 'unknown'),
       sourceKind: d.sourceKind || 'none',
       originRelation: d.originRelation || 'unknown',
@@ -754,11 +798,11 @@
       reason: (st && st.reason) || 'unknown',
       detailReason,
       bridgeRuleStatus,
-      bridgeSkipReason: d.bridgeSkipReason || null,
-      sensitivePathKind: d.sensitivePathKind || (netDiagTrace && netDiagTrace.sensitivePathKind) || null,
-      sensitivePathHop: (netDiagTrace && netDiagTrace.sensitivePathHop) || null,
-      finalCachePublic: netDiagTrace ? !!netDiagTrace.finalCachePublic : null,
-      bridgeBlockReason: (lastBridgeError && lastBridgeError.key) || lastRedirectBlockedReason || (netDiagTrace && netDiagTrace.ruleBlockReason) || null,
+      bridgeSkipReason: isIsoRunning ? null : (d.bridgeSkipReason || null),
+      sensitivePathKind: isIsoRunning ? null : (d.sensitivePathKind || (netDiagTrace && netDiagTrace.sensitivePathKind) || null),
+      sensitivePathHop: isIsoRunning ? null : ((netDiagTrace && netDiagTrace.sensitivePathHop) || null),
+      finalCachePublic: isIsoRunning ? null : (netDiagTrace ? !!netDiagTrace.finalCachePublic : null),
+      bridgeBlockReason: isIsoRunning ? null : ((lastBridgeError && lastBridgeError.key) || lastRedirectBlockedReason || (netDiagTrace && netDiagTrace.ruleBlockReason) || null),
       permissions: {
         allUrls: !!permAll,
         siteGranted: !!permHere,
@@ -768,7 +812,8 @@
           ? !!hasBridgePermsSync(bridgeMatchedRule.page, bridgeMatchedRule.cdn)
           : null,
       },
-      networkTrace: netDiagTrace || null,
+      networkTrace: isIsoRunning ? null : (netDiagTrace || null),
+      historicalNetworkTrace: isIsoRunning && netDiagTrace ? netDiagTrace : null,
       stats: (st && st.stats) || null,
     };
   }
@@ -829,7 +874,8 @@
       }
     }
     lastRedirectBlockedReason = redirectBlockedReason;
-    bridgeCandidate = (cand && cand.url ? cand : null) || redirectOfferCand;
+    const isIsoActive = !!(st && st.reason === 'active' && st.detailReason === 'isolated_mp4_active');
+    bridgeCandidate = isIsoActive ? null : ((cand && cand.url ? cand : null) || redirectOfferCand);
     if (lastBridgeError && bridgeCandidate && lastBridgeError.url !== bridgeCandidate.url) {
       lastBridgeError = null;
     } else if (!bridgeCandidate && (!st || st.reason !== 'nosignal')) {
@@ -1270,7 +1316,12 @@
 
   els.copyDiagBtn.addEventListener('click', async () => {
     try {
-      const payload = buildAnonymizedDiag();
+      let isoDiagRaw = null;
+      if (tab && tab.id >= 0) {
+        const res = await api.runtime.sendMessage({ type: 'ac-iso-diag', tabId: tab.id }).catch(() => null);
+        if (res && res.ok && res.diag) isoDiagRaw = res.diag;
+      }
+      const payload = buildAnonymizedDiag(isoDiagRaw);
       await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
       els.copyDiagBtn.textContent = acT('diagCopied');
       setTimeout(() => { els.copyDiagBtn.textContent = acT('copyDiagBtn'); }, 1500);

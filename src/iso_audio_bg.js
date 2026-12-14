@@ -3,28 +3,33 @@
  *
  * Изолированная обработка progressive MP4 аудио внутри контекста расширения
  * (moz-extension://) через webRequest.filterResponseData + WebCodecs AudioDecoder
- * + общий DSP-граф ACE (src/core/dsp.js).
+ * + непрерывный AudioWorklet ring-buffer рендерер (iso_audio_worklet.js) +
+ * общий DSP-граф ACE (src/core/dsp.js).
  *
  * Инварианты безопасности и отказоустойчивости:
  *   - НИКОГДА не модифицирует заголовки Access-Control-Allow-Origin для страницы;
  *   - НИКОГДА не передаёт байты, PCM или redirect-URL странице;
  *   - filter.write(ev.data) всегда выполняется сквозным pass-through в try/finally;
- *   - при DRM (pssh/sinf/enca/encv), ошибке декодера, отключении или обрыве связи
- *     немедленно возвращает нативное воспроизведение (fail-open).
+ *   - при DRM (pssh/sinf/enca/encv/schm/tenc), ошибке декодера/ворклета,
+ *     длительном starvation, отключении или обрыве связи немедленно возвращает
+ *     нативное воспроизведение (fail-open) с сохранением пользовательского mute.
  */
 const AceIsoAudio = (() => {
   'use strict';
 
   const api = globalThis.browser || globalThis.chrome;
 
-  const MAX_DECODED_PCM_BYTES = 1_500_000; // жёсткий потолок ~1.5 МБ (~3.9 с стерео Float32 48 кГц)
-  const DECODE_AHEAD_SEC = 1.6;
-  const SCHEDULE_HORIZON_SEC = 0.55;
-  const DRIFT_HARD_RESYNC_SEC = 0.09;
-  const DRIFT_SOFT_MIN_SEC = 0.015;
+  const DECODE_TARGET_SEC = 1.35; // целевой запас аудио в ring buffer (в лимите <= 1.25 МБ)
+  const MAX_IN_FLIGHT_DECODES = 12;
+  const MIN_START_BUFFER_SEC = 0.12; // минимум 120 мс в буфере до мьюта нативного элемента
+  const DRIFT_DEADBAND_SEC = 0.018; // ±18 мс — 0% модуляции скорости (ниже порога заметности A/V)
+  const DRIFT_HARD_RESYNC_SEC = 0.25; // >250 мс — плавный flush + fade-in
+  const PLL_GAIN = 0.15;
+  const PLL_MAX_ADJUST = 0.005; // ±0.5% (< 9 центов — незаметно на слух)
+  const STARVATION_FAILOPEN_MS = 1500;
   const PAUSE_SUSPEND_MS = 4000;
-  const PENDING_TTL_MS = 20000;
-  const MAX_PENDING_DEMUX = 8;
+  const PENDING_TTL_MS = 60000;
+  const MAX_PENDING_DEMUX = 16;
 
   const ALLOWED_CT = ['video/mp4', 'audio/mp4', 'application/octet-stream', 'binary/octet-stream'];
 
@@ -64,18 +69,34 @@ const AceIsoAudio = (() => {
       this.disposed = false;
 
       this.ac = null;
+      this.worklet = null;
       this.dsp = null;
       this.inAn = null;
       this.outAn = null;
       this.outGain = null;
       this.decoder = null;
+      this.graphPromise = null;
 
-      this.decodedBuffers = new Map(); // sampleIdx -> { buf: AudioBuffer, sec, dur, bytes }
-      this.decodedPcmBytes = 0;
+      this.streamSeq = 1;
+      this.nextDecodeIdx = 0;
+      this.inFlightDecodes = 0;
+      this.decodeSeqQueue = [];
+      this.streamStartSec = 0;
+      this.pushedUntilSec = 0;
+      this.streamPushedFrames = 0;
+      this.streamSrcSr = 48000;
+
+      // Телеметрия от AudioWorklet
+      this.hasTelemetry = false;
+      this.lastTelemetryAt = 0;
+      this.workletPlayheadSec = 0;
+      this.workletBufferedMs = 0;
+      this.workletBufferedBytes = 0;
       this.maxDecodedPcmBytes = 0;
-      this.decodingSet = new Set();
-      this.decodeQueue = []; // FIFO индексов, отправленных в AudioDecoder
-      this.scheduledSources = new Set();
+      this.underruns = 0;
+      this.overruns = 0;
+      this.clippedSamples = 0;
+      this.framesRendered = 0;
 
       this.mediaPaused = true;
       this.mediaWaiting = false;
@@ -85,9 +106,11 @@ const AceIsoAudio = (() => {
       this.userMuted = false;
       this.abBypass = false;
 
-      this.baseAcTime = 0;
-      this.nextScheduleIdx = 0;
+      this.filteredDrift = 0;
+      this.rateAdjust = 0;
       this.activeAudio = false;
+      this.emptySince = 0;
+      this.suspendedByPause = false;
       this.pumpTimer = 0;
       this.hbTimer = 0;
       this.pauseSuspendTimer = 0;
@@ -100,6 +123,7 @@ const AceIsoAudio = (() => {
 
       this.metrics = {
         acState: null,
+        acSampleRate: 0,
         codec: null,
         sampleRate: 0,
         channels: 0,
@@ -109,7 +133,6 @@ const AceIsoAudio = (() => {
         decErr: null,
         failReason: null,
         activatedAt: 0,
-        firstByteAt: 0,
         bytesFiltered: 0,
         requestsFiltered: 0,
       };
@@ -138,56 +161,128 @@ const AceIsoAudio = (() => {
       this.ensureAudioGraph().then(ok => {
         if (!ok || this.disposed) return;
         this.initDecoder();
-        this.pumpDecodeAndSchedule();
+        if (this.streamPushedFrames === 0) {
+          this.nextDecodeIdx = this.demux.findSampleBySec(this.mediaTime);
+          this.streamStartSec = this.mediaTime;
+          this.pushedUntilSec = this.mediaTime;
+        }
+        this.pumpDecode();
       });
     }
 
-    async ensureAudioGraph() {
-      if (this.disposed) return false;
-      if (this.ac) {
+    ensureAudioGraph() {
+      if (this.disposed) return Promise.resolve(false);
+      if (this.ac && this.worklet) {
         if (this.ac.state === 'suspended' && !this.mediaPaused && !this.abBypass) {
-          try { await this.ac.resume(); } catch {}
+          return this.ac.resume().then(() => {
+            this.metrics.acState = this.ac ? this.ac.state : null;
+            return !!(this.ac && this.ac.state === 'running');
+          }).catch(() => false);
         }
         this.metrics.acState = this.ac.state;
-        return this.ac.state === 'running';
+        return Promise.resolve(this.ac.state === 'running');
       }
-      if (typeof AudioContext !== 'function' || typeof AudioDecoder !== 'function') {
-        this.failOpen('unsupported_webcodecs');
-        return false;
-      }
-      try {
-        const ac = new AudioContext();
-        if (ac.state === 'suspended') await ac.resume().catch(() => {});
-        this.metrics.acState = ac.state;
-        if (ac.state !== 'running') {
-          try { ac.close(); } catch {}
-          this.failOpen('audiocontext_suspended');
+      if (this.graphPromise) return this.graphPromise;
+
+      this.graphPromise = (async () => {
+        if (typeof AudioContext !== 'function' || typeof AudioDecoder !== 'function' || typeof AudioWorkletNode !== 'function') {
+          this.failOpen('unsupported_webcodecs');
           return false;
         }
-        const dsp = acCreateDsp(ac);
-        const eff = effectiveDspSettings(this.mgr.settings, this.pageOrigin);
-        acApplyDsp(dsp, eff, false);
-        const inAn = ac.createAnalyser();
-        inAn.fftSize = 1024;
-        const outAn = ac.createAnalyser();
-        outAn.fftSize = 1024;
-        const outGain = ac.createGain();
-        outGain.gain.value = this.userMuted ? 0 : this.volume;
+        let ac = null;
+        try {
+          ac = new AudioContext();
+          if (ac.state === 'suspended') await ac.resume().catch(() => {});
+          this.metrics.acState = ac.state;
+          this.metrics.acSampleRate = ac.sampleRate;
+          if (ac.state !== 'running') {
+            try { ac.close(); } catch {}
+            this.failOpen('audiocontext_suspended');
+            return false;
+          }
+          if (this.disposed) {
+            try { ac.close(); } catch {}
+            return false;
+          }
+          await ac.audioWorklet.addModule(api.runtime.getURL('iso_audio_worklet.js'));
+          if (this.disposed) {
+            try { ac.close(); } catch {}
+            return false;
+          }
+          const worklet = new AudioWorkletNode(ac, 'ace-iso-processor', {
+            numberOfInputs: 0,
+            numberOfOutputs: 1,
+            outputChannelCount: [2],
+          });
+          worklet.port.onmessage = ev => this.onWorkletMessage(ev.data);
 
-        inAn.connect(dsp.input);
-        dsp.output.connect(outAn);
-        outAn.connect(outGain);
-        outGain.connect(ac.destination);
+          const dsp = acCreateDsp(ac);
+          const eff = effectiveDspSettings(this.mgr.settings, this.pageOrigin);
+          acApplyDsp(dsp, eff, false);
+          const inAn = ac.createAnalyser();
+          inAn.fftSize = 1024;
+          const outAn = ac.createAnalyser();
+          outAn.fftSize = 1024;
+          const outGain = ac.createGain();
+          outGain.gain.value = this.userMuted ? 0 : this.volume;
 
-        this.ac = ac;
-        this.dsp = dsp;
-        this.inAn = inAn;
-        this.outAn = outAn;
-        this.outGain = outGain;
-        return true;
-      } catch (e) {
-        this.failOpen('audiocontext_error:' + String(e));
-        return false;
+          worklet.connect(inAn);
+          inAn.connect(dsp.input);
+          dsp.output.connect(outAn);
+          outAn.connect(outGain);
+          outGain.connect(ac.destination);
+
+          this.ac = ac;
+          this.worklet = worklet;
+          this.dsp = dsp;
+          this.inAn = inAn;
+          this.outAn = outAn;
+          this.outGain = outGain;
+          // Синхронизируем стартовый seq с ворклетом
+          this.worklet.port.postMessage({ type: 'flush', seq: this.streamSeq });
+          return true;
+        } catch (e) {
+          if (ac) try { ac.close(); } catch {}
+          this.failOpen('worklet_init_error:' + String(e));
+          return false;
+        } finally {
+          this.graphPromise = null;
+        }
+      })();
+      return this.graphPromise;
+    }
+
+    onWorkletMessage(msg) {
+      if (this.disposed || !msg || msg.type !== 'telemetry') return;
+      if (msg.seq !== this.streamSeq) return;
+      this.hasTelemetry = !!msg.hasStream;
+      this.lastTelemetryAt = Date.now();
+      this.workletPlayheadSec = msg.playheadSec || 0;
+      this.workletBufferedMs = msg.bufferedMs || 0;
+      this.workletBufferedBytes = msg.bufferedBytes || 0;
+      if (this.workletBufferedBytes > this.maxDecodedPcmBytes) {
+        this.maxDecodedPcmBytes = this.workletBufferedBytes;
+      }
+      this.underruns = msg.underruns || 0;
+      this.overruns = msg.overruns || 0;
+      this.clippedSamples = msg.clippedSamples || 0;
+      this.framesRendered = msg.framesRendered || 0;
+
+      if (this.activeAudio && !this.mediaPaused && !this.mediaWaiting) {
+        if (this.workletBufferedMs === 0 || msg.starvedMs > 0) {
+          if (!this.emptySince) this.emptySince = Date.now();
+          if (msg.starvedMs > STARVATION_FAILOPEN_MS || Date.now() - this.emptySince >= STARVATION_FAILOPEN_MS) {
+            this.failOpen('buffer_starvation', true);
+            return;
+          }
+        } else if (this.workletBufferedMs >= 40) {
+          this.emptySince = 0;
+        }
+      } else {
+        this.emptySince = 0;
+      }
+      if (!this.mediaPaused && !this.mediaWaiting && !this.abBypass) {
+        this.pumpDecode();
       }
     }
 
@@ -210,32 +305,49 @@ const AceIsoAudio = (() => {
         this.decoder = new AudioDecoder({
           output: audioData => {
             try {
-              if (this.disposed || !this.ac || !this.demux || !this.demux.track) return;
+              const itemSeq = this.decodeSeqQueue.length ? this.decodeSeqQueue.shift() : this.streamSeq;
+              this.inFlightDecodes = Math.max(0, this.inFlightDecodes - 1);
+              if (this.disposed || !this.worklet || itemSeq !== this.streamSeq) return;
+
               const ch = audioData.numberOfChannels;
               const frames = audioData.numberOfFrames;
               const sr = audioData.sampleRate;
-              const ab = this.ac.createBuffer(ch, frames, sr);
-              const tmp = new Float32Array(frames);
-              for (let c = 0; c < ch; c++) {
-                audioData.copyTo(tmp, { planeIndex: c, format: 'f32-planar' });
-                ab.copyToChannel(tmp, c);
-              }
               const tsSec = audioData.timestamp / 1e6;
-              const queuedIdx = this.decodeQueue.length ? this.decodeQueue.shift() : -1;
-              const idx = queuedIdx >= 0 ? queuedIdx : this.demux.findSampleBySec(tsSec);
-              this.decodingSet.delete(idx);
-              const bytes = ch * frames * 4;
-              const prev = this.decodedBuffers.get(idx);
-              if (prev) this.decodedPcmBytes -= prev.bytes;
-              this.decodedBuffers.set(idx, { buf: ab, sec: tsSec, dur: frames / sr, bytes });
-              this.decodedPcmBytes += bytes;
-              if (this.decodedPcmBytes > this.maxDecodedPcmBytes) this.maxDecodedPcmBytes = this.decodedPcmBytes;
+
+              const ch0 = new Float32Array(frames);
+              audioData.copyTo(ch0, { planeIndex: 0, format: 'f32-planar' });
+              let ch1 = null;
+              const transfer = [ch0.buffer];
+              if (ch > 1) {
+                ch1 = new Float32Array(frames);
+                audioData.copyTo(ch1, { planeIndex: 1, format: 'f32-planar' });
+                transfer.push(ch1.buffer);
+              }
+
+              if (this.streamPushedFrames === 0) {
+                this.streamStartSec = tsSec;
+                this.streamSrcSr = sr;
+                this.metrics.sampleRate = sr;
+                this.metrics.channels = ch;
+              }
+              this.streamPushedFrames += frames;
+              this.pushedUntilSec = tsSec + frames / sr;
+              const approxBufBytes = Math.min(163840, Math.round(Math.max(0, this.pushedUntilSec - (this.hasTelemetry ? this.workletPlayheadSec : this.streamStartSec)) * sr)) * 8;
+              if (approxBufBytes > this.maxDecodedPcmBytes) this.maxDecodedPcmBytes = approxBufBytes;
               this.metrics.samplesDecoded++;
-              this.evictDecodedPcm();
-              if (!this.activeAudio && !this.mediaPaused && !this.mediaWaiting && !this.abBypass && this.mgr.isEnabledForTab(this.tabId)) {
+
+              this.worklet.port.postMessage({
+                type: 'push',
+                seq: itemSeq,
+                ch0,
+                ch1,
+                sr,
+                tsSec,
+              }, transfer);
+
+              const minFrames = Math.round(sr * MIN_START_BUFFER_SEC);
+              if (!this.activeAudio && this.streamPushedFrames >= minFrames && !this.mediaPaused && !this.mediaWaiting && !this.abBypass && this.mgr.isEnabledForTab(this.tabId)) {
                 this.activateOutput();
-              } else if (this.activeAudio) {
-                this.scheduleAvailable();
               }
             } catch (e) {
               this.metrics.decErr = String(e);
@@ -256,36 +368,53 @@ const AceIsoAudio = (() => {
       }
     }
 
-    evictDecodedPcm() {
-      if (!this.decodedBuffers.size) return;
-      const pastLimit = this.mediaTime - 0.35;
-      for (const [idx, item] of this.decodedBuffers.entries()) {
-        if (item.sec + item.dur < pastLimit) {
-          this.decodedBuffers.delete(idx);
-          this.decodedPcmBytes -= item.bytes;
+    resetStream(mediaSec, countResync) {
+      this.streamSeq++;
+      this.hasTelemetry = false;
+      this.streamPushedFrames = 0;
+      this.streamStartSec = mediaSec;
+      this.pushedUntilSec = mediaSec;
+      this.filteredDrift = 0;
+      this.rateAdjust = 0;
+      this.inFlightDecodes = 0;
+      this.decodeSeqQueue = [];
+      this.workletBufferedMs = 0;
+      this.workletBufferedBytes = 0;
+
+      if (this.worklet) {
+        this.worklet.port.postMessage({ type: 'flush', seq: this.streamSeq });
+      }
+      if (this.decoder && this.demux && this.demux.track) {
+        try {
+          if (this.decoder.state === 'configured') {
+            this.decoder.reset();
+            const track = this.demux.track;
+            const cfg = { codec: track.codec, sampleRate: track.sampleRate, numberOfChannels: track.channels };
+            if (track.description) cfg.description = track.description;
+            this.decoder.configure(cfg);
+          }
+        } catch {
+          this.failOpen('decoder_reset_error');
+          return;
         }
       }
-      if (this.decodedPcmBytes <= MAX_DECODED_PCM_BYTES) return;
-      const keys = [...this.decodedBuffers.keys()].sort((a, b) => {
-        const ia = this.decodedBuffers.get(a);
-        const ib = this.decodedBuffers.get(b);
-        return Math.abs(ib.sec - this.mediaTime) - Math.abs(ia.sec - this.mediaTime);
-      });
-      for (const k of keys) {
-        if (this.decodedPcmBytes <= MAX_DECODED_PCM_BYTES * 0.75) break;
-        const item = this.decodedBuffers.get(k);
-        if (item) {
-          this.decodedBuffers.delete(k);
-          this.decodedPcmBytes -= item.bytes;
-        }
+      if (this.demux && this.demux.track) {
+        this.nextDecodeIdx = this.demux.findSampleBySec(mediaSec);
       }
+      if (countResync) this.metrics.resyncCount++;
+      this.pumpDecode();
     }
 
-    clearDecodedPcm() {
-      this.decodedBuffers.clear();
-      this.decodedPcmBytes = 0;
-      this.decodingSet.clear();
-      this.decodeQueue = [];
+    postWorkletSync(playing, alignSec = null) {
+      if (!this.worklet) return;
+      const msg = {
+        type: 'sync',
+        playing: !!playing,
+        playbackRate: this.playbackRate,
+        rateAdjust: this.rateAdjust,
+      };
+      if (Number.isFinite(alignSec)) msg.alignSec = alignSec;
+      this.worklet.port.postMessage(msg);
     }
 
     onSync(msg) {
@@ -313,12 +442,20 @@ const AceIsoAudio = (() => {
       if (this.abBypass || !this.mgr.isEnabledForTab(this.tabId)) return;
 
       if (this.mediaPaused || this.mediaWaiting) {
-        this.stopScheduled();
+        this.postWorkletSync(false);
         if (this.mediaPaused && !this.pauseSuspendTimer) {
           this.pauseSuspendTimer = setTimeout(() => {
             this.pauseSuspendTimer = 0;
             if (this.mediaPaused && !this.disposed) {
-              this.clearDecodedPcm();
+              this.suspendedByPause = true;
+              this.streamSeq++;
+              this.hasTelemetry = false;
+              this.streamPushedFrames = 0;
+              this.workletBufferedMs = 0;
+              this.workletBufferedBytes = 0;
+              this.inFlightDecodes = 0;
+              this.decodeSeqQueue = [];
+              if (this.worklet) this.worklet.port.postMessage({ type: 'flush', seq: this.streamSeq });
               if (this.ac && this.ac.state === 'running') this.ac.suspend().catch(() => {});
             }
           }, PAUSE_SUSPEND_MS);
@@ -332,36 +469,80 @@ const AceIsoAudio = (() => {
       }
 
       if (this.ac && this.ac.state === 'suspended') {
+        const wasLongPause = this.suspendedByPause;
+        this.suspendedByPause = false;
         this.ac.resume().then(() => {
-          if (!this.disposed && !this.mediaPaused && !this.mediaWaiting && !this.abBypass && this.activeAudio) {
-            this.resyncClock(this.mediaTime, false);
+          if (this.disposed || this.mediaPaused || this.mediaWaiting || this.abBypass) return;
+          if (wasLongPause || this.streamPushedFrames === 0) {
+            this.resetStream(this.mediaTime, false);
           }
+          if (this.activeAudio) this.postWorkletSync(true);
         }).catch(() => {});
+        return;
       }
 
       if (this.activeAudio && this.ac && this.ac.state === 'running') {
-        const latency = (this.ac.outputLatency || this.ac.baseLatency || 0);
-        const expectedMedia = (this.ac.currentTime - latency - this.baseAcTime) * this.playbackRate;
-        const drift = this.mediaTime - expectedMedia;
-        const absDrift = Math.abs(drift);
-        const jumpedBack = this.mediaTime < expectedMedia - 0.5;
-        if (!prevPaused && !prevWaiting && !msg.seeked && !jumpedBack && prevRate === this.playbackRate) {
-          if (this.metrics.driftMs.length < 200) this.metrics.driftMs.push(+(absDrift * 1000).toFixed(1));
+        if (this.suspendedByPause || this.streamPushedFrames === 0) {
+          this.suspendedByPause = false;
+          this.resetStream(this.mediaTime, false);
+          this.postWorkletSync(true);
+          return;
         }
-        if (prevPaused || prevWaiting || msg.seeked || jumpedBack || prevRate !== this.playbackRate || absDrift > DRIFT_HARD_RESYNC_SEC) {
-          this.resyncClock(this.mediaTime, !!msg.seeked || jumpedBack);
-        } else if (absDrift > DRIFT_SOFT_MIN_SEC) {
-          // Плавная подстройка базы на 25% ошибки без разрыва текущего сэмпла
-          this.baseAcTime -= (drift * 0.25) / this.playbackRate;
+        if (msg.seeked) {
+          this.resetStream(this.mediaTime, true);
+          this.postWorkletSync(true);
+          return;
         }
+        if (this.hasTelemetry) {
+          const telAgeSec = Math.max(0, Math.min(0.25, (Date.now() - this.lastTelemetryAt) / 1000));
+          const latency = (this.ac.outputLatency || this.ac.baseLatency || 0);
+          const estPlayhead = this.workletPlayheadSec + (telAgeSec - latency) * this.playbackRate;
+          const drift = this.mediaTime - estPlayhead;
+          const absDrift = Math.abs(drift);
+          const jumpedBack = this.mediaTime < estPlayhead - 0.45;
+
+          if (!prevPaused && !prevWaiting && !jumpedBack && prevRate === this.playbackRate) {
+            if (this.metrics.driftMs.length < 240) {
+              this.metrics.driftMs.push(+(absDrift * 1000).toFixed(1));
+            }
+          }
+
+          if (jumpedBack || absDrift > DRIFT_HARD_RESYNC_SEC) {
+            const targetIdx = this.demux && this.demux.track ? this.demux.findSampleBySec(this.mediaTime) : -1;
+            const hasTargetSample = targetIdx >= 0 && !!(this.demux && this.demux.getSample(targetIdx));
+            if (hasTargetSample) {
+              this.resetStream(this.mediaTime, true);
+              this.postWorkletSync(true);
+              return;
+            }
+            // Данных в demux на целевую позицию нет: не сбрасываем буфер в цикле — отслеживаем starvation
+            if (!this.emptySince) this.emptySince = Date.now();
+            if (Date.now() - this.emptySince >= STARVATION_FAILOPEN_MS) {
+              this.failOpen('buffer_starvation', true);
+              return;
+            }
+          }
+
+          this.filteredDrift = prevPaused || prevWaiting ? drift : this.filteredDrift * 0.65 + drift * 0.35;
+          if (Math.abs(this.filteredDrift) <= DRIFT_DEADBAND_SEC) {
+            this.rateAdjust = 0;
+          } else {
+            this.rateAdjust = Math.max(-PLL_MAX_ADJUST, Math.min(PLL_MAX_ADJUST, this.filteredDrift * PLL_GAIN));
+          }
+        }
+        this.postWorkletSync(true);
+        this.pumpDecode();
       } else if (this.demux && this.demux.moovParsed && this.demux.track && !this.demux.encrypted) {
-        if (!this.ac) this.onDemuxReady();
+        if (!this.ac || !this.worklet) this.onDemuxReady();
         else {
           this.initDecoder();
-          this.pumpDecodeAndSchedule();
+          if (msg.seeked || this.streamPushedFrames === 0) {
+            this.resetStream(this.mediaTime, false);
+          } else {
+            this.pumpDecode();
+          }
         }
       }
-      this.pumpDecodeAndSchedule();
     }
 
     setAbBypass(on) {
@@ -369,47 +550,23 @@ const AceIsoAudio = (() => {
       if (this.abBypass) {
         this.failOpen('ab_bypass', true);
       } else if (this.demux && this.demux.moovParsed && !this.demux.encrypted && !this.mediaPaused) {
+        this.metrics.failReason = null;
         this.onDemuxReady();
       }
     }
 
-    resyncClock(mediaSec, isSeek) {
-      this.stopScheduled();
-      if (isSeek) {
-        this.clearDecodedPcm();
-        if (this.decoder && this.decoder.state === 'configured') {
-          try {
-            this.decoder.reset();
-            const track = this.demux.track;
-            const cfg = { codec: track.codec, sampleRate: track.sampleRate, numberOfChannels: track.channels };
-            if (track.description) cfg.description = track.description;
-            this.decoder.configure(cfg);
-          } catch {
-            this.failOpen('decoder_reset_error');
-            return;
-          }
-        }
-      }
-      if (!this.ac || !this.demux || !this.demux.track) return;
-      const lead = 0.03 + (this.ac.outputLatency || this.ac.baseLatency || 0);
-      this.baseAcTime = this.ac.currentTime + lead - mediaSec / this.playbackRate;
-      this.nextScheduleIdx = this.demux.findSampleBySec(mediaSec);
-      this.metrics.resyncCount++;
-      this.pumpDecodeAndSchedule();
-    }
-
     activateOutput() {
-      if (this.disposed || !this.ac || this.ac.state !== 'running' || !this.demux || !this.demux.track) return;
+      if (this.disposed || !this.ac || this.ac.state !== 'running' || !this.worklet || !this.demux || !this.demux.track) return;
       if (this.mediaPaused || this.mediaWaiting || this.abBypass) return;
-      const startIdx = this.demux.findSampleBySec(this.mediaTime);
-      if (!this.decodedBuffers.has(startIdx) && !this.decodedBuffers.has(startIdx + 1)) return;
 
       this.activeAudio = true;
       this.metrics.activatedAt = Date.now();
-      const lead = 0.025 + (this.ac.outputLatency || this.ac.baseLatency || 0);
-      this.baseAcTime = this.ac.currentTime + lead - this.mediaTime / this.playbackRate;
-      this.nextScheduleIdx = startIdx;
-      this.scheduleAvailable();
+      this.rateAdjust = 0;
+      this.filteredDrift = 0;
+      const latency = (this.ac.outputLatency || this.ac.baseLatency || 0);
+      // Точное выравнивание стартового сэмпла к текущему mediaTime (убирает начальный дрифт)
+      this.postWorkletSync(true, this.mediaTime + latency * this.playbackRate);
+
       this.mgr.postToFrame(this.tabId, this.frameId, {
         type: 'iso-state',
         mediaId: this.mediaId,
@@ -417,7 +574,7 @@ const AceIsoAudio = (() => {
         codec: this.demux.track.codec,
       });
       if (!this.pumpTimer) {
-        this.pumpTimer = setInterval(() => this.pumpDecodeAndSchedule(), 75);
+        this.pumpTimer = setInterval(() => this.pumpDecode(), 80);
       }
       if (!this.hbTimer) {
         this.hbTimer = setInterval(() => this.sendHeartbeat(), 350);
@@ -454,102 +611,55 @@ const AceIsoAudio = (() => {
       });
     }
 
-    pumpDecodeAndSchedule() {
+    pumpDecode() {
       if (this.disposed || !this.demux || !this.demux.track || this.demux.encrypted) return;
       if (this.mediaPaused || this.mediaWaiting || this.abBypass) return;
-      if (!this.decoder || this.decoder.state !== 'configured') return;
+      if (!this.decoder || this.decoder.state !== 'configured' || !this.worklet) return;
 
       const track = this.demux.track;
-      const startIdx = this.demux.findSampleBySec(Math.max(0, this.mediaTime - 0.1));
-      const endSec = this.mediaTime + DECODE_AHEAD_SEC * this.playbackRate;
-      for (let i = startIdx; i < track.count; i++) {
-        if (track.tsUs[i] / 1e6 > endSec) break;
-        if (this.decodedPcmBytes >= MAX_DECODED_PCM_BYTES) break;
-        if (this.decodedBuffers.has(i) || this.decodingSet.has(i)) continue;
-        const raw = this.demux.getSample(i);
+      const curPlayhead = this.hasTelemetry ? this.workletPlayheadSec : this.streamStartSec;
+      const targetSec = Math.max(this.mediaTime, curPlayhead) + DECODE_TARGET_SEC * this.playbackRate;
+
+      while (
+        this.nextDecodeIdx < track.count &&
+        this.inFlightDecodes < MAX_IN_FLIGHT_DECODES &&
+        this.workletBufferedMs < 1800
+      ) {
+        const idx = this.nextDecodeIdx;
+        const sampleSec = track.tsUs[idx] / 1e6;
+        if (this.streamPushedFrames > 0 && sampleSec > targetSec) break;
+        const raw = this.demux.getSample(idx);
         if (!raw) break;
-        this.decodingSet.add(i);
-        this.decodeQueue.push(i);
+
+        this.inFlightDecodes++;
+        this.decodeSeqQueue.push(this.streamSeq);
+        this.nextDecodeIdx++;
         try {
           this.decoder.decode(new EncodedAudioChunk({
             type: 'key',
-            timestamp: track.tsUs[i],
-            duration: track.durUs[i],
+            timestamp: track.tsUs[idx],
+            duration: track.durUs[idx],
             data: raw,
           }));
         } catch (e) {
-          this.decodingSet.delete(i);
-          this.decodeQueue.pop();
+          this.inFlightDecodes = Math.max(0, this.inFlightDecodes - 1);
+          this.decodeSeqQueue.pop();
           this.metrics.decErr = String(e);
           this.failOpen('decode_chunk_error');
           return;
         }
       }
-      this.evictDecodedPcm();
-      if (this.activeAudio) this.scheduleAvailable();
-    }
-
-    scheduleAvailable() {
-      if (!this.activeAudio || this.mediaPaused || this.mediaWaiting || this.abBypass || !this.ac || !this.demux || !this.demux.track) return;
-      const track = this.demux.track;
-      const now = this.ac.currentTime;
-      const horizon = now + SCHEDULE_HORIZON_SEC;
-
-      while (this.nextScheduleIdx < track.count) {
-        const idx = this.nextScheduleIdx;
-        const dec = this.decodedBuffers.get(idx);
-        if (!dec) {
-          if (this.decodedBuffers.has(idx + 1) && track.tsUs[idx] / 1e6 < this.mediaTime - 0.04) {
-            this.nextScheduleIdx++;
-            continue;
-          }
-          break;
-        }
-        const when = this.baseAcTime + dec.sec / this.playbackRate;
-        if (when > horizon) break;
-        this.nextScheduleIdx++;
-        if (when + dec.dur / this.playbackRate < now - 0.025) {
-          this.decodedBuffers.delete(idx);
-          this.decodedPcmBytes -= dec.bytes;
-          continue;
-        }
-        const src = this.ac.createBufferSource();
-        src.buffer = dec.buf;
-        src.playbackRate.value = this.playbackRate;
-        src.connect(this.inAn);
-        const offset = when < now ? (now - when) * this.playbackRate : 0;
-        const startAt = Math.max(now, when);
-        if (offset < dec.dur) {
-          src.start(startAt, offset);
-          this.scheduledSources.add(src);
-          src.onended = () => {
-            this.scheduledSources.delete(src);
-            try { src.disconnect(); } catch {}
-            const cur = this.decodedBuffers.get(idx);
-            if (cur) {
-              this.decodedBuffers.delete(idx);
-              this.decodedPcmBytes -= cur.bytes;
-            }
-          };
-        }
-      }
-    }
-
-    stopScheduled() {
-      for (const src of this.scheduledSources) {
-        try { src.stop(); src.disconnect(); } catch {}
-      }
-      this.scheduledSources.clear();
     }
 
     failOpen(reason, keepDemux = false) {
-      if (reason && !this.metrics.failReason) this.metrics.failReason = reason;
+      if (reason && reason !== 'ab_bypass' && !this.metrics.failReason) this.metrics.failReason = reason;
       const wasActive = this.activeAudio;
       this.activeAudio = false;
+      this.emptySince = 0;
+      this.postWorkletSync(false);
       if (this.outGain && this.ac) {
         try { this.outGain.gain.setTargetAtTime(0, this.ac.currentTime, 0.012); } catch {}
       }
-      this.stopScheduled();
       clearInterval(this.pumpTimer);
       clearInterval(this.hbTimer);
       clearTimeout(this.pauseSuspendTimer);
@@ -565,7 +675,16 @@ const AceIsoAudio = (() => {
         });
       }
       if (!keepDemux) {
-        this.clearDecodedPcm();
+        this.streamSeq++;
+        this.hasTelemetry = false;
+        this.streamPushedFrames = 0;
+        this.workletBufferedMs = 0;
+        this.workletBufferedBytes = 0;
+        this.inFlightDecodes = 0;
+        this.decodeSeqQueue = [];
+        if (this.worklet) {
+          try { this.worklet.port.postMessage({ type: 'flush', seq: this.streamSeq }); } catch {}
+        }
       }
     }
 
@@ -576,6 +695,10 @@ const AceIsoAudio = (() => {
       if (this.decoder) {
         try { this.decoder.close(); } catch {}
         this.decoder = null;
+      }
+      if (this.worklet) {
+        try { this.worklet.port.onmessage = null; this.worklet.disconnect(); } catch {}
+        this.worklet = null;
       }
       if (this.ac) {
         try { this.ac.close(); } catch {}
@@ -602,8 +725,10 @@ const AceIsoAudio = (() => {
         frameId: this.frameId,
         mediaId: this.mediaId,
         activeAudio: this.activeAudio,
+        workletActive: !!this.worklet,
         abBypass: this.abBypass,
         acState: this.ac ? this.ac.state : this.metrics.acState,
+        acSampleRate: this.ac ? this.ac.sampleRate : this.metrics.acSampleRate,
         codec: this.metrics.codec,
         sampleRate: this.metrics.sampleRate,
         channels: this.metrics.channels,
@@ -612,15 +737,20 @@ const AceIsoAudio = (() => {
         moovOffset: this.demux ? this.demux.moovOffset : -1,
         samplesExtracted: this.demux ? this.demux.samplesExtracted : 0,
         samplesDecoded: this.metrics.samplesDecoded,
-        decodedPcmBytes: this.decodedPcmBytes,
+        bufferedMs: this.workletBufferedMs,
+        decodedPcmBytes: this.workletBufferedBytes,
         maxDecodedPcmBytes: this.maxDecodedPcmBytes,
-        scheduledCount: this.scheduledSources.size,
+        underruns: this.underruns,
+        overruns: this.overruns,
+        clippedSamples: this.clippedSamples,
+        framesRendered: this.framesRendered,
         requestsFiltered: this.metrics.requestsFiltered,
         bytesFiltered: this.metrics.bytesFiltered,
         resyncCount: this.metrics.resyncCount,
         driftSamplesCount: sorted.length,
         maxDriftMs,
         p95DriftMs,
+        rateAdjust: +this.rateAdjust.toFixed(5),
         failReason: this.metrics.failReason,
         mem: dm,
       };
@@ -634,9 +764,9 @@ const AceIsoAudio = (() => {
       this.allowedTabOrigins = new Map(); // tabId -> { topOrigin, allowed }
       this.ports = new Map(); // "tabId:frameId" -> { port, pageOrigin, tabId, frameId }
       this.sessions = new Map(); // "tabId:frameId:mediaId" -> IsoSession
-      this.pendingDemux = new Map(); // "tabId:frameId:normUrl" -> { demux, createdAt, requestsFiltered, bytesFiltered }
+      this.pendingDemux = new Map(); // "tabId:frameId:normUrl" -> { sess, demux, createdAt, requestsFiltered, bytesFiltered }
       this.reqMeta = new Map(); // requestId -> { tabId, frameId, initialUrl }
-      this.activeFilters = new Set(); // для чистого отключения при stop()
+      this.activeFilters = new Set();
       this.hooked = false;
       this.stats = { beforeReq: 0, hdrRecv: 0, skipAllow: 0, skipSameOrig: 0, skipCors: 0, skipCt: 0, filtered: 0 };
 
@@ -782,7 +912,6 @@ const AceIsoAudio = (() => {
       const pageOrigin = AceSites.originOf(port.sender.url || '');
       const fKey = this.frameKey(tabId, frameId);
 
-      // Предыдущий порт того же фрейма (если переподключился)
       const prev = this.ports.get(fKey);
       if (prev && prev.port !== port) {
         try { prev.port.disconnect(); } catch {}
@@ -825,7 +954,6 @@ const AceIsoAudio = (() => {
       if (!sess) {
         sess = new IsoSession(this, tabId, frameId, msg.mediaId, pageOrigin, normUrl);
         this.sessions.set(sKey, sess);
-        // Проверяем, не начал ли filterResponseData уже парсить этот URL
         const pKey = this.pendingKey(tabId, frameId, normUrl);
         const pend = this.pendingDemux.get(pKey);
         if (pend) {
@@ -848,7 +976,11 @@ const AceIsoAudio = (() => {
       if (!docOrig || AceSites.isExcluded(docOrig, excl)) return false;
       if (Array.isArray(d.frameAncestors)) {
         for (const a of d.frameAncestors) {
-          if (a && a.url && AceSites.isExcluded(a.url, excl)) return false;
+          const ao = a && a.url ? AceSites.originOf(a.url) : null;
+          if (ao && AceSites.isExcluded(ao, excl)) return false;
+          if (this.settings.mode === 'allowlist' && ao && !(this.settings.allowedSites || []).includes(ao)) {
+            return false;
+          }
         }
       }
       if (this.settings.mode === 'allowlist') {
@@ -856,9 +988,6 @@ const AceIsoAudio = (() => {
         if (!list.includes(docOrig)) return false;
         if (topInfo && topInfo.topOrigin && !list.includes(topInfo.topOrigin)) return false;
       }
-      // Перехватываем только если в этом фрейме подключён наш доверенный релей или вкладка разрешена
-      const fKey = this.frameKey(d.tabId, d.frameId ?? 0);
-      if (!this.ports.has(fKey) && !topInfo) return false;
       return true;
     }
 
@@ -888,14 +1017,12 @@ const AceIsoAudio = (() => {
     }
 
     findTargetForMedia(tabId, frameId, initialUrl) {
-      // 1. Ищем уже существующую сессию с таким же initialUrl
       for (const s of this.sessions.values()) {
         if (s.tabId === tabId && s.frameId === frameId && s.srcUrl === initialUrl) {
           if (!s.demux) s.attachDemux(new AceMp4AudioDemux.Demuxer());
           return { sess: s, demux: s.demux, requestsFiltered: 0, bytesFiltered: 0 };
         }
       }
-      // 2. Иначе кладём в pendingDemux — сессия заберёт сразу при первом iso-sync и привяжет slot.sess
       this.prunePending();
       const pKey = this.pendingKey(tabId, frameId, initialUrl);
       let slot = this.pendingDemux.get(pKey);
@@ -921,7 +1048,7 @@ const AceIsoAudio = (() => {
 
       const docOrig = AceSites.originOf(d.documentUrl || d.originUrl);
       const targetOrig = AceSites.originOf(d.url);
-      if (docOrig && targetOrig && docOrig === targetOrig) { this.stats.skipSameOrig++; return; } // same-origin обрабатывает captureStream
+      if (docOrig && targetOrig && docOrig === targetOrig) { this.stats.skipSameOrig++; return; }
 
       const headers = d.responseHeaders || [];
       const acaoHdr = headers.find(h => h.name && h.name.toLowerCase() === 'access-control-allow-origin');
@@ -932,7 +1059,7 @@ const AceIsoAudio = (() => {
       );
       if (autoCorsOn && (acaoVal === '*' || (docOrig && acaoVal === docOrig))) {
         this.stats.skipCors++;
-        return; // CORS-ready ресурс при включённом Auto-CORS обработает штатный captureStream
+        return;
       }
 
       const ctHdr = headers.find(h => h.name && h.name.toLowerCase() === 'content-type');
@@ -977,7 +1104,7 @@ const AceIsoAudio = (() => {
               sess.metrics.bytesFiltered += u8.byteLength;
               if (becameReady) sess.onDemuxReady();
               else if (demux.encrypted || demux.failed) sess.failOpen(demux.failReason || 'demux_failed');
-              else if (demux.moovParsed) sess.pumpDecodeAndSchedule();
+              else if (demux.moovParsed) sess.pumpDecode();
             } else {
               slot.bytesFiltered += u8.byteLength;
             }
@@ -997,9 +1124,12 @@ const AceIsoAudio = (() => {
       filter.onerror = finish;
     }
 
-    getDiagnostics() {
+    getDiagnostics(filterTabId = null) {
       const list = [];
-      for (const s of this.sessions.values()) list.push(s.getDiagSnapshot());
+      for (const s of this.sessions.values()) {
+        if (filterTabId !== null && s.tabId !== filterTabId) continue;
+        list.push(s.getDiagSnapshot());
+      }
       return {
         active: this.active,
         hooked: this.hooked,
@@ -1016,4 +1146,4 @@ const AceIsoAudio = (() => {
 })();
 
 globalThis.__aceIsoMgr = AceIsoAudio;
-globalThis.__aceIsoDiag = () => AceIsoAudio.getDiagnostics();
+globalThis.__aceIsoDiag = (tabId = null) => AceIsoAudio.getDiagnostics(tabId);

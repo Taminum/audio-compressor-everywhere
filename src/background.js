@@ -189,6 +189,9 @@ function sync() {
 
 async function syncNow() {
   const st = await load();
+  // Поднимаем webRequest-слушатели (включая Isolated MP4) сразу после load(),
+  // не дожидаясь завершения асинхронной перерегистрации content scripts
+  await syncBridge(st);
   let matches = [];
   if (st.mode === 'global') {
     matches = (await hasAllUrlsAccess()) ? ['*://*/*'] : [];
@@ -204,7 +207,6 @@ async function syncNow() {
   const has = registered.some(s => s.id === RELAY_ID);
   if (!matches.length) {
     if (has) await api.scripting.unregisterContentScripts({ ids: [RELAY_ID] });
-    await syncBridge(st);
     return;
   }
   const spec = {
@@ -218,7 +220,6 @@ async function syncNow() {
   };
   if (has) await api.scripting.updateContentScripts([spec]);
   else await api.scripting.registerContentScripts([spec]);
-  await syncBridge(st);
 }
 
 /* --- экспериментальный CORS-мост (2.2.1): строго по конкретному согласованному URL и types:['media'] --- */
@@ -975,7 +976,9 @@ api.runtime.onMessage.addListener((msg, sender) => {
   ) {
     return Promise.resolve({
       ok: true,
-      diag: typeof AceIsoAudio !== 'undefined' ? AceIsoAudio.getDiagnostics() : null,
+      diag: typeof AceIsoAudio !== 'undefined'
+        ? AceIsoAudio.getDiagnostics(typeof msg.tabId === 'number' ? msg.tabId : null)
+        : null,
     });
   }
 

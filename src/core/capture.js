@@ -1443,6 +1443,7 @@ let acClipUntil = 0;
 function acPushStatus() {
   let active = 0;
   let isoActive = 0;
+  let isoNativeMuted = false;
   let probing = 0;
   let noSignal = 0;
   let corsAvailable = 0;
@@ -1458,6 +1459,7 @@ function acPushStatus() {
     if (iso.active && !iso.dead) {
       isoActive++;
       active++;
+      try { if (AC_MUTED_DESC.get.call(iso.el) === true) isoNativeMuted = true; } catch {}
     }
   }
   // элементы, играющие с вердиктом (захват отпущен): статус не должен выдавать их за паузу
@@ -1629,6 +1631,7 @@ function acPushStatus() {
     autoCompat: !s ? 'off' : s.autoCorsGlobal ? 'global' : acAutoCorsHere() ? 'site' : 'off',
     isoAudio: !!(s && s.isoAudio),
     isoActive,
+    isoNativeMuted,
     captureStreamReady: typeof HTMLMediaElement !== 'undefined' && typeof HTMLMediaElement.prototype.captureStream === 'function',
     sourceKind,
     originRelation,

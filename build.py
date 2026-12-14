@@ -83,6 +83,7 @@ def build_firefox():
     shutil.copy(ROOT / 'src' / 'core' / 'dsp.js', d / 'core_dsp.js')
     shutil.copy(ROOT / 'src' / 'core' / 'mp4_audio_demux.js', d / 'mp4_audio_demux.js')
     shutil.copy(ROOT / 'src' / 'iso_audio_bg.js', d / 'iso_audio_bg.js')
+    shutil.copy(ROOT / 'src' / 'iso_audio_worklet.js', d / 'iso_audio_worklet.js')
     shutil.copy(ROOT / 'src' / 'background.js', d / 'background.js')
     (d / 'engine.js').write_text(firefox_bundle(), encoding='utf-8')
     write_manifest(d, 'manifest.firefox.json', VERSION)
