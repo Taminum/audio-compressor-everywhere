@@ -344,14 +344,32 @@ function onBridgeSendHeaders(d) {
   }
 }
 
+function mergedHeaderVal(headers, name) {
+  const low = name.toLowerCase();
+  const vals = [];
+  for (const h of headers || []) {
+    if (h.name && h.name.toLowerCase() === low && h.value) vals.push(String(h.value).trim());
+  }
+  return vals.join(', ');
+}
+
 function parseCacheControlTokens(headers) {
-  const low = (netDiagHeaderVal(headers, 'cache-control') || '').toLowerCase();
+  const low = mergedHeaderVal(headers, 'cache-control').toLowerCase();
   const tokens = new Set();
   for (const part of low.split(',')) {
     const t = part.trim().split('=')[0].trim();
     if (t) tokens.add(t);
   }
   return tokens;
+}
+
+function hasSensitiveVaryHeader(headers) {
+  const low = mergedHeaderVal(headers, 'vary').toLowerCase();
+  if (!low) return false;
+  return low.split(',').some(p => {
+    const t = p.trim();
+    return t === 'cookie' || t === 'authorization' || t === '*';
+  });
 }
 
 function onBridgeHeadersReceived(d) {
@@ -371,9 +389,11 @@ function onBridgeHeadersReceived(d) {
   if (!allowedHop) return;
 
   const ccTokens = parseCacheControlTokens(d.responseHeaders);
+  const sensitiveVary = hasSensitiveVaryHeader(d.responseHeaders);
   if (
     hasHeader(d.responseHeaders, 'www-authenticate') ||
-    ccTokens.has('private')
+    ccTokens.has('private') ||
+    sensitiveVary
   ) {
     bridgeRuntime.unsafeReq.add(d.requestId);
     bridgeRuntime.approvedReqs.delete(d.requestId);
@@ -395,8 +415,8 @@ function onBridgeHeadersReceived(d) {
   }
 
   if (!isRedirect && targetOrigin !== rule.cdn) return;
-  // Подтверждённое hex-правило обязано перепроверять явную публичность реального ответа CDN перед выдачей ACAO
-  if (!isRedirect && rule.publicHexConfirmed && (!ccTokens.has('public') || ccTokens.has('no-store'))) {
+  // Cache-Control: public лишь проверяет условие кэшируемости без no-store/no-cache/private и не доказывает публичность сам по себе
+  if (!isRedirect && rule.publicHexConfirmed && (!ccTokens.has('public') || ccTokens.has('no-store') || ccTokens.has('no-cache'))) {
     return;
   }
 
@@ -1039,15 +1059,18 @@ function netDiagAnalyzeHeaders(headers, pageOrigin) {
     acaoMatch = pageOrigin && acao === pageOrigin ? 'matches_page' : 'mismatch';
   }
   const ccTokens = parseCacheControlTokens(headers);
+  const sensitiveVary = hasSensitiveVaryHeader(headers);
+  const varyLow = mergedHeaderVal(headers, 'vary').toLowerCase();
   return {
     hasAcao: acao !== null,
     acaoMatch,
-    hasVaryOrigin: (netDiagHeaderVal(headers, 'vary') || '').toLowerCase().includes('origin'),
+    hasVaryOrigin: varyLow.includes('origin'),
+    hasSensitiveVary: sensitiveVary,
     hasSetCookie: netDiagHeaderVal(headers, 'set-cookie') !== null,
     hasAuthChallenge: netDiagHeaderVal(headers, 'www-authenticate') !== null,
-    cachePrivate: ccTokens.has('private'),
-    cacheNoStore: ccTokens.has('no-store'),
-    cachePublic: ccTokens.has('public') && !ccTokens.has('private') && !ccTokens.has('no-store'),
+    cachePrivate: ccTokens.has('private') || sensitiveVary,
+    cacheNoStore: ccTokens.has('no-store') || ccTokens.has('no-cache'),
+    cachePublic: ccTokens.has('public') && !ccTokens.has('private') && !ccTokens.has('no-store') && !ccTokens.has('no-cache') && !sensitiveVary,
     mediaKind: netDiagMediaKind(headers),
   };
 }

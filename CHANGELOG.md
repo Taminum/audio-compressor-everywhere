@@ -19,14 +19,16 @@ All notable changes to this project are documented here. The format follows
     `302 Location` (`bridgeErrHiddenRedirectHex`), `local` / `collection` rules, and unverified/capability 32-hex URLs
     lacking server `Cache-Control: public` (even if returning anonymous `200`/`206`).
   - Enabled session-only `Allow once` (`exact` URL) for `hex_segment` media URLs present in the initial `source_url`
-    when `Check redirect (read-only)` confirms explicit server `Cache-Control: public` (no `private`, `no-store`,
-    `Set-Cookie`, cross-origin `Cookie`, or `Authorization`), server-authenticated via `netDiagBridgeOffers` in
-    `background.js` (`publicHexConfirmed: true`) and re-verified on live media response headers in `onBridgeHeadersReceived`.
+    when `Check redirect (read-only)` confirms `Cache-Control: public` (no `private`, `no-store`, `no-cache`,
+    `Set-Cookie`, cross-origin `Cookie`, `Authorization`, `WWW-Authenticate`, or `Vary: Cookie / Authorization / *`),
+    authenticated via `netDiagBridgeOffers` in `background.js` and re-verified on live media response headers in
+    `onBridgeHeadersReceived` (note: `Cache-Control: public` indicates cacheability, not independent proof of publicity).
 
 ### Verification & report
-- Targeted `mock-cubeb` verification (`ace235_check.mjs`): `8/8 PASS` (proving `mock-cubeb` isolation, compression of
-  public 32-hex + `Cache-Control: public` media `19.96 → 7.44`, rejection of same-shape capability 32-hex without
-  `public` even with spoofed flags, rejection of `/token/` and hidden redirect hex, and `Auto-CORS` regression),
+- Targeted `mock-cubeb` verification (`ace235_check.mjs`): `11/11 PASS` (proving `mock-cubeb` isolation, compression of
+  public 32-hex + `Cache-Control: public` media `19.96 → 7.43`, rejection of capability 32-hex without `public`,
+  rejection of protected resources even WITH `Cache-Control: public` — `Set-Cookie`, `WWW-Authenticate`, and
+  `Vary: Cookie, Authorization`, rejection of `/token/` and hidden redirect hex, and `Auto-CORS` regression),
   `ace2_unit.mjs`: `ALL PASS`, `web-ext lint`: `0` errors/warnings.
 
 ## [2.3.4] — 2026-12-14 (Firefox)

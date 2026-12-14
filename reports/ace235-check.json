@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-14T00:28:48.017Z",
+  "date": "2026-12-14T00:40:03.057Z",
   "version": "2.3.5",
   "checks": [
     {
@@ -33,9 +33,9 @@
       "detail": {
         "lvlPub": {
           "inRange": 19.96,
-          "outRange": 7.44,
+          "outRange": 7.43,
           "nLoud": 222,
-          "nQuiet": 195
+          "nQuiet": 197
         },
         "loadsBeforeRec": 1,
         "loadsAfter": 1
@@ -47,9 +47,9 @@
       "detail": {
         "paused": false,
         "nativeMuted": false,
-        "t": 5.82,
+        "t": 5.78,
         "crossOrigin": null,
-        "src": "http://127.0.0.1:54847/redir-pub-hex/1/0123456789abcdef0123456789abcdef/100/tone.mp4?file=pub1"
+        "src": "http://127.0.0.1:51246/redir-pub-hex/1/0123456789abcdef0123456789abcdef/100/tone.mp4?file=pub1"
       }
     },
     {
@@ -59,7 +59,7 @@
         "resCap": {
           "bridgeRowHidden": true,
           "btnHidden": true,
-          "note": "CORS bridge unavailable: URL contains a long hex ID without server Cache-Control: public confirmation — playing original."
+          "note": "CORS bridge unavailable: long hex ID in path without Cache-Control: public and access checks — playing original."
         },
         "reason": "bridgeErrHexUnverified",
         "elig": "blocked_hex_unverified",
@@ -93,6 +93,60 @@
         },
         "hop": "redirect_target",
         "reason": "bridgeErrHiddenRedirectHex"
+      }
+    },
+    {
+      "name": "2.3 Cache-Control: public + final Set-Cookie rejected",
+      "ok": true,
+      "detail": {
+        "resProt": {
+          "bridgeRowHidden": true,
+          "btnHidden": true
+        },
+        "diag": "set_cookie_on_final_response",
+        "elig": "blocked_final_set_cookie",
+        "finalCachePublic": true,
+        "directProt": {
+          "ok": false,
+          "error": "invalidBridgeRule",
+          "reason": "bridgeErrHexUnverified"
+        }
+      }
+    },
+    {
+      "name": "2.4 Cache-Control: public + WWW-Authenticate rejected",
+      "ok": true,
+      "detail": {
+        "resProt": {
+          "bridgeRowHidden": true,
+          "btnHidden": true
+        },
+        "diag": "auth_in_request",
+        "elig": "blocked_auth",
+        "finalCachePublic": true,
+        "directProt": {
+          "ok": false,
+          "error": "invalidBridgeRule",
+          "reason": "bridgeErrHexUnverified"
+        }
+      }
+    },
+    {
+      "name": "2.5 Cache-Control: public + Vary: Cookie/Authorization rejected",
+      "ok": true,
+      "detail": {
+        "resProt": {
+          "bridgeRowHidden": true,
+          "btnHidden": true
+        },
+        "diag": "document_or_private_response",
+        "elig": "blocked_private_or_doc",
+        "finalCachePublic": false,
+        "directProt": {
+          "ok": false,
+          "error": "invalidBridgeRule",
+          "reason": "bridgeErrHexUnverified"
+        }
       }
     },
     {

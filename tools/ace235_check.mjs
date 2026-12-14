@@ -196,6 +196,18 @@ try {
       sendRangeMp4(req, res, toneData, { 'Cache-Control': 'max-age=60' });
       return;
     }
+    if (u.startsWith('/prot-pub-setcookie/')) {
+      sendRangeMp4(req, res, toneData, { 'Cache-Control': 'public, max-age=3600', 'Set-Cookie': 'sess_cdn=secret; Path=/' });
+      return;
+    }
+    if (u.startsWith('/prot-pub-auth/')) {
+      sendRangeMp4(req, res, toneData, { 'Cache-Control': 'public, max-age=3600', 'WWW-Authenticate': 'Bearer realm="media"' });
+      return;
+    }
+    if (u.startsWith('/prot-pub-vary/')) {
+      sendRangeMp4(req, res, toneData, { 'Cache-Control': 'public, max-age=3600', 'Vary': 'Cookie, Authorization' });
+      return;
+    }
     res.writeHead(404);
     res.end();
   });
@@ -228,6 +240,21 @@ try {
     }
     if (u.startsWith('/watch-hidden-hex/')) {
       res.writeHead(302, { Location: `${B_AUX}/pub-hex/${hexSeg}/tone.mp4${qs}`, 'Set-Cookie': 'edge_affinity=1; Path=/', 'Content-Length': '0' });
+      res.end();
+      return;
+    }
+    if (u.startsWith('/redir-prot-sc/')) {
+      res.writeHead(302, { Location: `${B_AUX}/prot-pub-setcookie/${hexSeg}/tone.mp4${qs}`, 'Set-Cookie': 'edge_affinity=1; Path=/', 'Content-Length': '0' });
+      res.end();
+      return;
+    }
+    if (u.startsWith('/redir-prot-auth/')) {
+      res.writeHead(302, { Location: `${B_AUX}/prot-pub-auth/${hexSeg}/tone.mp4${qs}`, 'Set-Cookie': 'edge_affinity=1; Path=/', 'Content-Length': '0' });
+      res.end();
+      return;
+    }
+    if (u.startsWith('/redir-prot-vary/')) {
+      res.writeHead(302, { Location: `${B_AUX}/prot-pub-vary/${hexSeg}/tone.mp4${qs}`, 'Set-Cookie': 'edge_affinity=1; Path=/', 'Content-Length': '0' });
       res.end();
       return;
     }
@@ -427,6 +454,45 @@ try {
     { resHid, hop: diagHid.sensitivePathHop, reason: diagHid.bridgeBlockReason });
   await closeCtx(popHid);
   await closeCtx(pHid);
+
+  /* === 2b. Точечная проверка: защищённый ресурс с Cache-Control: public отклонён === */
+  log('--- 2b. Protected resources WITH Cache-Control: public remain rejected ---');
+  for (const [label, route, expDiag, expElig, expCachePub] of [
+    ['2.3 Cache-Control: public + final Set-Cookie rejected', `/redir-prot-sc/1/${hexSeg}/tone.mp4?file=p1`, 'set_cookie_on_final_response', 'blocked_final_set_cookie', true],
+    ['2.4 Cache-Control: public + WWW-Authenticate rejected', `/redir-prot-auth/1/${hexSeg}/tone.mp4?file=p2`, 'auth_in_request', 'blocked_auth', true],
+    ['2.5 Cache-Control: public + Vary: Cookie/Authorization rejected', `/redir-prot-vary/1/${hexSeg}/tone.mp4?file=p3`, 'document_or_private_response', 'blocked_private_or_doc', false],
+  ]) {
+    const protUrl = `${A_AUX}${route}`;
+    const pProt = await r.open(`${A_AUX}/player.html?src=${encodeURIComponent(protUrl)}`);
+    await activate(pProt);
+    const sProt = await waitFor(`${label} nosignal`, async () => {
+      const s = await snap(pProt);
+      return s && s.status === 'nosignal' && s.el.t > 0.2 && s;
+    }, 9000);
+    const popProt = await openPopup(pProt);
+    await scrollClick(popProt, '#inspectNetBtn');
+    const resProt = await waitFor(`${label} inspect`, () => r.evaluate(popProt, `(() => {
+      if (document.querySelector('#inspectNetBtn').disabled) return null;
+      return { bridgeRowHidden: document.querySelector('#bridgeRow').hidden, btnHidden: document.querySelector('#bridgeBtn').hidden };
+    })()`), 9000);
+    const stProt = await r.evaluate(popProt, `browser.runtime.sendMessage({ type: 'ac-netdiag-status', tabId: ${await tabIdOf(pProt)} })`);
+    const directProt = await r.evaluate(extPage, `(async () => browser.runtime.sendMessage({
+      type: 'ac-consent',
+      op: 'bridgeAdd',
+      payload: { tabId: ${await tabIdOf(pProt)}, page: ${JSON.stringify(A_AUX)}, cdn: ${JSON.stringify(B_AUX)}, scope: 'exact', action: 'allow', persistence: 'session', url: ${JSON.stringify(protUrl)}, allowRedirect: true, publicHexConfirmed: true },
+    }))()`);
+    check(label,
+      sProt.el.nativeMuted === false &&
+      resProt.bridgeRowHidden === true &&
+      resProt.btnHidden === true &&
+      stProt?.trace?.diagnosis === expDiag &&
+      stProt?.trace?.bridgeEligibility === expElig &&
+      stProt?.trace?.finalCachePublic === expCachePub &&
+      directProt && directProt.ok === false,
+      { resProt, diag: stProt?.trace?.diagnosis, elig: stProt?.trace?.bridgeEligibility, finalCachePublic: stProt?.trace?.finalCachePublic, directProt });
+    await closeCtx(popProt);
+    await closeCtx(pProt);
+  }
 
   /* === 3. Короткая регрессия Automatic Compatibility без моста === */
   log('--- 3. Auto-CORS regression ---');
