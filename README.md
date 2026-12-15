@@ -91,7 +91,7 @@ Diagnostic exports are user-initiated and designed to omit media contents, compl
 - DRM and encrypted tracks are not processed.
 - Cached segments that Firefox serves purely from its local cache without a network `Range 206` request and that are outside the active demuxer buffer window may temporarily play without compression until the next network range or playback start.
 - Some players or formats may remain incompatible. ACE is designed to preserve original playback when processing is unavailable.
-- The current `2.4.x` Firefox engine's compatibility does not apply to older Chromium or legacy userscript builds (`1.2.2` was the last legacy build for Chromium/userscript).
+- The current `2.4.x`/`2.5.x` Firefox engine's `captureStream()` / Isolated MP4 pipeline is separate from older `1.2.x` builds. For **Chrome / Edge (Manifest V3)** using browser tab capture (`chrome.tabCapture` + `offscreen`), see [Chromium MV3 documentation](docs/CHROMIUM.md).
 
 ## Build from source
 
@@ -101,7 +101,7 @@ With Python 3 installed, run:
 python build.py --zip
 ```
 
-The Firefox build is generated in `dist/firefox` (and the unsigned package + SHA-256 in `dist-release/`). For local development, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `dist/firefox/manifest.json`.
+The Firefox build is generated in `dist/firefox` (and the unsigned package + SHA-256 in `dist-release/`). For the standalone **Chromium MV3** extension (`dist/chromium`), see [docs/CHROMIUM.md](docs/CHROMIUM.md) and run `python build.py --zip --chromium`. For local Firefox development, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `dist/firefox/manifest.json`.
 
 To run unit tests and lint the built extension:
 

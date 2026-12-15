@@ -1,0 +1,173 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title data-i18n="optTitle">Audio Compressor — settings</title>
+  <link rel="stylesheet" href="../popup/base.css">
+  <link rel="stylesheet" href="base_opt.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body data-theme="dark">
+  <header class="opt-header">
+    <img src="../icons/icon32.png" alt="">
+    <div class="title" data-i18n="optTitle"></div>
+    <span class="badge-pill" data-i18n="crBackendLabel"></span>
+  </header>
+
+  <nav class="opt-nav" id="optNav" role="tablist">
+    <button type="button" class="mini nav-btn active" data-nav="all" data-i18n="navAll"></button>
+    <button type="button" class="mini nav-btn" data-nav="general" data-i18n="navGeneral"></button>
+    <button type="button" class="mini nav-btn" data-nav="audio" data-i18n="navAudio"></button>
+    <button type="button" class="mini nav-btn" data-nav="presets" data-i18n="navPresets"></button>
+    <button type="button" class="mini nav-btn" data-nav="profiles" data-i18n="profLabel"></button>
+    <button type="button" class="mini nav-btn" data-nav="excluded" data-i18n="navExcluded"></button>
+    <button type="button" class="mini nav-btn" data-nav="diag" data-i18n="navDiag"></button>
+    <button type="button" class="mini nav-btn" data-nav="backup" data-i18n="navBackup"></button>
+  </nav>
+
+  <!-- 1. General -->
+  <section class="opt-sec" data-sec="general">
+    <h2 class="lbl" data-i18n="navGeneral"></h2>
+    <p class="sub" data-i18n="crOptSub"></p>
+    <div class="grid-2">
+      <div>
+        <label class="lbl" for="optLangSel" data-i18n="langLbl"></label>
+        <select id="optLangSel" class="half">
+          <option value="auto" data-i18n="langAuto"></option>
+          <option value="ru">Русский</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+      <div>
+        <label class="lbl" for="optThemeSel" data-i18n="themeLbl"></label>
+        <select id="optThemeSel" class="half">
+          <option value="dark" data-i18n="themeDark"></option>
+          <option value="light" data-i18n="themeLight"></option>
+          <option value="system" data-i18n="themeSystem"></option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Audio defaults -->
+  <section class="opt-sec" data-sec="audio">
+    <h2 class="lbl" data-i18n="optAudioTitle"></h2>
+    <p class="sub" data-i18n="optAudioSub"></p>
+    <label class="lbl" for="optPreset" data-i18n="presetLbl"></label>
+    <select id="optPreset" class="half"></select>
+    <div class="sliders" id="optSliders">
+      <div class="param">
+        <label for="opt-threshold" data-i18n="pThreshold"></label>
+        <input type="range" id="opt-threshold" data-key="threshold" min="-60" max="0" step="1">
+        <output id="opt-o-threshold"></output>
+      </div>
+      <div class="param">
+        <label for="opt-knee" data-i18n="pKnee"></label>
+        <input type="range" id="opt-knee" data-key="knee" min="0" max="40" step="1">
+        <output id="opt-o-knee"></output>
+      </div>
+      <div class="param">
+        <label for="opt-ratio" data-i18n="pRatio"></label>
+        <input type="range" id="opt-ratio" data-key="ratio" min="1" max="20" step="0.5">
+        <output id="opt-o-ratio"></output>
+      </div>
+      <div class="param">
+        <label for="opt-attack" data-i18n="pAttack"></label>
+        <input type="range" id="opt-attack" data-key="attack" min="0" max="1" step="0.005">
+        <output id="opt-o-attack"></output>
+      </div>
+      <div class="param">
+        <label for="opt-release" data-i18n="pRelease"></label>
+        <input type="range" id="opt-release" data-key="release" min="0.05" max="1" step="0.05">
+        <output id="opt-o-release"></output>
+      </div>
+      <div class="param">
+        <label for="opt-makeupGain" data-i18n="pMakeup"></label>
+        <input type="range" id="opt-makeupGain" data-key="makeupGain" min="0" max="24" step="1">
+        <output id="opt-o-makeupGain"></output>
+      </div>
+    </div>
+    <div class="row">
+      <span><span data-i18n="limiterLbl"></span> <span class="sub" data-i18n="limiterSub"></span></span>
+      <label class="switch">
+        <input type="checkbox" id="optLimSw">
+        <span></span>
+      </label>
+    </div>
+    <div class="param" id="optLimRow">
+      <label for="opt-ceiling" data-i18n="pCeiling"></label>
+      <input type="range" id="opt-ceiling" min="-24" max="-0.1" step="0.1">
+      <output id="opt-o-ceiling"></output>
+    </div>
+  </section>
+
+  <!-- 3. User presets -->
+  <section class="opt-sec" data-sec="presets">
+    <h2 class="lbl" data-i18n="navPresets"></h2>
+    <div id="userPresetsList"></div>
+    <form class="row add" id="newPresetForm">
+      <input id="newPresetName" type="text" maxlength="40" autocomplete="off" data-i18n-placeholder="upPlaceholder">
+      <button type="submit" class="mini" id="newPresetAddBtn" data-i18n="upSave"></button>
+    </form>
+    <p class="err" id="presetErr" hidden></p>
+  </section>
+
+  <!-- 4. Site profiles -->
+  <section class="opt-sec" data-sec="profiles">
+    <h2 class="lbl" data-i18n="optAllowedSub"></h2>
+    <div id="profilesList"></div>
+  </section>
+
+  <!-- 5. Excluded sites -->
+  <section class="opt-sec" data-sec="excluded">
+    <h2 class="lbl" data-i18n="optExclTitle"></h2>
+    <p class="sub" data-i18n="optExclSub"></p>
+    <div id="exclList"></div>
+    <div class="row add">
+      <input id="exclInput" type="text" placeholder="youtube.com, example.org">
+      <button type="button" class="mini" id="exclAddBtn" data-i18n="optExclAdd"></button>
+      <button type="button" class="mini" id="exclResetBtn" data-i18n="optExclResetBtn"></button>
+    </div>
+    <p class="err" id="exclErr" hidden></p>
+  </section>
+
+  <!-- 6. Diagnostics -->
+  <section class="opt-sec" data-sec="diag">
+    <h2 class="lbl" data-i18n="navDiag"></h2>
+    <p class="sub" data-i18n="crDiagNote"></p>
+    <pre class="diag-pre" id="diagPre"></pre>
+    <button type="button" class="mini" id="optCopyDiagBtn" data-i18n="copyDiagBtn"></button>
+  </section>
+
+  <!-- 7. Backup & Reset -->
+  <section class="opt-sec" data-sec="backup">
+    <h2 class="lbl" data-i18n="optBackupTitle"></h2>
+    <p class="sub" data-i18n="crBackupNote"></p>
+    <div class="row wrap">
+      <button type="button" class="mini" id="expBackupBtn" data-i18n="optBackupBtn"></button>
+      <button type="button" class="mini" id="impBackupBtn" data-i18n="optRestoreBtn"></button>
+      <input type="file" id="impFile" accept=".json,application/json" hidden>
+    </div>
+    <textarea class="cr-io" id="backupTxt" placeholder="JSON…"></textarea>
+    <div id="impPreview" class="notice" hidden>
+      <span id="impPreviewText"></span>
+      <button type="button" class="mini" id="impReplaceBtn" data-i18n="ieReplace"></button>
+      <button type="button" class="mini" id="impMergeBtn" data-i18n="ieMerge"></button>
+      <button type="button" class="mini" id="impCancelBtn" data-i18n="optCancelBtn"></button>
+    </div>
+    <p class="sub" id="backupMsg" hidden></p>
+    <div class="row wrap cr-reset-row">
+      <button type="button" class="mini" id="resetBtn" data-i18n="optResetBtn"></button>
+      <button type="button" class="mini danger" id="resetConfirmBtn" hidden data-i18n="optResetConfirmBtn"></button>
+      <button type="button" class="mini" id="resetCancelBtn" hidden data-i18n="optCancelBtn"></button>
+    </div>
+  </section>
+
+  <script src="../sites.js"></script>
+  <script src="../core_presets.js"></script>
+  <script src="../core_settings.js"></script>
+  <script src="../chromium_policy.js"></script>
+  <script src="i18n.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

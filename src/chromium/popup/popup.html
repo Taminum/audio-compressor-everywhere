@@ -1,0 +1,141 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body data-theme="dark">
+  <header>
+    <img src="../icons/icon32.png" alt="">
+    <div class="title">Audio Compressor</div>
+    <span class="badge-pill" id="backendBadge" data-i18n="crBackendLabel"></span>
+  </header>
+
+  <div class="cr-action-box">
+    <button type="button" class="mini cr-main-btn" id="captureBtn"></button>
+    <button type="button" class="mini" id="forceBtn" hidden data-i18n="crForceStartBtn"></button>
+    <div class="cr-tab-note" data-i18n="crWholeTabNote"></div>
+  </div>
+
+  <div class="status" id="status">
+    <span class="dot"></span>
+    <span id="statusText">…</span>
+  </div>
+
+  <div class="notice" id="msgBox" hidden>
+    <span id="msgText"></span>
+  </div>
+
+  <div class="row" id="abRow" hidden>
+    <span class="prof-label" data-i18n="abLabel"></span>
+    <button type="button" class="mini" id="abBtn"></button>
+  </div>
+
+  <div class="row" id="profRow" hidden>
+    <span class="prof-label" id="profLabel"></span>
+    <button type="button" class="mini" id="profBtn" data-i18n-title="profMakeTip"></button>
+  </div>
+
+  <div class="section">
+    <div class="preset-head">
+      <label class="lbl" for="preset" data-i18n="presetLbl"></label>
+      <div class="preset-actions">
+        <button type="button" class="mini" id="presetSaveToggleBtn" data-i18n="presetSaveCopyBtn" data-i18n-title="presetSaveCopyTip"></button>
+        <button type="button" class="mini" id="presetResetBtn" data-i18n="presetResetBtn" data-i18n-title="presetResetTip"></button>
+      </div>
+    </div>
+    <select id="preset" aria-describedby="presetDesc"></select>
+    <div class="preset-desc" id="presetDesc" aria-live="polite"></div>
+    <form class="preset-save-row" id="presetSaveForm" hidden>
+      <input id="presetSaveInput" type="text" maxlength="40" autocomplete="off" data-i18n-placeholder="upPlaceholder">
+      <button type="submit" class="mini" id="presetSaveOkBtn" data-i18n="upSave"></button>
+      <button type="button" class="mini" id="presetSaveCancelBtn" data-i18n="presetCancelBtn"></button>
+    </form>
+    <div class="preset-err" id="presetSaveErr" role="alert" hidden></div>
+  </div>
+
+  <div class="sliders" id="sliders">
+    <div class="param">
+      <label for="p-threshold" data-i18n="pThreshold"></label>
+      <input type="range" id="p-threshold" data-key="threshold" min="-60" max="0" step="1">
+      <output id="o-threshold"></output>
+    </div>
+    <div class="param">
+      <label for="p-knee" data-i18n="pKnee"></label>
+      <input type="range" id="p-knee" data-key="knee" min="0" max="40" step="1">
+      <output id="o-knee"></output>
+    </div>
+    <div class="param">
+      <label for="p-ratio" data-i18n="pRatio"></label>
+      <input type="range" id="p-ratio" data-key="ratio" min="1" max="20" step="0.5">
+      <output id="o-ratio"></output>
+    </div>
+    <div class="param">
+      <label for="p-attack" data-i18n="pAttack"></label>
+      <input type="range" id="p-attack" data-key="attack" min="0" max="1" step="0.005">
+      <output id="o-attack"></output>
+    </div>
+    <div class="param">
+      <label for="p-release" data-i18n="pRelease"></label>
+      <input type="range" id="p-release" data-key="release" min="0.05" max="1" step="0.05">
+      <output id="o-release"></output>
+    </div>
+    <div class="param">
+      <label for="p-makeupGain" data-i18n="pMakeup"></label>
+      <input type="range" id="p-makeupGain" data-key="makeupGain" min="0" max="24" step="1">
+      <output id="o-makeupGain"></output>
+    </div>
+  </div>
+
+  <div class="meter">
+    <div class="meter-head">
+      <span data-i18n="meterGr"></span>
+      <output id="grVal">0.0 dB</output>
+    </div>
+    <div class="meter-track"><div id="grBar"></div></div>
+  </div>
+
+  <div class="meterrow"><span class="mlbl">IN</span><div class="lvl"><div class="lvlbar" id="inBar"></div></div><output id="inVal">−∞</output></div>
+  <div class="meterrow"><span class="mlbl">OUT</span><div class="lvl"><div class="lvlbar" id="outBar"></div></div><output id="outVal">−∞</output><span class="clip" id="clip" hidden data-i18n="clipLabel"></span></div>
+
+  <details class="more" id="more">
+    <summary data-i18n="more"></summary>
+    <div class="row">
+      <span><span data-i18n="limiterLbl"></span> <span class="sub" data-i18n="limiterSub"></span></span>
+      <label class="switch" data-i18n-title="limiterLbl">
+        <input type="checkbox" id="limSw">
+        <span></span>
+      </label>
+    </div>
+    <div class="param" id="limCeilRow">
+      <label for="p-ceiling" data-i18n="pCeiling"></label>
+      <input type="range" id="p-ceiling" min="-24" max="-0.1" step="0.1">
+      <output id="o-ceiling"></output>
+    </div>
+    <div class="lbl" data-i18n="langLbl"></div>
+    <select id="langSel" class="half">
+      <option value="auto" data-i18n="langAuto"></option>
+      <option value="ru">Русский</option>
+      <option value="en">English</option>
+    </select>
+    <div class="lbl" data-i18n="themeLbl"></div>
+    <select id="themeSel" class="half">
+      <option value="dark" data-i18n="themeDark"></option>
+      <option value="light" data-i18n="themeLight"></option>
+      <option value="system" data-i18n="themeSystem"></option>
+    </select>
+    <button type="button" class="mini wide" id="copyDiagBtn" data-i18n="copyDiagBtn"></button>
+    <button type="button" class="mini wide" id="optBtn" data-i18n="optBtn"></button>
+  </details>
+
+  <div class="hint" data-i18n="hint"></div>
+
+  <script src="../sites.js"></script>
+  <script src="../core_presets.js"></script>
+  <script src="../core_settings.js"></script>
+  <script src="../chromium_policy.js"></script>
+  <script src="i18n.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

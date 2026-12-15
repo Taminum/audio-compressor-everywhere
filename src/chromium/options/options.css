@@ -1,0 +1,45 @@
+.cr-io {
+  width: 100%;
+  min-height: 88px;
+  margin: 8px 0;
+  padding: 8px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  resize: vertical;
+}
+
+.diag-pre {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 10px;
+  font-size: 11.5px;
+  color: var(--text);
+  overflow-x: auto;
+  margin: 0 0 8px;
+}
+
+.cr-reset-row {
+  margin-top: 10px;
+}
+
+.mini.danger {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.row.wrap {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.err {
+  color: var(--bad);
+  font-size: 12px;
+  margin: 4px 2px;
+}

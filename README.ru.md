@@ -91,7 +91,7 @@ YouTube (`youtube.com`, `youtu.be`, `youtube-nocookie.com`), Twitch (`twitch.tv`
 - DRM и зашифрованные аудиодорожки не обрабатываются.
 - Диапазоны видео, которые Firefox полностью отдаёт из собственного локального кэша без сетевого `Range 206` и которые вышли за пределы буфера демуксера, могут временно воспроизводиться без компрессии до следующего сетевого диапазона или нового запуска видео.
 - Отдельные плееры или форматы могут оставаться несовместимыми — ACE спроектирован так, чтобы в этом случае сохранять оригинальный звук.
-- Совместимость актуального движка Firefox `2.4.x` не переносится на старые сборки для Chromium и устаревший userscript (`1.2.2` оставалась последней версией для них).
+- Аудиодвижок для Firefox (`captureStream()` / Изолированное MP4) существует независимо от устаревших сборок `1.2.x`. Для **Chrome / Edge (Manifest V3)** с захватом звука вкладки (`chrome.tabCapture` + `offscreen`) см. отдельное руководство [Документация Chromium MV3](docs/CHROMIUM.ru.md).
 
 ## Сборка из исходников
 
@@ -101,7 +101,7 @@ YouTube (`youtube.com`, `youtu.be`, `youtube-nocookie.com`), Twitch (`twitch.tv`
 python build.py --zip
 ```
 
-Сборка для Firefox появится в `dist/firefox` (а неподписанный ZIP-архив и SHA-256 — в `dist-release/`). Для локальной отладки откройте `about:debugging#/runtime/this-firefox`, выберите **Загрузить временное дополнение** и укажите `dist/firefox/manifest.json`.
+Сборка для Firefox появится в `dist/firefox` (а неподписанный ZIP-архив и SHA-256 — в `dist-release/`). Для сборки самостоятельного расширения **Chromium MV3** (`dist/chromium`) используйте `python build.py --zip --chromium` (подробности в [docs/CHROMIUM.ru.md](docs/CHROMIUM.ru.md)). Для локальной отладки Firefox откройте `about:debugging#/runtime/this-firefox`, выберите **Загрузить временное дополнение** и укажите `dist/firefox/manifest.json`.
 
 Проверка unit-тестов и линтера на собранном расширении:
 

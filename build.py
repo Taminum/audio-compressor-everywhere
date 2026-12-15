@@ -23,6 +23,7 @@ import zipfile
 ROOT = pathlib.Path(__file__).parent
 VERSION = json.loads((ROOT / 'src' / 'version.json').read_text(encoding='utf-8'))['version']
 LEGACY_VERSION = '1.2.2'  # userscript: старый движок, старая версия
+CR_VERSION = json.loads((ROOT / 'src' / 'chromium' / 'version.json').read_text(encoding='utf-8'))['version']
 
 CORE_FF = ['src/core/presets.js', 'src/core/settings.js', 'src/core/dsp.js', 'src/core/capture.js']
 CORE_LEGACY = ['src/core/presets.js', 'src/core/settings.js', 'src/core/i18n.js', 'src/core/dsp.js', 'src/core/engine.js']
@@ -93,6 +94,34 @@ def build_firefox():
     return d
 
 
+def build_chromium():
+    d = ROOT / 'dist' / 'chromium'
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    shutil.copytree(ROOT / 'icons', d / 'icons')
+    shutil.copy(ROOT / 'src' / 'sites.js', d / 'sites.js')
+    shutil.copy(ROOT / 'src' / 'core' / 'presets.js', d / 'core_presets.js')
+    shutil.copy(ROOT / 'src' / 'core' / 'settings.js', d / 'core_settings.js')
+    shutil.copy(ROOT / 'src' / 'core' / 'dsp.js', d / 'core_dsp.js')
+    shutil.copy(ROOT / 'src' / 'chromium' / 'policy.js', d / 'chromium_policy.js')
+    shutil.copy(ROOT / 'src' / 'chromium' / 'background.js', d / 'background.js')
+    shutil.copy(ROOT / 'src' / 'chromium' / 'offscreen.html', d / 'offscreen.html')
+    shutil.copy(ROOT / 'src' / 'chromium' / 'offscreen.js', d / 'offscreen.js')
+
+    shutil.copytree(ROOT / 'src' / 'chromium' / 'popup', d / 'popup')
+    (d / 'popup' / 'base.css').write_text(read('src/popup/popup.css'), encoding='utf-8')
+    (d / 'popup' / 'i18n.js').write_text(read('src/core/i18n.js'), encoding='utf-8')
+
+    shutil.copytree(ROOT / 'src' / 'chromium' / 'options', d / 'options')
+    (d / 'options' / 'base_opt.css').write_text(read('src/options/options.css'), encoding='utf-8')
+    (d / 'options' / 'i18n.js').write_text(read('src/core/i18n.js'), encoding='utf-8')
+
+    write_manifest(d, 'manifest.chrome.json', CR_VERSION)
+    print('built', d, CR_VERSION, '(chromium-mv3)')
+    return d
+
+
 def build_userscript():
     d = ROOT / 'dist' / 'userscript'
     if d.exists():
@@ -103,10 +132,10 @@ def build_userscript():
     return d
 
 
-def make_zip(d):
+def make_zip(d, zip_name=None):
     out_dir = ROOT / 'dist-release'
     out_dir.mkdir(exist_ok=True)
-    zp = out_dir / f'audio-compressor-everywhere-{VERSION}-firefox.zip'
+    zp = out_dir / (zip_name or f'audio-compressor-everywhere-{VERSION}-firefox.zip')
     files = sorted(p for p in d.rglob('*') if p.is_file())
     with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
         for p in files:
@@ -120,12 +149,28 @@ def make_zip(d):
 
 def main():
     d = build_firefox()
+    dc = None
+    if '--chromium' in sys.argv:
+        dc = build_chromium()
+        cmf = json.loads((dc / 'manifest.json').read_text(encoding='utf-8'))
+        assert cmf['version'] == CR_VERSION, 'версия не совпала в dist/chromium'
+        assert cmf['manifest_version'] == 3
+        assert 'host_permissions' not in cmf
+        assert 'content_scripts' not in cmf
+        perms = set(cmf.get('permissions', []))
+        assert perms == {'tabCapture', 'activeTab', 'offscreen', 'storage'}, perms
+        for jsf in dc.rglob('*.js'):
+            txt = jsf.read_text(encoding='utf-8')
+            assert 'createMediaElementSource' not in txt, f'запрещённый хук в {jsf}'
+            assert 'MediaElementAudioSourceNode' not in txt, f'запрещённый хук в {jsf}'
     if '--legacy' in sys.argv:
         u = build_userscript()
         us = (u / 'audio-compressor.user.js').read_text(encoding='utf-8')
         assert f'@version      {LEGACY_VERSION}' in us, 'версия userscript не подставилась'
     if '--zip' in sys.argv:
         make_zip(d)
+        if dc is not None:
+            make_zip(dc, f'audio-compressor-everywhere-{CR_VERSION}-chromium-mv3.zip')
     # согласованность версий в артефактах
     mf = json.loads((d / 'manifest.json').read_text(encoding='utf-8'))
     assert mf['version'] == VERSION, 'версия не совпала в dist/firefox'
