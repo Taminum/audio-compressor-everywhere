@@ -1,17 +1,8 @@
-"""Сборка Audio Compressor Everywhere для Firefox.
+"""Сборка Audio Compressor Everywhere (Firefox-расширение и ACE Lite Userscript).
 
-Собирает Firefox-расширение (обратимый captureStream-движок + опциональный
-Isolated MP4 AudioWorklet/WebCodecs-конвейер) в dist/firefox и архив с
-контрольной суммой в dist-release/. Userscript с историческим
-element-hook-движком собирается только с --legacy и остаётся на 1.2.2;
-сборка Chromium в ветке 2.x не поддерживается.
-
-Версия — единственный источник истины src/version.json, проверяется
-согласованность во всех артефактах.
-
-    python build.py            # dist/firefox
-    python build.py --zip      # + ZIP и SHA-256 в dist-release/
-    python build.py --legacy   # + dist/userscript (1.2.2, исторический)
+    python build.py               # dist/firefox
+    python build.py --zip         # + ZIP и SHA-256 Firefox в dist-release/
+    python build.py --userscript  # + dist/userscript (обратимый captureStream) и release .user.js/.sha256
 """
 import hashlib
 import json
@@ -22,18 +13,22 @@ import zipfile
 
 ROOT = pathlib.Path(__file__).parent
 VERSION = json.loads((ROOT / 'src' / 'version.json').read_text(encoding='utf-8'))['version']
-LEGACY_VERSION = '1.2.2'  # userscript: старый движок, старая версия
+US_VERSION = json.loads((ROOT / 'src' / 'userscript' / 'version.json').read_text(encoding='utf-8'))['version']
 
 CORE_FF = ['src/core/presets.js', 'src/core/settings.js', 'src/core/dsp.js', 'src/core/capture.js']
-CORE_LEGACY = ['src/core/presets.js', 'src/core/settings.js', 'src/core/i18n.js', 'src/core/dsp.js', 'src/core/engine.js']
+CORE_US = [
+    'src/sites.js',
+    'src/core/presets.js',
+    'src/core/settings.js',
+    'src/core/i18n.js',
+    'src/core/dsp.js',
+    'src/core/capture_lite.js',
+    'src/userscript/storage.js',
+]
 
 OPEN = "(() => {\n'use strict';\n"
+OPEN_US = "(() => {\n'use strict';\nconst module = undefined;\n"
 CLOSE = "\n})();"
-
-GUARD_USERSCRIPT = (
-    "const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;\n"
-    "if (W.__acEverywhere) return;\nW.__acEverywhere = true;\n\n"
-)
 
 
 def read(p):
@@ -46,18 +41,17 @@ def firefox_bundle():
 
 
 def userscript_bundle():
-    header = read('src/userscript/header.js').replace('__AC_VERSION__', LEGACY_VERSION)
+    header = read('src/userscript/header.js').replace('__AC_US_VERSION__', US_VERSION)
     b = (
         header
         + '\n'
-        + OPEN
-        + GUARD_USERSCRIPT
-        + '\n'.join(read(p) for p in CORE_LEGACY)
+        + OPEN_US
+        + '\n'.join(read(p) for p in CORE_US)
         + '\n'
         + read('src/userscript/adapter.js')
         + CLOSE
     )
-    return b.replace('__AC_VERSION__', LEGACY_VERSION)
+    return b.replace('__AC_US_VERSION__', US_VERSION).replace('__AC_VERSION__', US_VERSION)
 
 
 def write_manifest(dst, src_name, version):
@@ -98,9 +92,22 @@ def build_userscript():
     if d.exists():
         shutil.rmtree(d)
     d.mkdir(parents=True)
-    (d / 'audio-compressor.user.js').write_text(userscript_bundle(), encoding='utf-8')
-    print('built', d, LEGACY_VERSION, '(legacy)')
-    return d
+    content = userscript_bundle()
+    out_file = d / 'audio-compressor-lite.user.js'
+    out_file.write_bytes(content.encode('utf-8'))
+    sha = hashlib.sha256(out_file.read_bytes()).hexdigest()
+    (d / 'audio-compressor-lite.user.js.sha256').write_text(
+        f'{sha}  audio-compressor-lite.user.js\n', encoding='utf-8'
+    )
+
+    rel_dir = ROOT / 'dist-release'
+    rel_dir.mkdir(exist_ok=True)
+    rel_name = f'audio-compressor-lite-{US_VERSION}.user.js'
+    rel_file = rel_dir / rel_name
+    rel_file.write_bytes(out_file.read_bytes())
+    (rel_dir / (rel_name + '.sha256')).write_text(f'{sha}  {rel_name}\n', encoding='utf-8')
+    print('built', d, US_VERSION, 'sha256', sha)
+    return d, out_file, sha
 
 
 def make_zip(d):
@@ -120,10 +127,26 @@ def make_zip(d):
 
 def main():
     d = build_firefox()
-    if '--legacy' in sys.argv:
-        u = build_userscript()
-        us = (u / 'audio-compressor.user.js').read_text(encoding='utf-8')
-        assert f'@version      {LEGACY_VERSION}' in us, 'версия userscript не подставилась'
+    if '--userscript' in sys.argv:
+        _u, out_file, _sha = build_userscript()
+        us = out_file.read_text(encoding='utf-8')
+        assert f'@version      {US_VERSION}' in us, 'версия userscript не подставилась'
+        assert '__AC_VERSION__' not in us and '__AC_US_VERSION__' not in us, 'остался плейсхолдер версии'
+        for forbidden in (
+            'createMediaElementSource',
+            'MediaElementAudioSourceNode',
+            'mozCaptureStream',
+            'mozCaptureStreamUntilEnded',
+            'GM_xmlhttpRequest',
+            '@require',
+            'browser.webRequest',
+            'chrome.webRequest',
+            'AudioWorkletNode',
+            'AudioDecoder',
+        ):
+            assert forbidden not in us, f'запрещённый API в userscript: {forbidden}'
+        for required in ('@inject-into  auto', '@match        *://*/*', '@grant        GM_getValue'):
+            assert required in us, f'отсутствует заголовок {required}'
     if '--zip' in sys.argv:
         make_zip(d)
     # согласованность версий в артефактах
