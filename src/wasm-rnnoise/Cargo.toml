@@ -1,0 +1,19 @@
+[package]
+name = "ace_rnnoise_wasm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT AND BSD-3-Clause"
+description = "Deterministic WebAssembly wrapper around nnnoiseless (RNNoise v0.1.1 BSD-3-Clause weights) for Audio Compressor Everywhere"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+nnnoiseless = { version = "0.5.2", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

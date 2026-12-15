@@ -1,0 +1,10 @@
+{
+  "crate": "ace_rnnoise_wasm",
+  "target": "wasm32-unknown-unknown",
+  "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
+  "cargo": "cargo 1.99.0 (5f94df478 2026-08-27)",
+  "nnnoiseless": "0.5.2",
+  "weightsSha256": "E6DE5FBFADF7EC91D1B24D6A6CCFD0290CB4D8BF555C5EAB3CE41506F67A58B1",
+  "wasmBytes": 347164,
+  "wasmSha256": "7DFD104FEE8399D92E18BE60BF49C0F3B8277561862B0B3F2956F5A611403906"
+}
