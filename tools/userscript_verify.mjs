@@ -165,6 +165,11 @@ function startTestServers(usText) {
   return new Promise(async resolve => {
     const srvB = http.createServer((req, res) => {
       const u = new URL(req.url, 'http://127.0.0.2');
+      if (u.pathname === '/loud_quiet1.wav') {
+        res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': WAV1.length, 'Accept-Ranges': 'bytes' });
+        res.end(WAV1);
+        return;
+      }
       if (u.pathname === '/nocors.wav') {
         reqCounts.nocorsWav++;
         res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': WAV1.length, 'Accept-Ranges': 'bytes' });
@@ -173,7 +178,7 @@ function startTestServers(usText) {
       }
       if (u.pathname === '/frame.html') {
         res.writeHead(200, { 'Content-Type': 'text/html' });
-        res.end('<!doctype html><script src="/probe.js"></script><audio id="a" src="/nocors.wav" controls loop></audio>');
+        res.end('<!doctype html><script src="/probe.js"></script><audio id="a" src="/loud_quiet1.wav" controls loop></audio>');
         return;
       }
       if (u.pathname === '/probe.js') {
@@ -244,7 +249,7 @@ function startTestServers(usText) {
       }
       if (u.pathname === '/iframe_host.html') {
         res.writeHead(200, { 'Content-Type': 'text/html' });
-        res.end(`<!doctype html><iframe id="f1" src="http://127.0.0.2:${portB}/frame.html"></iframe><iframe id="f2" sandbox="allow-scripts" src="/csp_none.html"></iframe>`);
+        res.end(`<!doctype html><iframe id="f1" src="http://127.0.0.2:${portB}/frame.html"></iframe><iframe id="f2" sandbox="allow-scripts" src="/player.html"></iframe>`);
         return;
       }
       res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -587,29 +592,84 @@ async function runFirefoxSuite(suiteName, addonPath, srv, fullMatrix) {
         { nat: sConf.el.nativeMuted, gearState: uiConf.gearState, status: uiConf.status });
       await run.evaluate(c1, `delete window.__ace2`);
 
-      // 11. Iframes: 0 дублирующей UI, непрозрачный sandbox инертен
+      // 10b. EME encrypted событие -> немедленный возврат натива без попытки захвата
+      await run.navigate(c1, srv.A + '/player.html');
+      await sleep(600);
+      await run.evaluate(c1, `document.querySelector('#a').play().catch(()=>{})`);
+      await sleep(800);
+      await run.evaluate(c1, `document.querySelector('#a').dispatchEvent(new Event('encrypted'))`);
+      await sleep(300);
+      await ensurePanel(c1, true);
+      const sDrm = await run.evaluate(c1, `window.__usT.snap()`);
+      const uiDrm = await uiState(c1);
+      check(suiteName, 'eme-encrypted-fail-open-untouched',
+        sDrm.el.nativeMuted === false && sDrm.liveOutCount === 0 && /DRM/i.test(uiDrm.status || ''),
+        { nat: sDrm.el.nativeMuted, liveOut: sDrm.liveOutCount, status: uiDrm.status });
+      await run.navigate(c1, srv.A + '/player.html');
+      await sleep(700);
+
+      // 11. Iframes: 0 дублирующей UI, непрозрачный sandbox HTTP-URL инертен, исключение родителя не обходится дочерним iframe
+      await evalSh(c1, `
+        sh.querySelector('#ace-mode').value = 'global';
+        sh.querySelector('#ace-mode').dispatchEvent(new Event('change'));
+      `);
+      await sleep(150);
+      await evalSh(c1, `
+        const btns = [...sh.querySelectorAll('.banner button')];
+        const okBtn = btns.find(b => b.classList.contains('primary'));
+        if (okBtn) okBtn.click();
+      `);
+      await sleep(150);
+      await clickSh(c1, '#ace-site-toggle'); // исключаем родителя 127.0.0.1 в Global режиме
+      await sleep(250);
+
       const cIf = await run.open(srv.A + '/iframe_host.html');
-      await sleep(900);
+      await sleep(1000);
       const hostCountTop = await run.evaluate(cIf, `document.querySelectorAll('#ace-lite-host').length`);
       const ctxsAll = await run.contexts();
       const childB = ctxsAll.find(c => c.url.startsWith(srv.B));
+      const childOpq = ctxsAll.find(c => c.url === srv.A + '/player.html' && c.context !== c1);
+      if (childB) await run.evaluate(childB.context, `document.querySelector('#a').play().catch(()=>{})`);
+      if (childOpq) await run.evaluate(childOpq.context, `document.querySelector('#a').play().catch(()=>{})`);
+      await sleep(700);
       const childHostCount = childB ? await run.evaluate(childB.context, `document.querySelectorAll('#ace-lite-host').length`) : -1;
-      check(suiteName, 'iframe-no-duplicate-ui-and-sandbox-safe',
-        hostCountTop === 1 && childHostCount === 0,
-        { hostCountTop, childHostCount });
+      const childBSnap = childB ? await run.evaluate(childB.context, `window.__usT.snap()`) : null;
+      const childOpqSnap = childOpq ? await run.evaluate(childOpq.context, `window.__usT.snap()`) : null;
+      check(suiteName, 'iframe-opaque-http-url-and-parent-exclusion-blocked',
+        hostCountTop === 1 && childHostCount === 0 &&
+        childBSnap && childBSnap.ctxCount === 0 && childBSnap.el.nativeMuted === false &&
+        childOpqSnap && childOpqSnap.ctxCount === 0 && childOpqSnap.el.nativeMuted === false,
+        { hostCountTop, childHostCount, childBSnap, childOpqSnap });
       await run.conn.cmd('browsingContext.close', { context: cIf }).catch(() => {});
 
-      // 12. Отключение (Disabled everywhere) и чистый возврат после reload
+      // Возвращаем allowlist и убираем временное исключение 127.0.0.1, затем проверяем foreign play() wrapper при отключении ACE
+      await evalSh(c1, `
+        sh.querySelector('#ace-mode').value = 'allowlist';
+        sh.querySelector('#ace-mode').dispatchEvent(new Event('change'));
+      `);
+      await sleep(150);
+      await clickSh(c1, '#ace-site-toggle'); // снимаем исключение с 127.0.0.1
+      await sleep(200);
+      await run.evaluate(c1, `(() => {
+        window.__foreignPlayCalls = 0;
+        const orig = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function () { window.__foreignPlayCalls++; return orig.call(this); };
+      })()`);
+
+      // 12. Отключение (Disabled everywhere): сохраняет стороннюю обёртку play() и чистый натив после reload
       await evalSh(c1, `const m = sh.querySelector('#ace-mode'); m.value = 'disabled'; m.dispatchEvent(new Event('change'));`);
-      await sleep(300);
+      await sleep(250);
+      await run.evaluate(c1, `document.querySelector('#a').play().catch(()=>{})`);
+      await sleep(200);
+      const foreignPreserved = await run.evaluate(c1, `window.__foreignPlayCalls > 0`);
       await run.navigate(c1, srv.A + '/player.html');
       await sleep(600);
       await run.evaluate(c1, `document.querySelector('#a').play().catch(()=>{})`);
       await sleep(400);
       const sDis = await run.evaluate(c1, `window.__usT.snap()`);
-      check(suiteName, 'disabled-after-reload-stays-off-and-native-plays',
-        sDis.ctxCount === 0 && sDis.el.nativeMuted === false && sDis.el.paused === false,
-        sDis);
+      check(suiteName, 'disabled-preserves-foreign-play-hook-and-stays-off',
+        foreignPreserved === true && sDis.ctxCount === 0 && sDis.el.nativeMuted === false && sDis.el.paused === false,
+        { foreignPreserved, sDis });
     }
   } finally {
     await run.close();

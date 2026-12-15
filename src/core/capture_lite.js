@@ -61,6 +61,46 @@ function acLiteIsExcluded(origin, excludedList) {
   }
 }
 
+function acLiteResolveOrigin(href, actualOrigin) {
+  if (actualOrigin !== undefined && actualOrigin !== null) {
+    if (actualOrigin === 'null' || actualOrigin === '') return null;
+    const act = acLiteOriginOf(actualOrigin);
+    if (!act) return null;
+    const byHref = acLiteOriginOf(href);
+    return byHref && byHref !== act ? act : act;
+  }
+  return acLiteOriginOf(href);
+}
+
+function acLiteIsAncestorExcluded(frameCtx, excludedList) {
+  if (!frameCtx || frameCtx.isTop === true) return false;
+  if (frameCtx.parentExcluded === true) return true;
+  if (!Array.isArray(excludedList) || !excludedList.length) return false;
+  const candidates = [];
+  if (Array.isArray(frameCtx.ancestorOrigins)) {
+    for (const a of frameCtx.ancestorOrigins) candidates.push(a);
+  }
+  if (frameCtx.topOrigin) candidates.push(frameCtx.topOrigin);
+  if (frameCtx.referrer) candidates.push(frameCtx.referrer);
+  for (const c of candidates) {
+    const o = acLiteOriginOf(c);
+    if (o && acLiteIsExcluded(o, excludedList)) return true;
+  }
+  return false;
+}
+
+function acLiteEvaluateFramePermission(frameCtx, settings) {
+  const ctx = frameCtx || {};
+  const origin = acLiteResolveOrigin(ctx.href, ctx.actualOrigin);
+  if (!origin) return { allowed: false, reason: 'opaque_frame', origin: null };
+  const base = acLiteEvaluateOrigin(origin, settings);
+  if (!base.allowed) return base;
+  if (acLiteIsAncestorExcluded(ctx, acLiteEffectiveExclusions(settings))) {
+    return { allowed: false, reason: 'excluded', origin };
+  }
+  return base;
+}
+
 function acLiteEvaluateOrigin(urlOrOrigin, settings) {
   const origin = acLiteOriginOf(urlOrOrigin);
   if (!origin) return { allowed: false, reason: 'opaque_frame', origin: null };
@@ -161,10 +201,12 @@ function acLiteDetectExtConflict() {
 let acLiteArmed = false;
 let acLiteAbBypass = false;
 let acLiteExtConflict = false;
+let acLiteParentExcluded = false;
 let acLiteCtx = null;
 let acLiteCtxCloseTimer = 0;
 let acLiteGestureOn = false;
 let acLitePlayHooked = false;
+let acLiteInstalledPlayFn = null;
 let acLiteWatchdogTimer = 0;
 let acLiteMeterTimer = 0;
 let acLiteMeterWanted = false;
@@ -181,6 +223,7 @@ const acLiteStates = new Map(); // rawEl -> state
 const acLiteVerdict = new WeakMap(); // rawEl -> { key, why }
 const acLiteSkip = new WeakMap(); // rawEl -> key
 const acLiteObjIds = new WeakMap(); // srcObject -> id
+const acLiteDrmElements = new WeakSet(); // rawEl -> detected EME/encrypted
 const acLiteDetachedSeen = new WeakSet();
 const acLiteKnownDetached = new Set();
 
@@ -192,16 +235,70 @@ function acLiteAdoptStreams(cache) {
   } catch {}
 }
 
-function acLiteCurrentOrigin() {
-  try {
-    return acLiteOriginOf(typeof location !== 'undefined' ? location.href : '');
-  } catch {
-    return null;
+function acLiteSetParentExcluded(flag) {
+  acLiteParentExcluded = !!flag;
+}
+
+function acLiteGetFrameCtx() {
+  if (typeof location === 'undefined') {
+    return { href: '', actualOrigin: undefined, isTop: true, ancestorOrigins: [], referrer: '', topOrigin: null, parentExcluded: acLiteParentExcluded };
   }
+  let isTop = true;
+  try {
+    const topMatch = typeof window !== 'undefined' ? window.top === window : true;
+    const rawMatch = !AC_LITE_WJS || AC_LITE_WJS.top === AC_LITE_WJS;
+    isTop = topMatch && rawMatch;
+  } catch {
+    isTop = false;
+  }
+  let actualOrigin = location.origin;
+  try {
+    if (typeof window !== 'undefined' && typeof window.origin === 'string') actualOrigin = window.origin;
+  } catch {}
+  const ancestorOrigins = [];
+  try {
+    if (location.ancestorOrigins && location.ancestorOrigins.length) {
+      for (let i = 0; i < location.ancestorOrigins.length; i++) ancestorOrigins.push(location.ancestorOrigins[i]);
+    }
+  } catch {}
+  let topOrigin = null;
+  if (!isTop) {
+    try { if (window.top && window.top.location) topOrigin = window.top.location.origin; } catch {}
+    try { if (!topOrigin && window.parent && window.parent.location) ancestorOrigins.push(window.parent.location.origin); } catch {}
+  }
+  return {
+    href: location.href || '',
+    actualOrigin,
+    isTop,
+    ancestorOrigins,
+    referrer: typeof document !== 'undefined' ? document.referrer || '' : '',
+    topOrigin,
+    parentExcluded: acLiteParentExcluded,
+  };
+}
+
+function acLiteCurrentOrigin() {
+  return acLiteResolveOrigin(
+    typeof location !== 'undefined' ? location.href : '',
+    typeof location !== 'undefined' ? (typeof window !== 'undefined' && typeof window.origin === 'string' ? window.origin : location.origin) : undefined,
+  );
 }
 
 function acLitePermissionNow() {
-  return acLiteEvaluateOrigin(typeof location !== 'undefined' ? location.href : '', s);
+  return acLiteEvaluateFramePermission(acLiteGetFrameCtx(), s);
+}
+
+function acLiteIsDrmEl(el) {
+  if (!el) return false;
+  const raw = acLiteRawEl(el);
+  if (acLiteDrmElements.has(raw)) return true;
+  try {
+    if (el.mediaKeys != null || raw.mediaKeys != null) {
+      acLiteDrmElements.add(raw);
+      return true;
+    }
+  } catch {}
+  return false;
 }
 
 function acLitePlaying(el) {
@@ -493,6 +590,10 @@ function acLiteProbe(st) {
     acLiteDisarm('ext_conflict');
     return;
   }
+  if (acLiteIsDrmEl(el)) {
+    acLiteRelease(st, 'drm');
+    return;
+  }
   if (!acLitePlaying(el)) {
     acLiteRelease(st, 'stopped');
     return;
@@ -549,15 +650,24 @@ function acLiteRelease(st, why) {
     try { off(); } catch {}
   }
   st.offs = [];
-  acLiteRestoreNativeMuted(st);
-  if (st.outGain && acLiteCtx && acLiteCtx.state === 'running') {
-    try { st.outGain.gain.setTargetAtTime(0, acLiteCtx.currentTime, AC_LITE_RAMP_DOWN); } catch {}
+  // Сперва полностью обнуляем и отключаем обработанный Web Audio выход,
+  // чтобы при возврате натива не возникало одновременного перекрытия звука.
+  if (st.outGain) {
+    try {
+      if (acLiteCtx) {
+        const now = acLiteCtx.currentTime;
+        if (typeof st.outGain.gain.cancelScheduledValues === 'function') st.outGain.gain.cancelScheduledValues(now);
+        st.outGain.gain.setValueAtTime(0, now);
+      }
+      st.outGain.gain.value = 0;
+    } catch {}
   }
-  if (st.dsp || st.srcNode) setTimeout(() => acLiteDispose(st), 50);
+  acLiteDispose(st);
+  acLiteRestoreNativeMuted(st);
   acLiteMaybeCloseCtx();
-  if (why === 'srcchange' || why === 'track' || why === 'ext_conflict' || why === 'ab' || why === 'disabled') {
+  if (why === 'srcchange' || why === 'track' || why === 'ext_conflict' || why === 'ab' || why === 'disabled' || why === 'teardown' || why === 'unload') {
     acLiteVerdict.delete(rawEl);
-  } else if (why === 'nosignal' || why === 'nocors' || why === 'conflict' || why === 'unsupported') {
+  } else if (why === 'nosignal' || why === 'nocors' || why === 'conflict' || why === 'unsupported' || why === 'drm') {
     acLiteVerdict.set(rawEl, { key: acLiteSrcKey(rawEl), why });
   }
   acLiteSyncWatchdog();
@@ -601,7 +711,9 @@ function acLiteWire(st, track) {
     st.offs.push(() => track.removeEventListener(ev, trackGone));
   }
   acLiteProbe(st);
-  if (!st.dead) st.timer = setInterval(() => acLiteProbe(st), AC_LITE_PROBE_MS);
+  if (!st.dead && st.phase === 'probe') {
+    st.timer = setInterval(() => acLiteProbe(st), AC_LITE_PROBE_MS);
+  }
   acLiteSyncWatchdog();
 }
 
@@ -623,11 +735,16 @@ function acLiteListen(st) {
   });
   const stop = () => acLiteRelease(st, 'stopped');
   const changed = () => acLiteRelease(st, 'srcchange');
+  const onEnc = () => {
+    acLiteDrmElements.add(rawEl);
+    acLiteRelease(st, 'drm');
+  };
   on(el, 'pause', stop);
   on(el, 'ended', stop);
   on(el, 'emptied', changed);
   on(el, 'loadstart', changed);
   on(el, 'error', changed);
+  on(el, 'encrypted', onEnc);
   on(st.stream, 'addtrack', ev => {
     if (st.dead || !ev || !ev.track || ev.track.kind !== 'audio') return;
     if (!st.track) {
@@ -664,6 +781,11 @@ function acLiteMaybeAttach(el) {
   if (v && v.key === key) return;
   if (acLiteNativeMutedGet(el) || !el.volume) return;
 
+  if (acLiteIsDrmEl(el)) {
+    acLiteVerdict.set(rawEl, { key, why: 'drm' });
+    acLitePushStatus();
+    return;
+  }
   if (!acLiteSupportsCapture()) {
     acLiteVerdict.set(rawEl, { key, why: 'unsupported' });
     acLitePushStatus();
@@ -769,6 +891,10 @@ function acLiteWatchdogTick() {
     if (st.dead || st.phase !== 'active') continue;
     const el = st.el;
     const rawEl = st.rawEl;
+    if (acLiteIsDrmEl(el)) {
+      acLiteRelease(st, 'drm');
+      continue;
+    }
     if (!acLitePlaying(el) || (st.wasConnected && !el.isConnected)) {
       acLiteRelease(st, !el.isConnected ? 'removed' : 'stopped');
       continue;
@@ -835,6 +961,20 @@ function acLiteOnVolumeEvt(e) {
   if (acLiteIsMediaEl(el)) acLiteMaybeAttach(el);
 }
 
+function acLiteOnEncrypted(e) {
+  const el = acLiteElFromEvent(e);
+  if (!acLiteIsMediaEl(el)) return;
+  const raw = acLiteRawEl(el);
+  acLiteDrmElements.add(raw);
+  const st = acLiteStates.get(raw);
+  if (st) {
+    acLiteRelease(st, 'drm');
+  } else {
+    acLiteVerdict.set(raw, { key: acLiteSrcKey(el), why: 'drm' });
+    acLitePushStatus();
+  }
+}
+
 function acLiteRegisterMediaEl(el) {
   if (!acLiteIsMediaEl(el)) return;
   const raw = acLiteRawEl(el);
@@ -863,7 +1003,9 @@ function acLiteHookPlay() {
   const origPlay = AC_LITE_ORIG_PLAY_DESC.value;
   // Без ...args/apply: cross-compartment массив аргументов в Firefox Xray ломает el.play() на strict CSP ("Permission denied to access property 'length'")
   const wrap = function () {
-    try { acLiteRegisterMediaEl(this); } catch {}
+    if (acLiteArmed) {
+      try { acLiteRegisterMediaEl(this); } catch {}
+    }
     return origPlay.call(this);
   };
   try {
@@ -874,10 +1016,12 @@ function acLiteHookPlay() {
       desc.writable = true;
       desc.enumerable = false;
       AC_LITE_WJS.Object.defineProperty(AC_LITE_MEDIA_PROTO, 'play', desc);
+      acLiteInstalledPlayFn = (Object.getOwnPropertyDescriptor(AC_LITE_MEDIA_PROTO, 'play') || {}).value || desc.value;
     } else {
       Object.defineProperty(AC_LITE_MEDIA_PROTO, 'play', {
         value: wrap, configurable: true, writable: true, enumerable: false,
       });
+      acLiteInstalledPlayFn = wrap;
     }
     acLitePlayHooked = true;
   } catch {}
@@ -886,6 +1030,14 @@ function acLiteHookPlay() {
 function acLiteUnhookPlay() {
   if (!acLitePlayHooked || !AC_LITE_MEDIA_PROTO || !AC_LITE_ORIG_PLAY_DESC) return;
   try {
+    const curDesc = Object.getOwnPropertyDescriptor(AC_LITE_MEDIA_PROTO, 'play');
+    if (acLiteInstalledPlayFn && (!curDesc || curDesc.value !== acLiteInstalledPlayFn)) {
+      // Поверх хука ACE уже установлена сторонняя обёртка — не сносим цепочку сайта;
+      // при !acLiteArmed обёртка ACE сама работает как прозрачный вызов origPlay.
+      acLitePlayHooked = false;
+      acLiteInstalledPlayFn = null;
+      return;
+    }
     if (AC_LITE_WJS) {
       const desc = new AC_LITE_WJS.Object();
       desc.value = AC_LITE_ORIG_PLAY_DESC.value;
@@ -898,11 +1050,13 @@ function acLiteUnhookPlay() {
     }
   } catch {}
   acLitePlayHooked = false;
+  acLiteInstalledPlayFn = null;
 }
 
 function acLiteScanPlaying() {
   if (!acLiteArmed || acLiteAbBypass || acLiteExtConflict) return;
   for (const el of acLiteAllMedia()) {
+    if (acLiteIsDrmEl(el)) continue;
     if (acLitePlaying(el)) acLiteMaybeAttach(el);
   }
 }
@@ -917,6 +1071,7 @@ function acLiteArm() {
   acLiteArmed = true;
   document.addEventListener('playing', acLiteOnPlaying, true);
   document.addEventListener('volumechange', acLiteOnVolumeEvt, true);
+  document.addEventListener('encrypted', acLiteOnEncrypted, true);
   acLiteHookPlay();
   acLiteScanPlaying();
   acLitePushStatus();
@@ -927,6 +1082,7 @@ function acLiteDisarm(why) {
   if (acLiteArmed && typeof document !== 'undefined') {
     document.removeEventListener('playing', acLiteOnPlaying, true);
     document.removeEventListener('volumechange', acLiteOnVolumeEvt, true);
+    document.removeEventListener('encrypted', acLiteOnEncrypted, true);
   }
   acLiteArmed = false;
   acLiteUnhookPlay();
@@ -1020,6 +1176,7 @@ function acLiteGetStatus() {
   let active = 0;
   let probing = 0;
   let nocors = 0;
+  let drm = 0;
   let nosignal = 0;
   let conflict = 0;
   let unsupported = 0;
@@ -1034,9 +1191,11 @@ function acLiteGetStatus() {
   for (const el of all) {
     const raw = acLiteRawEl(el);
     if (!acLitePlaying(el) || acLiteStates.has(raw)) continue;
+    if (acLiteIsDrmEl(el)) { drm++; continue; }
     const v = acLiteVerdict.get(raw);
     if (!v || v.key !== acLiteSrcKey(el)) continue;
-    if (v.why === 'nocors') nocors++;
+    if (v.why === 'drm') drm++;
+    else if (v.why === 'nocors') nocors++;
     else if (v.why === 'nosignal') nosignal++;
     else if (v.why === 'conflict') conflict++;
     else if (v.why === 'unsupported') unsupported++;
@@ -1052,6 +1211,7 @@ function acLiteGetStatus() {
   else if (acLiteAbBypass) reason = 'ab';
   else if (!acLiteSupportsCapture()) reason = 'unsupported';
   else if (active > 0) reason = 'active';
+  else if (drm > 0) reason = 'drm';
   else if (acLiteGestureOn || (acLiteCtx && acLiteCtx.state === 'suspended')) reason = 'gesture';
   else if (probing > 0 && nosignal === 0) reason = 'probing';
   else if (nocors > 0) reason = 'nocors';
@@ -1084,6 +1244,7 @@ function acLiteGetStatus() {
     active,
     probing,
     media: all.length,
+    drm,
     nocors,
     nosignal,
     conflict,
@@ -1103,8 +1264,11 @@ function acLitePushStatus() {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     acLiteOriginOf,
+    acLiteResolveOrigin,
     acLiteEffectiveExclusions,
     acLiteIsExcluded,
+    acLiteIsAncestorExcluded,
     acLiteEvaluateOrigin,
+    acLiteEvaluateFramePermission,
   };
 }

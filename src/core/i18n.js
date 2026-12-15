@@ -332,6 +332,13 @@ const AC_I18N = {
     usPosReset: 'Reset button position',
     usGearTip: 'Audio Compressor Lite (drag to move, click to toggle)',
     usClickGesture: 'Click or press a key to unlock Web Audio (original playing).',
+    usGmUnavailable: 'GM storage API unavailable — audio capture disabled (fail-closed).',
+    usReadFailed: 'Failed to read GM storage — audio capture paused for safety.',
+    usSaveFailed: 'Failed to write settings to GM storage.',
+    usDrmDetected: 'DRM/EME protected media — left untouched (original plays).',
+    usImportLegacyLsBtn: 'Import DSP/position from legacy page storage (1.2.x)',
+    usImportLegacyLsNone: 'No valid 1.2.x settings found in page localStorage.',
+    usImportLegacyLsDone: 'Imported DSP parameters and button position (site permissions ignored).',
   },
   ru: {
     appTitle: 'Audio Compressor',
@@ -661,6 +668,13 @@ const AC_I18N = {
     usPosReset: 'Сбросить позицию кнопки',
     usGearTip: 'Audio Compressor Lite (перетащите или нажмите)',
     usClickGesture: 'Кликните на страницу или нажмите клавишу для запуска Web Audio (оригинал играет).',
+    usGmUnavailable: 'Недоступно хранилище GM — захват звука отключён (fail-closed).',
+    usReadFailed: 'Ошибка чтения хранилища GM — захват приостановлен для безопасности.',
+    usSaveFailed: 'Не удалось сохранить настройки в хранилище GM.',
+    usDrmDetected: 'Медиа защищено DRM/EME — оставлено в оригинале.',
+    usImportLegacyLsBtn: 'Импортировать DSP/позицию из старых данных страницы (1.2.x)',
+    usImportLegacyLsNone: 'Подходящие настройки 1.2.x в localStorage страницы не найдены.',
+    usImportLegacyLsDone: 'Импортированы параметры DSP и позиция кнопки (разрешения сайтов проигнорированы).',
   },
 };
 

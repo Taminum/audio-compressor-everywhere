@@ -3,26 +3,35 @@
  * capture_lite) и userscript/storage.js.
  *
  * Особенности:
- *   - Изолированное хранилище ('ace_userscript_v1') через GM_* с fallback на localStorage;
+ *   - Изолированное хранилище ('ace_userscript_v1') строго через GM_* (без доверия page localStorage);
  *   - Синхронизация вкладок/фреймов через GM_addValueChangeListener;
  *   - Shadow DOM со стилизацией через adoptedStyleSheets (обходит строгий CSP style-src 'none')
  *     и fallback на <style>;
  *   - Компактная перетаскиваемая кнопка (сохраняет позицию, прижимается к краю viewport)
  *     и сворачиваемая панель без перекрытия нижних контролов плееров;
- *   - UI строится только в верхнем окне (isTop); фреймы работают тихо и отвечают по ping.
+ *   - UI строится только в верхнем окне (isTop); фреймы работают тихо и согласуются через ping/hello.
  */
 
 const AC_US_VERSION = '__AC_US_VERSION__';
 const AC_STORAGE = acUsCreateStorage();
+const AC_GM_UNAVAILABLE = !AC_STORAGE.hasGm;
 const acLoadRes = AC_STORAGE.load();
 s = acLoadRes.settings;
 acSetLang(s.lang);
 
 let acMigratedNotice = acLoadRes.migratedFromLegacy && !s.migratedNoticeDismissed;
 const acLegacyCorrupt = !!acLoadRes.legacyCorrupt;
+let acGmReadFailed = !!acLoadRes.gmReadFailed;
+let acSaveFailed = false;
 
 function acPersist() {
-  AC_STORAGE.save(s);
+  if (!AC_STORAGE.hasGm) {
+    acSaveFailed = true;
+    return false;
+  }
+  const ok = AC_STORAGE.save(s);
+  acSaveFailed = !ok;
+  return ok;
 }
 
 /* --- регистр экземпляра в окне (перезапуск/обновление userscript в том же окне) --- */
@@ -59,11 +68,24 @@ try {
 } catch {}
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('pagehide', () => acLiteDisarm('unload'));
+  window.addEventListener('pagehide', () => {
+    acLiteSetMeter(false);
+    acLiteDisarm('unload');
+  });
+  window.addEventListener('pageshow', ev => {
+    if (!ev || !ev.persisted) return;
+    const reloaded = AC_STORAGE.load();
+    s = reloaded.settings;
+    acGmReadFailed = !!reloaded.gmReadFailed;
+    acSetLang(s.lang);
+    acLiteApplySettings();
+    if (typeof acRenderPanelFn === 'function') acRenderPanelFn();
+  });
 }
 
 /* --- синхронизация настроек между фреймами/вкладками --- */
 function acReloadFromExternal(rawNew) {
+  if (!AC_STORAGE.hasGm || acGmReadFailed) return;
   const parsed = acUsParseJsonRaw(rawNew);
   if (parsed.empty || !parsed.ok || parsed.data.usSchema !== 1) return;
   s = acUsSanitizeState(parsed.data, true);
@@ -73,16 +95,17 @@ function acReloadFromExternal(rawNew) {
 }
 
 let acUsOnExternalUpdate = null;
-if (typeof GM_addValueChangeListener === 'function') {
+if (AC_STORAGE.hasGm && typeof GM_addValueChangeListener === 'function') {
   try {
     GM_addValueChangeListener(AC_US_STORAGE_KEY, (_name, _oldVal, newVal, remote) => {
       if (remote || typeof newVal === 'string') acReloadFromExternal(newVal);
     });
   } catch {}
-} else if (!AC_STORAGE.hasGm && typeof window !== 'undefined') {
-  window.addEventListener('storage', ev => {
-    if (ev.key === AC_US_LS_KEY && typeof ev.newValue === 'string') acReloadFromExternal(ev.newValue);
-  });
+}
+
+function acIsTopExcludedNow() {
+  const origin = acLiteCurrentOrigin();
+  return !!(origin && acLiteIsExcluded(origin, acLiteEffectiveExclusions(s)));
 }
 
 /* --- начальное состояние движка --- */
@@ -98,11 +121,18 @@ const AC_IS_TOP = (() => {
   }
 })();
 
+let acRenderPanelFn = () => {};
+
 /* --- обмен статусом дочерних фреймов внутри одной вкладки (без сохранения в GM) --- */
 if (!AC_IS_TOP && typeof window !== 'undefined') {
   window.addEventListener('message', ev => {
     const d = ev.data;
-    if (!d || d.__aceUsPing !== true || !ev.source) return;
+    if (!d || d.__aceUsPing !== true) return;
+    if (typeof d.topExcluded === 'boolean') {
+      acLiteSetParentExcluded(d.topExcluded);
+      acLiteApplySettings();
+    }
+    if (!ev.source) return;
     const st = acLiteGetStatus();
     try {
       ev.source.postMessage(
@@ -118,16 +148,29 @@ if (!AC_IS_TOP && typeof window !== 'undefined') {
       );
     } catch {}
   });
+  try {
+    if (window.top) window.top.postMessage({ __aceUsChildHello: true }, '*');
+  } catch {}
+}
+
+if (AC_IS_TOP && typeof window !== 'undefined') {
+  window.addEventListener('message', ev => {
+    const d = ev.data;
+    if (!d || d.__aceUsChildHello !== true || !ev.source) return;
+    try {
+      ev.source.postMessage({ __aceUsPing: true, topExcluded: acIsTopExcludedNow() }, '*');
+    } catch {}
+  });
 }
 
 if (AC_IS_TOP && typeof document !== 'undefined') {
   let acTogglePanelFn = () => {};
-  let acRenderPanelFn = () => {};
 
   if (typeof GM_registerMenuCommand === 'function') {
     try {
       GM_registerMenuCommand(acT('menuPanel'), () => acTogglePanelFn());
       GM_registerMenuCommand(acT('menuToggle'), () => {
+        if (AC_GM_UNAVAILABLE || acGmReadFailed) { acRenderPanelFn(); return; }
         if (s.mode === 'disabled') {
           s.mode = s.lastMode === 'global' ? 'global' : 'allowlist';
           s.enabled = true;
@@ -380,10 +423,11 @@ if (AC_IS_TOP && typeof document !== 'undefined') {
   function pingChildFrames() {
     uiChildFrames = [];
     const seen = new Set();
+    const topExcl = acIsTopExcludedNow();
     const iframes = document.querySelectorAll('iframe');
     for (const f of iframes) {
       try {
-        f.contentWindow?.postMessage({ __aceUsPing: true }, '*');
+        f.contentWindow?.postMessage({ __aceUsPing: true, topExcluded: topExcl }, '*');
       } catch {}
     }
     const onMsg = ev => {
@@ -409,6 +453,7 @@ if (AC_IS_TOP && typeof document !== 'undefined') {
     else if (st.abBypass) { cls = 'warn'; txt = acT('abStatus'); }
     else if (st.reason === 'unsupported') { cls = 'warn'; txt = acT('usNoCapture'); }
     else if (st.reason === 'active') { cls = 'ok'; txt = acT('working', { n: st.active, f: acT('playerForms') }); }
+    else if (st.reason === 'drm') { cls = 'warn'; txt = acT('usDrmDetected'); }
     else if (st.reason === 'gesture') { cls = 'warn'; txt = acT('usClickGesture'); }
     else if (st.reason === 'probing') { cls = 'warn'; txt = acT('probing'); }
     else if (st.reason === 'nocors') { cls = 'warn'; txt = acT('usNoCors'); }
@@ -458,7 +503,15 @@ if (AC_IS_TOP && typeof document !== 'undefined') {
     head.append(title, headBtns);
     panel.append(head);
 
-    // 2. Уведомления (конфликт / миграция / битый legacy)
+    // 2. Уведомления (ошибка GM / конфликт / миграция / битый legacy / сбой записи)
+    const gmBlocked = AC_GM_UNAVAILABLE || acGmReadFailed;
+    if (AC_GM_UNAVAILABLE) {
+      panel.append(mkEl('div', 'banner err', acT('usGmUnavailable')));
+    } else if (acGmReadFailed) {
+      panel.append(mkEl('div', 'banner err', acT('usReadFailed')));
+    } else if (acSaveFailed) {
+      panel.append(mkEl('div', 'banner err', acT('usSaveFailed')));
+    }
     if (st.extConflict) {
       const b = mkEl('div', 'banner err', acT('usConflictExt'));
       panel.append(b);
@@ -485,6 +538,7 @@ if (AC_IS_TOP && typeof document !== 'undefined') {
     modeRow.append(mkEl('span', 'muted', acT('modeLabel')));
     const modeSel = document.createElement('select');
     modeSel.id = 'ace-mode';
+    modeSel.disabled = gmBlocked;
     for (const [val, lblKey] of [['allowlist', 'modeAllowlist'], ['global', 'modeGlobal'], ['disabled', 'modeDisabled']]) {
       const opt = document.createElement('option');
       opt.value = val;
@@ -544,6 +598,7 @@ if (AC_IS_TOP && typeof document !== 'undefined') {
       const hostLbl = mkEl('span', 'muted', AceSites.hostOf(st.origin));
       const siteBtn = mkEl('button', 'small');
       siteBtn.id = 'ace-site-toggle';
+      siteBtn.disabled = gmBlocked;
       const curHost = new URL(st.origin).hostname.toLowerCase();
       const isExcl = acLiteIsExcluded(st.origin, acLiteEffectiveExclusions(s));
       if (isExcl) {
@@ -966,6 +1021,28 @@ if (AC_IS_TOP && typeof document !== 'undefined') {
     ioSec.append(mkEl('div', 'muted', acT('ieTitle')));
     const ioBtns = mkEl('div', 'row wrap');
     const expBtn = mkEl('button', 'small', acT('ieExport'));
+    const lsImpBtn = mkEl('button', 'small', acT('usImportLegacyLsBtn'));
+    lsImpBtn.disabled = gmBlocked;
+    lsImpBtn.addEventListener('click', () => {
+      const res = acUsReadLegacyPageDsp(typeof localStorage !== 'undefined' ? localStorage : null);
+      if (!res.found || res.corrupt || !res.dsp) {
+        uiBackupMsg = { ok: false, txt: acT('usImportLegacyLsNone') };
+      } else {
+        s = acUsSanitizeState(
+          {
+            ...s,
+            ...res.dsp,
+            userPresets: { ...res.dsp.userPresets, ...s.userPresets },
+            profiles: { ...res.dsp.profiles, ...s.profiles },
+          },
+          true,
+        );
+        acPersist();
+        acLiteApplySettings();
+        uiBackupMsg = { ok: true, txt: acT('usImportLegacyLsDone') };
+      }
+      renderPanel();
+    });
     const ioTxt = document.createElement('textarea');
     ioTxt.className = 'io';
     ioTxt.placeholder = 'JSON backup…';
@@ -989,7 +1066,7 @@ if (AC_IS_TOP && typeof document !== 'undefined') {
       }
       renderPanel();
     });
-    ioBtns.append(expBtn, parseBtn);
+    ioBtns.append(expBtn, parseBtn, lsImpBtn);
     ioSec.append(ioBtns, ioTxt);
     if (uiBackupMsg) ioSec.append(mkEl('div', uiBackupMsg.ok ? 'okTxt' : 'errTxt', uiBackupMsg.txt));
     if (uiBackupPending) {
@@ -1134,6 +1211,7 @@ if (AC_IS_TOP && typeof document !== 'undefined') {
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;
     if (e.code === 'KeyC') {
       e.preventDefault();
+      if (AC_GM_UNAVAILABLE || acGmReadFailed) { renderPanel(); return; }
       if (s.mode === 'disabled') { s.mode = s.lastMode === 'global' ? 'global' : 'allowlist'; s.enabled = true; }
       else { s.lastMode = s.mode === 'global' ? 'global' : 'allowlist'; s.mode = 'disabled'; s.enabled = false; }
       acPersist(); acLiteApplySettings(); renderPanel();

@@ -2,17 +2,16 @@
  * Фрагмент без своей IIFE; зависит от AceSites, AC_DEFAULTS, acNormalizeSettings,
  * acNormalizeUserPresets, AC_RANGES, AC_PRESETS, AC_LIMITER_DEFAULT.
  *
- * Разделение схем:
- *   - userscript хранит своё состояние ТОЛЬКО в ключе 'ace_userscript_v1'
- *     (fallback localStorage: '__aceUserscriptV1');
- *   - прежний ключ 1.2.x 'settings' (fallback '__acSettings') читается
- *     только в режиме read-only при первом запуске и НИКОГДА не перезаписывается;
- *   - extension-специфичные поля (isoAudio, autoCors*, corsBridgeRules)
- *     не сохраняются в схеме userscript.
+ * Разделение схем и граница доверия:
+ *   - userscript хранит состояние ТОЛЬКО в защищённом GM storage ('ace_userscript_v1');
+ *   - page localStorage не используется для чтения/записи разрешений или global;
+ *   - при недоступности или ошибке чтения GM storage — fail closed (захват выключен);
+ *   - прежний ключ 1.2.x 'settings' читается только из GM (read-only); старый ключ
+ *     page localStorage ('__acSettings') может быть прочитан ТОЛЬКО при явном клике
+ *     импорта и переносит лишь параметры DSP и позицию кнопки без прав сайтов.
  */
 
 const AC_US_STORAGE_KEY = 'ace_userscript_v1';
-const AC_US_LS_KEY = '__aceUserscriptV1';
 const AC_US_LEGACY_KEY = 'settings';
 const AC_US_LEGACY_LS_KEY = '__acSettings';
 
@@ -120,29 +119,105 @@ function acUsParseJsonRaw(val) {
   }
 }
 
+function acUsSafeFailClosedState() {
+  return acUsSanitizeState({ mode: 'disabled', enabled: false, lastMode: 'allowlist', allowedSites: [] }, true);
+}
+
+// Явный импорт ТОЛЬКО DSP/UI-позиции из page localStorage (1.2.x) без доверия правам сайтов/global
+function acUsReadLegacyPageDsp(ls) {
+  if (!ls || typeof ls.getItem !== 'function') return { found: false, corrupt: false, dsp: null };
+  let rawStr = null;
+  try { rawStr = ls.getItem(AC_US_LEGACY_LS_KEY); } catch { return { found: false, corrupt: false, dsp: null }; }
+  const parsed = acUsParseJsonRaw(rawStr);
+  if (parsed.empty) return { found: false, corrupt: false, dsp: null };
+  if (!parsed.ok || !acUsIsLegacyObject(parsed.data)) return { found: true, corrupt: true, dsp: null };
+  const d = parsed.data;
+  const safeSan = acUsSanitizeState(
+    {
+      preset: d.preset,
+      threshold: d.threshold,
+      knee: d.knee,
+      ratio: d.ratio,
+      attack: d.attack,
+      release: d.release,
+      makeupGain: d.makeupGain,
+      limiter: d.limiter,
+      userPresets: d.userPresets,
+      profiles: d.profiles,
+      lang: d.lang,
+      theme: d.theme,
+      uiPos: d.uiPos,
+    },
+    true,
+  );
+  return {
+    found: true,
+    corrupt: false,
+    dsp: {
+      preset: safeSan.preset,
+      threshold: safeSan.threshold,
+      knee: safeSan.knee,
+      ratio: safeSan.ratio,
+      attack: safeSan.attack,
+      release: safeSan.release,
+      makeupGain: safeSan.makeupGain,
+      limiter: safeSan.limiter,
+      userPresets: safeSan.userPresets,
+      profiles: safeSan.profiles,
+      lang: safeSan.lang,
+      theme: safeSan.theme,
+      uiPos: safeSan.uiPos,
+    },
+  };
+}
+
 function acUsCreateStorage(opts) {
   const o = opts || {};
   const gmGet = typeof o.gmGet === 'function' ? o.gmGet : (k, fb) => (typeof GM_getValue === 'function' ? GM_getValue(k, fb) : fb);
   const gmSet = typeof o.gmSet === 'function' ? o.gmSet : (k, v) => { if (typeof GM_setValue === 'function') GM_setValue(k, v); };
   const hasGm = typeof o.hasGm === 'boolean' ? o.hasGm : typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
-  const ls = 'localStorage' in o ? o.localStorage : typeof localStorage !== 'undefined' ? localStorage : null;
 
-  const readKey = (gmKey, lsKey) => {
+  const readGmKey = key => {
     try {
-      if (hasGm) return gmGet(gmKey, null);
-      if (ls) return ls.getItem(lsKey);
-    } catch {}
-    return null;
+      return { ok: true, value: gmGet(key, null) };
+    } catch {
+      return { ok: false, value: null };
+    }
   };
 
   const load = () => {
-    const primary = acUsParseJsonRaw(readKey(AC_US_STORAGE_KEY, AC_US_LS_KEY));
+    if (!hasGm) {
+      return {
+        settings: acUsSafeFailClosedState(),
+        migratedFromLegacy: false,
+        legacyCorrupt: false,
+        primaryCorrupt: false,
+        gmUnavailable: true,
+        gmReadFailed: false,
+      };
+    }
+
+    const gmPrim = readGmKey(AC_US_STORAGE_KEY);
+    if (!gmPrim.ok) {
+      return {
+        settings: acUsSafeFailClosedState(),
+        migratedFromLegacy: false,
+        legacyCorrupt: false,
+        primaryCorrupt: false,
+        gmUnavailable: false,
+        gmReadFailed: true,
+      };
+    }
+
+    const primary = acUsParseJsonRaw(gmPrim.value);
     if (!primary.empty && primary.ok && primary.data.usSchema === 1) {
       return {
         settings: acUsSanitizeState(primary.data, true),
         migratedFromLegacy: false,
         legacyCorrupt: false,
         primaryCorrupt: false,
+        gmUnavailable: false,
+        gmReadFailed: false,
       };
     }
 
@@ -150,9 +225,16 @@ function acUsCreateStorage(opts) {
       migratedFromLegacy: false,
       legacyCorrupt: false,
       primaryCorrupt: !primary.empty && !primary.ok,
+      gmUnavailable: false,
+      gmReadFailed: false,
     };
 
-    const legacyRaw = acUsParseJsonRaw(readKey(AC_US_LEGACY_KEY, AC_US_LEGACY_LS_KEY));
+    const gmLeg = readGmKey(AC_US_LEGACY_KEY);
+    if (!gmLeg.ok) {
+      return { settings: acUsSafeFailClosedState(), ...meta, gmReadFailed: true };
+    }
+
+    const legacyRaw = acUsParseJsonRaw(gmLeg.value);
     if (!legacyRaw.empty) {
       if (!legacyRaw.ok || !acUsIsLegacyObject(legacyRaw.data)) {
         meta.legacyCorrupt = true;
@@ -180,11 +262,11 @@ function acUsCreateStorage(opts) {
   };
 
   const save = state => {
+    if (!hasGm) return false;
     const clean = acUsSanitizeState(state, true);
     const raw = JSON.stringify(clean);
     try {
-      if (hasGm) gmSet(AC_US_STORAGE_KEY, raw);
-      else if (ls) ls.setItem(AC_US_LS_KEY, raw);
+      gmSet(AC_US_STORAGE_KEY, raw);
       return true;
     } catch {
       return false;
@@ -288,6 +370,7 @@ if (typeof module !== 'undefined' && module.exports) {
     AC_US_STORAGE_KEY,
     AC_US_LEGACY_KEY,
     acUsSanitizeState,
+    acUsReadLegacyPageDsp,
     acUsCreateStorage,
     acUsExportBackup,
     acUsParseBackup,
