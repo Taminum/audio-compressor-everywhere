@@ -1081,9 +1081,9 @@ function acDispose(st) {
     } catch {}
   }
   if (st.dsp) {
-    for (const n of [st.dsp.comp, st.dsp.gain, st.dsp.shaper]) {
+    for (const n of [st.dsp.comp, st.dsp.gain, st.dsp.shaper, st.dsp.dryGain, st.dsp.wetGain, st.dsp.output]) {
       try {
-        n.disconnect();
+        if (n) n.disconnect();
       } catch {}
     }
   }
