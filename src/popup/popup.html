@@ -69,8 +69,20 @@
   </div>
 
   <div class="section">
-    <label class="lbl" for="preset" data-i18n="presetLbl"></label>
-    <select id="preset"></select>
+    <div class="preset-head">
+      <label class="lbl" for="preset" data-i18n="presetLbl"></label>
+      <div class="preset-actions">
+        <button type="button" class="mini" id="presetSaveToggleBtn" data-i18n="presetSaveCopyBtn" data-i18n-title="presetSaveCopyTip"></button>
+        <button type="button" class="mini" id="presetResetBtn" data-i18n="presetResetBtn" data-i18n-title="presetResetTip"></button>
+      </div>
+    </div>
+    <select id="preset" aria-describedby="presetDesc"></select>
+    <div class="preset-desc" id="presetDesc" aria-live="polite"></div>
+    <form class="preset-save-row" id="presetSaveForm" hidden>
+      <input id="presetSaveInput" type="text" maxlength="40" autocomplete="off" data-i18n-placeholder="upPlaceholder">
+      <button type="submit" class="mini" id="presetSaveOkBtn" data-i18n="upSave"></button>
+      <button type="button" class="mini" id="presetSaveCancelBtn" data-i18n="presetCancelBtn"></button>
+    </form>
   </div>
 
   <div class="sliders" id="sliders">
@@ -157,6 +169,7 @@
   <div class="hint" data-i18n="hint"></div>
 
   <script src="../sites.js"></script>
+  <script src="../core_presets.js"></script>
   <script src="i18n.js"></script>
   <script src="popup.js"></script>
 </body>

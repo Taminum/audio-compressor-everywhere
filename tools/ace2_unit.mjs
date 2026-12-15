@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const AceSites = require(path.join(ROOT, 'src', 'sites.js'));
+const AcePresets = require(path.join(ROOT, 'src', 'core', 'presets.js'));
 const AceMp4AudioDemux = require(path.join(ROOT, 'src', 'core', 'mp4_audio_demux.js'));
 
 let failed = 0;
@@ -130,7 +131,7 @@ if (fs.existsSync(path.join(dist, 'manifest.json'))) {
   // устаревший mozCaptureStream*() отключает элементу собственный звук — только стандартный API
   check('engine uses standard captureStream() only', eng.includes("? 'captureStream' : null") && !/'mozCaptureStream'/.test(eng) && !/mozCaptureStreamUntilEnded/.test(eng));
   check('manifest: no host permissions, optional *://*/* + webRequestBlocking, no static content scripts', eq(mf.permissions, ['storage', 'scripting', 'webNavigation']) && eq(mf.optional_permissions, ['*://*/*', 'webRequest', 'webRequestBlocking']) && !('content_scripts' in mf));
-  check('manifest: background loads sites.js, core_settings, core_dsp, mp4_audio_demux, iso_audio_bg, background.js', eq(mf.background.scripts, ['sites.js', 'core_settings.js', 'core_dsp.js', 'mp4_audio_demux.js', 'iso_audio_bg.js', 'background.js']));
+  check('manifest: background loads sites.js, core_presets, core_settings, core_dsp, mp4_audio_demux, iso_audio_bg, background.js', eq(mf.background.scripts, ['sites.js', 'core_presets.js', 'core_settings.js', 'core_dsp.js', 'mp4_audio_demux.js', 'iso_audio_bg.js', 'background.js']));
   check('extension id preserved', mf.browser_specific_settings.gecko.id === 'audio-compressor-everywhere@taminum.addons');
   // стандартный captureStream() включён по умолчанию с Firefox 149 (баг 2017708)
   check('manifest: min Firefox 149+ (standard captureStream)', Number(String(mf.browser_specific_settings.gecko.strict_min_version).split('.')[0]) >= 149);
@@ -146,6 +147,12 @@ if (fs.existsSync(path.join(dist, 'manifest.json'))) {
   check('Bridge error keys localized in EN and RU', errKeys.every(k => i18nMod.acHasKey(k) && typeof i18nMod.AC_I18N.en[k] === 'string' && !/[а-яё]/i.test(i18nMod.AC_I18N.en[k]) && typeof i18nMod.AC_I18N.ru[k] === 'string'));
   const isoKeys = ['workingIso', 'isoAudioLabel', 'isoAudioHint', 'isoEnableBtn', 'isoEnableTip', 'isoCachedHint'];
   check('Isolated audio i18n keys localized in EN and RU', isoKeys.every(k => i18nMod.acHasKey(k) && typeof i18nMod.AC_I18N.en[k] === 'string' && !/[а-яё]/i.test(i18nMod.AC_I18N.en[k]) && typeof i18nMod.AC_I18N.ru[k] === 'string'));
+  const presetKeys = [
+    'presetStandard', 'presetSoft', 'presetFirm', 'presetDialogue', 'presetCinema', 'presetVoice', 'presetNight',
+    'presetDescStandard', 'presetDescSoft', 'presetDescFirm', 'presetDescDialogue', 'presetDescCinema', 'presetDescVoice', 'presetDescNight',
+    'presetDescCustom', 'presetDescUser', 'presetApplyNote', 'presetSaveCopyBtn', 'presetResetBtn', 'presetRestoreBuiltinsBtn',
+  ];
+  check('2.5 preset i18n keys localized in EN and RU', presetKeys.every(k => i18nMod.acHasKey(k) && typeof i18nMod.AC_I18N.en[k] === 'string' && !/[а-яё]/i.test(i18nMod.AC_I18N.en[k]) && typeof i18nMod.AC_I18N.ru[k] === 'string'));
   check('EN unexcludeBtn unified and detail keys present', i18nMod.AC_I18N.en.unexcludeBtn === 'Remove exclusion' && typeof i18nMod.AC_I18N.en.detailAutoFailed === 'string' && typeof i18nMod.AC_I18N.en.detailRedirectCorsUnconfirmed === 'string' && /Redirect detected — CORS unconfirmed/.test(i18nMod.AC_I18N.en.detailRedirectCorsUnconfirmed) && typeof i18nMod.AC_I18N.en.copyDiagBtn === 'string' && typeof i18nMod.AC_I18N.en.inspectNetBtn === 'string' && fs.existsSync(dist));
 } else {
   check('build exists (run python build.py first)', false);
@@ -287,6 +294,90 @@ function buildSynthMp4({ moovAtEnd = false, drmBox = null, sampleCount = 4, samp
   const d4 = new AceMp4AudioDemux.Demuxer();
   d4.feedRange(0, encaMp4, encaMp4.byteLength);
   check('AceMp4AudioDemux rejects DRM (pssh / enca) with fail-open', d3.encrypted === true && d3.failReason === 'drm_encrypted' && d3.track === null && d4.encrypted === true && d4.failReason === 'drm_encrypted' && d4.track === null);
+})();
+
+/* --- ACE 2.5: Preset catalog, migration, user:* normalization, profile key parity, smooth DSP --- */
+(() => {
+  check('2.5 catalog has 7 built-in presets preserving ffz/soft/hard 1:1',
+    eq(AcePresets.AC_PRESET_ORDER, ['ffz', 'soft', 'hard', 'dialogue', 'cinema', 'voice', 'night']) &&
+    AcePresets.AC_PRESETS.ffz.threshold === -50 && AcePresets.AC_PRESETS.ffz.ratio === 12 &&
+    AcePresets.AC_PRESETS.soft.threshold === -35 && AcePresets.AC_PRESETS.soft.ratio === 4 &&
+    AcePresets.AC_PRESETS.hard.threshold === -55 && AcePresets.AC_PRESETS.hard.ratio === 16 &&
+    AcePresets.AC_PRESETS.night.limiter.enabled === true && AcePresets.AC_PRESETS.night.limiter.ceiling === -3 &&
+    AcePresets.AC_PRESETS.voice.makeupGain === 3 && AcePresets.AC_PRESETS.dialogue.attack === 0.012);
+
+  // Settings normalization + migration (2.4.2 -> 2.5.0)
+  const presetsSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'presets.js'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'settings.js'), 'utf8');
+  const dspSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'dsp.js'), 'utf8');
+  const coreMod = new Function(presetsSrc + '\n' + settingsSrc + '\n' + dspSrc + '\nreturn { acNormalizeSettings, acApplyProfileOver, acCreateDsp, acApplyDsp, acResolveProfileEntry };')();
+
+  // 2.4.2 user with ffz preset + custom makeupGain=5 & limiter enabled must keep exact values on migration
+  const migrated = coreMod.acNormalizeSettings({
+    schemaVersion: 2,
+    preset: 'ffz',
+    threshold: -50, knee: 40, ratio: 12, attack: 0, release: 0.25,
+    makeupGain: 5,
+    limiter: { enabled: true, ceiling: -2 },
+    userPresets: { OldPreset: { threshold: -40, knee: 25, ratio: 6, attack: 0.01, release: 0.2, makeupGain: 2 } },
+  });
+  check('2.4.2 -> 2.5.0 migration preserves user makeupGain/limiter without auto-overwriting',
+    migrated.preset === 'ffz' && migrated.makeupGain === 5 && migrated.limiter.enabled === true && migrated.limiter.ceiling === -2 &&
+    migrated.userPresets.OldPreset.limiter.enabled === false && migrated.userPresets.OldPreset.limiter.ceiling === -1);
+
+  // user:* preset preservation & deleted user:* fallback to custom without resetting sliders
+  const keptUser = coreMod.acNormalizeSettings({
+    preset: 'user:MyVoice',
+    threshold: -41,
+    userPresets: { MyVoice: { threshold: -41, knee: 20, ratio: 7, attack: 0.005, release: 0.2, makeupGain: 2, limiter: { enabled: true, ceiling: -1.5 } } },
+  });
+  const deletedUser = coreMod.acNormalizeSettings({ preset: 'user:Missing', threshold: -33, userPresets: {} });
+  check('acNormalizeSettings preserves valid user:* preset and falls back missing user:* to custom without resetting sliders',
+    keptUser.preset === 'user:MyVoice' && keptUser.userPresets.MyVoice.limiter.ceiling === -1.5 &&
+    deletedUser.preset === 'custom' && deletedUser.threshold === -33);
+
+  // Profile key conflict priority: exact host:port wins on that port, hostname used otherwise
+  const profs = {
+    'example.com': { threshold: -30, preset: 'soft' },
+    'example.com:8080': { threshold: -45, preset: 'night' },
+  };
+  const rPort = coreMod.acResolveProfileEntry(profs, 'http://example.com:8080/video');
+  const rDef = coreMod.acResolveProfileEntry(profs, 'https://example.com/video');
+  const rOtherPort = coreMod.acResolveProfileEntry(profs, 'http://example.com:9000/video');
+  check('acResolveProfileEntry keeps legacy host:port priority without losing hostname profile',
+    rPort.key === 'example.com:8080' && rPort.profile.threshold === -45 && rPort.legacyPortKey === true &&
+    rDef.key === 'example.com' && rDef.profile.threshold === -30 && rDef.legacyPortKey === false &&
+    rOtherPort.key === 'example.com' && rOtherPort.profile.threshold === -30);
+
+  // Smooth AudioParam automation cancels previous events on rapid updates
+  const calls = [];
+  const makeParam = name => ({
+    value: 0,
+    cancelAndHoldAtTime(t) { calls.push([name, 'hold', t]); },
+    cancelScheduledValues(t) { calls.push([name, 'cancel', t]); },
+    setValueAtTime(v, t) { this.value = v; calls.push([name, 'set', v, t]); },
+    setTargetAtTime(v, t, tau) { this.value = v; calls.push([name, 'target', v, t, tau]); },
+  });
+  const fakeCtx = {
+    currentTime: 1.5,
+    createDynamicsCompressor: () => ({ threshold: makeParam('th'), knee: makeParam('kn'), ratio: makeParam('ra'), attack: makeParam('at'), release: makeParam('re'), connect() {} }),
+    createGain: () => ({ gain: makeParam('gn'), connect() {} }),
+    createWaveShaper: () => ({ curve: null }),
+  };
+  const dsp = coreMod.acCreateDsp(fakeCtx);
+  coreMod.acApplyDsp(dsp, AcePresets.AC_PRESETS.ffz, false); // initial: immediate setValueAtTime
+  const initLen = calls.length;
+  fakeCtx.currentTime = 2.0;
+  coreMod.acApplyDsp(dsp, AcePresets.AC_PRESETS.voice, false); // live switch: cancelAndHold + setTargetAtTime
+  fakeCtx.currentTime = 2.01;
+  coreMod.acApplyDsp(dsp, AcePresets.AC_PRESETS.night, false); // rapid 2nd switch: cancels again before setTargetAtTime
+  const liveCalls = calls.slice(initLen);
+  const gnCalls = liveCalls.filter(c => c[0] === 'gn');
+  check('acApplyDsp uses immediate init then cancelAndHoldAtTime + setTargetAtTime on rapid live switches',
+    calls.slice(0, initLen).some(c => c[0] === 'gn' && c[1] === 'set') &&
+    gnCalls.length === 4 &&
+    gnCalls[0][1] === 'hold' && gnCalls[1][1] === 'target' && gnCalls[1][4] === 0.015 &&
+    gnCalls[2][1] === 'hold' && gnCalls[3][1] === 'target');
 })();
 console.log(failed ? `FAILED: ${failed}` : 'ALL PASS');
 process.exit(failed ? 1 : 0);
