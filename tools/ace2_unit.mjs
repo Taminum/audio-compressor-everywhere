@@ -151,6 +151,7 @@ if (fs.existsSync(path.join(dist, 'manifest.json'))) {
     'presetStandard', 'presetSoft', 'presetFirm', 'presetDialogue', 'presetCinema', 'presetVoice', 'presetNight',
     'presetDescStandard', 'presetDescSoft', 'presetDescFirm', 'presetDescDialogue', 'presetDescCinema', 'presetDescVoice', 'presetDescNight',
     'presetDescCustom', 'presetDescUser', 'presetApplyNote', 'presetSaveCopyBtn', 'presetResetBtn', 'presetRestoreBuiltinsBtn',
+    'presetErrEmpty', 'presetErrReserved', 'presetErrExists',
   ];
   check('2.5 preset i18n keys localized in EN and RU', presetKeys.every(k => i18nMod.acHasKey(k) && typeof i18nMod.AC_I18N.en[k] === 'string' && !/[а-яё]/i.test(i18nMod.AC_I18N.en[k]) && typeof i18nMod.AC_I18N.ru[k] === 'string'));
   check('EN unexcludeBtn unified and detail keys present', i18nMod.AC_I18N.en.unexcludeBtn === 'Remove exclusion' && typeof i18nMod.AC_I18N.en.detailAutoFailed === 'string' && typeof i18nMod.AC_I18N.en.detailRedirectCorsUnconfirmed === 'string' && /Redirect detected — CORS unconfirmed/.test(i18nMod.AC_I18N.en.detailRedirectCorsUnconfirmed) && typeof i18nMod.AC_I18N.en.copyDiagBtn === 'string' && typeof i18nMod.AC_I18N.en.inspectNetBtn === 'string' && fs.existsSync(dist));
@@ -349,7 +350,7 @@ function buildSynthMp4({ moovAtEnd = false, drmBox = null, sampleCount = 4, samp
     rDef.key === 'example.com' && rDef.profile.threshold === -30 && rDef.legacyPortKey === false &&
     rOtherPort.key === 'example.com' && rOtherPort.profile.threshold === -30);
 
-  // Smooth AudioParam automation cancels previous events on rapid updates
+  // Smooth AudioParam automation cancels previous events on rapid updates + dry/wet limiter crossfade
   const calls = [];
   const makeParam = name => ({
     value: 0,
@@ -358,26 +359,52 @@ function buildSynthMp4({ moovAtEnd = false, drmBox = null, sampleCount = 4, samp
     setValueAtTime(v, t) { this.value = v; calls.push([name, 'set', v, t]); },
     setTargetAtTime(v, t, tau) { this.value = v; calls.push([name, 'target', v, t, tau]); },
   });
+  let gainSeq = 0;
+  const gainNames = ['gn', 'dry', 'wet', 'mix'];
   const fakeCtx = {
     currentTime: 1.5,
     createDynamicsCompressor: () => ({ threshold: makeParam('th'), knee: makeParam('kn'), ratio: makeParam('ra'), attack: makeParam('at'), release: makeParam('re'), connect() {} }),
-    createGain: () => ({ gain: makeParam('gn'), connect() {} }),
-    createWaveShaper: () => ({ curve: null }),
+    createGain: () => ({ gain: makeParam(gainNames[gainSeq++] || 'g'), connect() {} }),
+    createWaveShaper: () => ({ curve: null, connect() {} }),
   };
   const dsp = coreMod.acCreateDsp(fakeCtx);
   coreMod.acApplyDsp(dsp, AcePresets.AC_PRESETS.ffz, false); // initial: immediate setValueAtTime
   const initLen = calls.length;
   fakeCtx.currentTime = 2.0;
-  coreMod.acApplyDsp(dsp, AcePresets.AC_PRESETS.voice, false); // live switch: cancelAndHold + setTargetAtTime
+  coreMod.acApplyDsp(dsp, AcePresets.AC_PRESETS.voice, false); // live switch: limiter OFF -> ON (smooth dry/wet crossfade)
   fakeCtx.currentTime = 2.01;
   coreMod.acApplyDsp(dsp, AcePresets.AC_PRESETS.night, false); // rapid 2nd switch: cancels again before setTargetAtTime
   const liveCalls = calls.slice(initLen);
   const gnCalls = liveCalls.filter(c => c[0] === 'gn');
-  check('acApplyDsp uses immediate init then cancelAndHoldAtTime + setTargetAtTime on rapid live switches',
+  const wetCalls = liveCalls.filter(c => c[0] === 'wet');
+  check('acApplyDsp uses immediate init, cancels previous automation on rapid live switches, and smoothly crossfades limiter',
     calls.slice(0, initLen).some(c => c[0] === 'gn' && c[1] === 'set') &&
     gnCalls.length === 4 &&
     gnCalls[0][1] === 'hold' && gnCalls[1][1] === 'target' && gnCalls[1][4] === 0.015 &&
-    gnCalls[2][1] === 'hold' && gnCalls[3][1] === 'target');
+    gnCalls[2][1] === 'hold' && gnCalls[3][1] === 'target' &&
+    wetCalls.some(c => c[1] === 'target' && c[2] === 1));
+
+  // Safe preset ID validation, reserved keys, trim collisions, and migration mismatch detection
+  const rawDirty = JSON.parse('{"__proto__":{"threshold":-10},"constructor":{"threshold":-10},"toString":{"threshold":-10}," MyPreset ":{"threshold":-38,"ratio":6},"MyPreset":{"threshold":-20,"ratio":2}}');
+  const normDirty = AcePresets.acNormalizeUserPresets(rawDirty);
+  const vExist = AcePresets.acValidateUserPresetName(' MyPreset ', normDirty);
+  const vSelf = AcePresets.acValidateUserPresetName('MyPreset', normDirty, 'MyPreset');
+  const vProto = AcePresets.acValidateUserPresetName('__proto__', normDirty);
+  const vToStr = AcePresets.acValidateUserPresetName('toString', normDirty);
+  const vOk = AcePresets.acValidateUserPresetName('Clean New', normDirty);
+  check('Safe preset dictionary rejects prototype/reserved keys, trim collisions, and detects migrated overrides',
+    !AcePresets.acIsValidPresetId('toString', normDirty) &&
+    !AcePresets.acIsValidPresetId('constructor', normDirty) &&
+    !AcePresets.acIsValidPresetId('__proto__', normDirty) &&
+    !AcePresets.acIsValidPresetId('user:toString', normDirty) &&
+    Object.keys(normDirty).length === 1 && normDirty.MyPreset.threshold === -38 &&
+    !vExist.ok && vExist.reason === 'presetErrExists' &&
+    vSelf.ok === true &&
+    !vProto.ok && vProto.reason === 'presetErrReserved' &&
+    !vToStr.ok && vToStr.reason === 'presetErrReserved' &&
+    vOk.ok && vOk.name === 'Clean New' &&
+    !AcePresets.acParamsMatchPreset(migrated, AcePresets.AC_PRESETS.ffz) &&
+    AcePresets.acParamsMatchPreset(AcePresets.AC_PRESETS.night, AcePresets.AC_PRESETS.night));
 })();
 console.log(failed ? `FAILED: ${failed}` : 'ALL PASS');
 process.exit(failed ? 1 : 0);

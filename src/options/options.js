@@ -345,7 +345,12 @@
       }
       sel.appendChild(grp);
     }
-    sel.value = [...sel.options].some(o => o.value === v.preset) ? v.preset : 'custom';
+    let activePreset = typeof v.preset === 'string' && acIsValidPresetId(v.preset, v.userPresets) ? v.preset : 'custom';
+    if (activePreset !== 'custom') {
+      const refParams = acGetPresetParams(activePreset, v.userPresets);
+      if (!refParams || !acParamsMatchPreset(v, refParams)) activePreset = 'custom';
+    }
+    sel.value = [...sel.options].some(o => o.value === activePreset) ? activePreset : 'custom';
 
     const descEl = $('#optPresetDesc');
     if (descEl) {
@@ -435,8 +440,16 @@
         cancelBtn.className = 'mini';
         cancelBtn.textContent = acT('presetCancelBtn');
         const doRename = async () => {
-          const nextName = inp.value.trim();
-          if (!nextName || nextName === n) { render(); return; }
+          const rawNext = inp.value;
+          if (rawNext.trim() === n) { showErr('#upError', ''); render(); return; }
+          const check = acValidateUserPresetName(rawNext, state.userPresets, n);
+          if (!check.ok) {
+            showErr('#upError', acT(check.reason));
+            inp.focus();
+            return;
+          }
+          showErr('#upError', '');
+          const nextName = check.name;
           const next = { ...(state.userPresets || {}) };
           next[nextName] = next[n];
           delete next[n];
@@ -455,10 +468,10 @@
           render();
         };
         okBtn.addEventListener('click', doRename);
-        cancelBtn.addEventListener('click', () => render());
+        cancelBtn.addEventListener('click', () => { showErr('#upError', ''); render(); });
         inp.addEventListener('keydown', ev => {
           if (ev.key === 'Enter') { ev.preventDefault(); doRename(); }
-          if (ev.key === 'Escape') { ev.preventDefault(); render(); }
+          if (ev.key === 'Escape') { ev.preventDefault(); showErr('#upError', ''); render(); }
         });
         row.append(inp, okBtn, cancelBtn);
         inp.focus();
@@ -470,10 +483,22 @@
       btn.className = 'mini';
       btn.textContent = acT('optRemove');
       btn.addEventListener('click', async () => {
+        showErr('#upError', '');
         const next = { ...(state.userPresets || {}) };
         delete next[n];
         const nextPreset = state.preset === `user:${n}` ? 'custom' : state.preset;
-        await api.storage.sync.set({ userPresets: next, preset: nextPreset });
+        const patch = { userPresets: next, preset: nextPreset };
+        const nextProfs = { ...(state.profiles || {}) };
+        let profChanged = false;
+        for (const [h, pr] of Object.entries(nextProfs)) {
+          if (pr && pr.preset === `user:${n}`) {
+            // Переводим затронутый профиль в custom, сохраняя все его фактические DSP-параметры и limiter
+            nextProfs[h] = { ...pr, preset: 'custom' };
+            profChanged = true;
+          }
+        }
+        if (profChanged) patch.profiles = nextProfs;
+        await api.storage.sync.set(patch);
         render();
       });
       row.append(lbl, applyBtn, renBtn, btn);
@@ -488,8 +513,11 @@
       const lbl = document.createElement('span');
       lbl.className = 'host';
       const p = v.profiles[host] || {};
-      const bp = p.preset ? acGetBuiltinPreset(p.preset) : null;
-      const pName = bp ? acT(bp.nameKey).split('·')[0].trim() : (p.preset && p.preset.startsWith('user:') ? p.preset.slice(5) : null);
+      const validProfPreset = p.preset && acIsValidPresetId(p.preset, v.userPresets) ? p.preset : (p.preset ? 'custom' : null);
+      const bp = validProfPreset ? acGetBuiltinPreset(validProfPreset) : null;
+      const pName = bp
+        ? acT(bp.nameKey).split('·')[0].trim()
+        : (validProfPreset && validProfPreset.startsWith('user:') ? validProfPreset.slice(5) : (validProfPreset === 'custom' ? acT('presetCustom') : null));
       const tag = pName ? `${pName} · ` : '';
       lbl.textContent = `${host} (${tag}${p.threshold ?? v.threshold} dB, ${p.ratio ?? v.ratio}:1)`;
       const btn = document.createElement('button');
@@ -742,10 +770,17 @@
     render();
   });
 
+  $('#upNameInput').addEventListener('input', () => showErr('#upError', ''));
   $('#upForm').addEventListener('submit', async e => {
     e.preventDefault();
-    const name = $('#upNameInput').value.trim();
-    if (!name) return;
+    const check = acValidateUserPresetName($('#upNameInput').value, state.userPresets);
+    if (!check.ok) {
+      showErr('#upError', acT(check.reason));
+      $('#upNameInput').focus();
+      return;
+    }
+    showErr('#upError', '');
+    const name = check.name;
     const p = acNormalizePresetParams(state, AC_PRESETS.ffz);
     const next = { ...(state.userPresets || {}), [name]: p };
     await api.storage.sync.set({ userPresets: next, preset: `user:${name}` });
@@ -1024,6 +1059,19 @@
 
     if (expectRulesOnly) return { error: acT('ieBadFormat') };
     const safeMode = raw.mode === 'global' || raw.mode === 'disabled' ? raw.mode : 'allowlist';
+    const normUserPresets = acNormalizeUserPresets(raw.userPresets);
+    const rawProfiles = raw.profiles && typeof raw.profiles === 'object' && !Array.isArray(raw.profiles) ? raw.profiles : {};
+    const normProfiles = {};
+    for (const [h, pr] of Object.entries(rawProfiles)) {
+      if (!pr || typeof pr !== 'object' || Array.isArray(pr)) continue;
+      const copy = { ...pr };
+      if (typeof copy.preset === 'string' && !acIsValidPresetId(copy.preset, normUserPresets)) {
+        copy.preset = 'custom';
+      }
+      normProfiles[h] = copy;
+    }
+    const rawPreset = typeof raw.preset === 'string' ? raw.preset : 'ffz';
+    const safePreset = acIsValidPresetId(rawPreset, normUserPresets) ? rawPreset : 'custom';
     const settings = {
       mode: safeMode,
       lastMode: raw.lastMode === 'global' ? 'global' : 'allowlist',
@@ -1031,12 +1079,12 @@
       autoCorsGlobal: raw.autoCorsGlobal === true,
       lang: raw.lang === 'ru' || raw.lang === 'en' ? raw.lang : 'auto',
       theme: raw.theme === 'light' || raw.theme === 'system' ? raw.theme : 'dark',
-      preset: typeof raw.preset === 'string' ? raw.preset : 'ffz',
+      preset: safePreset,
       limiter: raw.limiter && typeof raw.limiter === 'object'
         ? { enabled: raw.limiter.enabled === true, ceiling: clamp(raw.limiter.ceiling ?? -1, -24, -0.1) }
         : { enabled: false, ceiling: -1 },
-      profiles: raw.profiles && typeof raw.profiles === 'object' && !Array.isArray(raw.profiles) ? raw.profiles : {},
-      userPresets: acNormalizeUserPresets(raw.userPresets),
+      profiles: normProfiles,
+      userPresets: normUserPresets,
       allowedSites: AceSites.clean(raw.allowedSites),
       excludedSites: excl,
       autoCorsSites: AceSites.clean(raw.autoCorsSites),

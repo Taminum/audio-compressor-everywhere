@@ -177,6 +177,11 @@ select:focus { border-color: var(--accent); }
   font-size: 12px;
 }
 .preset-save-row input:focus { outline: none; border-color: var(--accent); }
+.preset-err {
+  font-size: 11px;
+  color: var(--bad);
+  margin: 4px 2px 0;
+}
 
 /* --- слайдеры --- */
 .param {

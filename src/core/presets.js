@@ -93,8 +93,24 @@ const AC_PRESET_CATALOG = [
 
 const AC_PRESET_ORDER = AC_PRESET_CATALOG.map(p => p.id);
 
-const AC_PRESETS = Object.fromEntries(
-  AC_PRESET_CATALOG.map(p => [p.id, { ...p.params, limiter: { ...p.params.limiter } }]),
+const AC_FORBIDDEN_PRESET_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  'toString',
+  'valueOf',
+  'hasOwnProperty',
+]);
+
+function acIsOwnKey(obj, key) {
+  return !!(obj && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, key));
+}
+
+const AC_PRESETS = Object.assign(
+  Object.create(null),
+  Object.fromEntries(
+    AC_PRESET_CATALOG.map(p => [p.id, { ...p.params, limiter: { ...p.params.limiter } }]),
+  ),
 );
 
 function acClonePresetParams(p) {
@@ -132,7 +148,8 @@ function acGetPresetParams(id, userPresets) {
   if (b) return acClonePresetParams(b.params);
   if (id.startsWith('user:')) {
     const name = id.slice(5);
-    const up = userPresets && typeof userPresets === 'object' ? userPresets[name] : null;
+    if (!name || AC_FORBIDDEN_PRESET_KEYS.has(name)) return null;
+    const up = acIsOwnKey(userPresets, name) ? userPresets[name] : null;
     if (up && typeof up === 'object') return acNormalizePresetParams(up, AC_PRESETS.ffz);
   }
   return null;
@@ -140,20 +157,49 @@ function acGetPresetParams(id, userPresets) {
 
 function acIsValidPresetId(id, userPresets) {
   if (typeof id !== 'string') return false;
-  if (id === 'custom' || id in AC_PRESETS) return true;
+  if (id === 'custom' || acIsOwnKey(AC_PRESETS, id)) return true;
   if (id.startsWith('user:')) {
     const name = id.slice(5);
-    return !!(name && userPresets && typeof userPresets === 'object' && Object.prototype.hasOwnProperty.call(userPresets, name));
+    return !!(name && !AC_FORBIDDEN_PRESET_KEYS.has(name) && acIsOwnKey(userPresets, name));
   }
   return false;
+}
+
+function acValidateUserPresetName(rawName, userPresets, currentName) {
+  const name = typeof rawName === 'string' ? rawName.trim() : '';
+  if (!name) return { ok: false, name: '', reason: 'presetErrEmpty' };
+  if (name.length > 40) return { ok: false, name: name.slice(0, 40), reason: 'presetErrEmpty' };
+  if (AC_FORBIDDEN_PRESET_KEYS.has(name)) return { ok: false, name, reason: 'presetErrReserved' };
+  const cur = typeof currentName === 'string' ? currentName : null;
+  if (name !== cur && acIsOwnKey(userPresets, name)) {
+    return { ok: false, name, reason: 'presetErrExists' };
+  }
+  return { ok: true, name, reason: null };
+}
+
+function acParamsMatchPreset(actual, expected) {
+  if (!actual || !expected) return false;
+  for (const k of Object.keys(AC_RANGES)) {
+    const a = Number(actual[k]);
+    const b = Number(expected[k]);
+    if (!Number.isFinite(a) || !Number.isFinite(b) || Math.abs(a - b) > 1e-4) return false;
+  }
+  const limA = acNormalizeLimiter(actual.limiter, AC_LIMITER_DEFAULT);
+  const limB = acNormalizeLimiter(expected.limiter, AC_LIMITER_DEFAULT);
+  if (limA.enabled !== limB.enabled) return false;
+  if (limA.enabled && Math.abs(limA.ceiling - limB.ceiling) > 1e-4) return false;
+  return true;
 }
 
 function acNormalizeUserPresets(raw) {
   const out = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  for (const [name, val] of Object.entries(raw)) {
+  for (const name of Object.keys(raw)) {
+    const val = raw[name];
     const cleanName = typeof name === 'string' ? name.trim() : '';
-    if (!cleanName || !val || typeof val !== 'object' || Array.isArray(val)) continue;
+    if (!cleanName || cleanName.length > 40 || AC_FORBIDDEN_PRESET_KEYS.has(cleanName)) continue;
+    if (acIsOwnKey(out, cleanName)) continue; // не перезаписываем существующий при коллизии после trim
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
     out[cleanName] = acNormalizePresetParams(val, AC_PRESETS.ffz);
   }
   return out;
@@ -195,9 +241,11 @@ if (typeof module !== 'undefined' && module.exports) {
     AC_RANGES,
     AC_LIMITER_RANGES,
     AC_LIMITER_DEFAULT,
+    AC_FORBIDDEN_PRESET_KEYS,
     AC_PRESET_CATALOG,
     AC_PRESET_ORDER,
     AC_PRESETS,
+    acIsOwnKey,
     acClamp,
     acNormalizeLimiter,
     acClonePresetParams,
@@ -205,6 +253,8 @@ if (typeof module !== 'undefined' && module.exports) {
     acGetBuiltinPreset,
     acGetPresetParams,
     acIsValidPresetId,
+    acValidateUserPresetName,
+    acParamsMatchPreset,
     acNormalizeUserPresets,
     acParseProfileHost,
     acResolveProfileEntry,

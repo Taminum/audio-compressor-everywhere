@@ -98,8 +98,8 @@ function acNormalizeSettings(raw) {
   if (typeof src.preset === 'string') {
     if (acIsValidPresetId(src.preset, s.userPresets)) {
       s.preset = src.preset;
-    } else if (src.preset.startsWith('user:')) {
-      // пользовательский пресет удалён — сохраняем числовые значения как custom, не сбрасывая на ffz
+    } else {
+      // невалидный или удалённый ID — сохраняем фактические числовые значения как custom
       s.preset = 'custom';
     }
   }
@@ -212,7 +212,7 @@ function acApplyProfileOver(base, profile) {
     out.limiter = acNormalizeLimiter(profile.limiter, out.limiter);
   }
   if (typeof profile.preset === 'string') {
-    out.preset = profile.preset;
+    out.preset = acIsValidPresetId(profile.preset, base.userPresets) ? profile.preset : 'custom';
   }
   return out;
 }

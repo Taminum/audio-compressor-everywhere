@@ -20,7 +20,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed & Fixed
 - **Full preset vector on explicit selection:** Explicitly selecting any preset now applies all DSP parameters including `makeupGain` and `limiter` so previous values do not leak across presets. Existing user settings and active profiles are preserved untouched during upgrade migration.
-- **Smooth DSP parameter transitions (`src/core/dsp.js`):** Replaced instant `.value` writes with `AudioParam` automation (`cancelAndHoldAtTime`/`cancelScheduledValues` + `setTargetAtTime`, 15 ms time constant) to prevent clicks and avoid stacking automation events during rapid slider/preset changes in both `captureStream` and `Isolated MP4` backends.
+- **Smooth DSP parameter transitions (`src/core/dsp.js`):** Replaced instant `.value` writes with `AudioParam` automation (`cancelAndHoldAtTime`/`cancelScheduledValues` + `setTargetAtTime`, 15 ms time constant) and added a parallel dry/wet crossfade around `WaveShaperNode` so toggling the soft limiter ON/OFF is click-free in both `captureStream` and `Isolated MP4` backends.
+- **Preset safety & validation (`src/core/presets.js`, `src/popup/popup.js`, `src/options/options.js`):**
+  - Rejects user preset name collisions and reserved keys (`__proto__`, `constructor`, `toString`, etc.) on Save copy / Create / Rename instead of silently overwriting.
+  - Deleting a user preset updates affected site profiles to `custom` while preserving their numeric DSP parameters and limiter.
+  - Migrated custom overrides (e.g. `ffz` with custom `makeupGain`/`limiter` from 2.4.2) display as `Custom (modified)` in UI without altering audio parameters.
+  - Hotkey `cycle-preset` (`Alt+Shift+P`) is explicitly documented as cycling the global built-in preset.
 - **Site profile fixes (`src/popup/popup.js`, `src/core/settings.js`, `src/iso_audio_bg.js`):**
   - Fixed preset selection in popup when a site profile is active (now updates the active site profile instead of global settings).
   - Unified profile host key resolution (`hostname`) across both Firefox backends while preserving backwards-compatible priority for legacy `host:port` profile keys.

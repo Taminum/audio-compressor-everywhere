@@ -65,7 +65,7 @@
       "suggested_key": {
         "default": "Alt+Shift+P"
       },
-      "description": "Следующий встроенный пресет"
+      "description": "Следующий глобальный встроенный пресет"
     }
   }
 }

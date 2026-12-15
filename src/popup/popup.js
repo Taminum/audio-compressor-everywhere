@@ -91,6 +91,7 @@
     presetSaveForm: $('#presetSaveForm'),
     presetSaveInput: $('#presetSaveInput'),
     presetSaveCancelBtn: $('#presetSaveCancelBtn'),
+    presetSaveErr: $('#presetSaveErr'),
     sliders: $('#sliders'),
     status: $('#status'),
     statusText: $('#statusText'),
@@ -221,7 +222,9 @@
       if (p.limiter) {
         out.limiter = acNormalizeLimiter(p.limiter, out.limiter);
       }
-      if (typeof p.preset === 'string') out.preset = p.preset;
+      if (typeof p.preset === 'string') {
+        out.preset = acIsValidPresetId(p.preset, settings.userPresets) ? p.preset : 'custom';
+      }
       return out;
     }
     return settings;
@@ -1169,7 +1172,12 @@
 
   const refreshPresetSelect = () => {
     const e = effective();
-    const activePreset = typeof e.preset === 'string' ? e.preset : 'custom';
+    let activePreset = typeof e.preset === 'string' && acIsValidPresetId(e.preset, settings.userPresets) ? e.preset : 'custom';
+    // Если фактические значения (например после миграции 2.4.2) отличаются от эталона — показываем Custom, не меняя звук
+    if (activePreset !== 'custom') {
+      const refParams = acGetPresetParams(activePreset, settings.userPresets);
+      if (!refParams || !acParamsMatchPreset(e, refParams)) activePreset = 'custom';
+    }
     els.preset.textContent = '';
 
     const gBuiltin = document.createElement('optgroup');
@@ -1229,10 +1237,17 @@
     applyPresetToActiveLayer(els.preset.value);
   });
 
+  const showPresetSaveErr = msg => {
+    if (!els.presetSaveErr) return;
+    els.presetSaveErr.textContent = msg || '';
+    els.presetSaveErr.hidden = !msg;
+  };
+
   if (els.presetSaveToggleBtn) {
     els.presetSaveToggleBtn.addEventListener('click', () => {
       const show = els.presetSaveForm.hidden;
       els.presetSaveForm.hidden = !show;
+      showPresetSaveErr('');
       if (show) {
         els.presetSaveInput.value = '';
         els.presetSaveInput.focus();
@@ -1242,13 +1257,22 @@
   if (els.presetSaveCancelBtn) {
     els.presetSaveCancelBtn.addEventListener('click', () => {
       els.presetSaveForm.hidden = true;
+      showPresetSaveErr('');
     });
+  }
+  if (els.presetSaveInput) {
+    els.presetSaveInput.addEventListener('input', () => showPresetSaveErr(''));
   }
   if (els.presetSaveForm) {
     els.presetSaveForm.addEventListener('submit', async ev => {
       ev.preventDefault();
-      const name = els.presetSaveInput.value.trim();
-      if (!name) return;
+      const check = acValidateUserPresetName(els.presetSaveInput.value, settings.userPresets);
+      if (!check.ok) {
+        showPresetSaveErr(acT(check.reason));
+        els.presetSaveInput.focus();
+        return;
+      }
+      const name = check.name;
       const e = effective();
       const params = acNormalizePresetParams(e, AC_PRESETS.ffz);
       settings.userPresets = { ...(settings.userPresets || {}), [name]: params };
@@ -1260,6 +1284,7 @@
         : { userPresets: settings.userPresets, preset: pid });
       els.presetSaveForm.hidden = true;
       els.presetSaveInput.value = '';
+      showPresetSaveErr('');
       renderControls();
     });
   }

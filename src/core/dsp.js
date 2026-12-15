@@ -28,13 +28,21 @@ function acLimiterCurve(ceilingDb) {
   return curve;
 }
 
-function acApplyLimiter(dsp, e) {
+function acApplyLimiter(dsp, e, immediate) {
   const on = !!(e && e.limiter && e.limiter.enabled);
   const ceiling = e && e.limiter ? e.limiter.ceiling : -1;
   const key = on ? `on:${ceiling}` : 'off';
   if (dsp.limiterKey === key) return;
   dsp.limiterKey = key;
-  dsp.shaper.curve = on ? acLimiterCurve(ceiling) : AC_LINEAR_CURVE;
+  if (on) {
+    dsp.shaper.curve = acLimiterCurve(ceiling);
+  }
+  if (dsp.dryGain && dsp.wetGain) {
+    acSetAudioParam(dsp.dryGain.gain, on ? 0 : 1, dsp.ctx, immediate);
+    acSetAudioParam(dsp.wetGain.gain, on ? 1 : 0, dsp.ctx, immediate);
+  } else {
+    dsp.shaper.curve = on ? acLimiterCurve(ceiling) : AC_LINEAR_CURVE;
+  }
 }
 
 /* Плавная запись AudioParam без накопления старых automation-событий.
@@ -72,15 +80,26 @@ function acSetAudioParam(param, value, ctx, immediate) {
   }
 }
 
-/* Создать цепь в контексте ctx. */
+/* Создать цепь в контексте ctx.
+ * Параллельный dry/wet crossfade вокруг WaveShaperNode обеспечивает плавное
+ * включение и выключение мягкого лимитера без щелчка при смене кривой. */
 function acCreateDsp(ctx) {
   const comp = ctx.createDynamicsCompressor();
   const gain = ctx.createGain();
   const shaper = ctx.createWaveShaper();
+  const dryGain = ctx.createGain();
+  const wetGain = ctx.createGain();
+  const outMix = ctx.createGain();
   shaper.curve = AC_LINEAR_CURVE;
+  dryGain.gain.value = 1;
+  wetGain.gain.value = 0;
   comp.connect(gain);
+  gain.connect(dryGain);
   gain.connect(shaper);
-  return { ctx, input: comp, comp, gain, shaper, output: shaper, limiterKey: null, initialized: false };
+  shaper.connect(wetGain);
+  dryGain.connect(outMix);
+  wetGain.connect(outMix);
+  return { ctx, input: comp, comp, gain, shaper, dryGain, wetGain, output: outMix, limiterKey: null, initialized: false };
 }
 
 /* Применить эффективные настройки e к цепи dsp. bypass = прозрачные
@@ -96,7 +115,7 @@ function acApplyDsp(dsp, e, bypass, opts) {
     acSetAudioParam(dsp.comp.attack, e.attack, ctx, immediate);
     acSetAudioParam(dsp.comp.release, e.release, ctx, immediate);
     acSetAudioParam(dsp.gain.gain, acDbToGain(e.makeupGain || 0), ctx, immediate);
-    acApplyLimiter(dsp, e);
+    acApplyLimiter(dsp, e, immediate);
   } else {
     acSetAudioParam(dsp.comp.threshold, 0, ctx, immediate);
     acSetAudioParam(dsp.comp.knee, 0, ctx, immediate);
@@ -104,7 +123,7 @@ function acApplyDsp(dsp, e, bypass, opts) {
     acSetAudioParam(dsp.comp.attack, 0.003, ctx, immediate);
     acSetAudioParam(dsp.comp.release, 0.25, ctx, immediate);
     acSetAudioParam(dsp.gain.gain, 1, ctx, immediate);
-    acApplyLimiter(dsp, null);
+    acApplyLimiter(dsp, null, immediate);
   }
 }
 
