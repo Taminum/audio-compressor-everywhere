@@ -406,5 +406,88 @@ function buildSynthMp4({ moovAtEnd = false, drmBox = null, sampleCount = 4, samp
     !AcePresets.acParamsMatchPreset(migrated, AcePresets.AC_PRESETS.ffz) &&
     AcePresets.acParamsMatchPreset(AcePresets.AC_PRESETS.night, AcePresets.AC_PRESETS.night));
 })();
+
+/* --- ACE Chromium MV3: policy, navigation, backup compatibility, anonymized diag & manifest audit --- */
+(() => {
+  const sitesSrc = fs.readFileSync(path.join(ROOT, 'src', 'sites.js'), 'utf8');
+  const presetsSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'presets.js'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'settings.js'), 'utf8');
+  const policySrc = fs.readFileSync(path.join(ROOT, 'src', 'chromium', 'policy.js'), 'utf8');
+  const cr = new Function(sitesSrc + '\n' + presetsSrc + '\n' + settingsSrc + '\n' + policySrc + '\nreturn { AceSites, AC_PRESETS, crNormalizeState, crEvaluateTabAccess, crResolveEffective, crShouldStopOnNav, crExportBackup, crParseBackup, crApplyBackup, crSanitizeDiag };')();
+
+  const st0 = cr.crNormalizeState({ preset: 'dialogue', userPresets: { Late: { threshold: -44, ratio: 8 } }, profiles: { 'media.example': { preset: 'voice', threshold: -42 } } });
+  const accYt = cr.crEvaluateTabAccess('https://www.youtube.com/watch?v=1', st0);
+  const accYtForce = cr.crEvaluateTabAccess('https://www.youtube.com/watch?v=1', st0, { force: true });
+  const accChrome = cr.crEvaluateTabAccess('chrome://settings/', st0);
+  const accOk = cr.crEvaluateTabAccess('https://media.example/video.mp4', st0);
+  const resProf = cr.crResolveEffective(st0, 'media.example');
+  check('Chromium MV3 policy enforces default exclusions, blocks internal URLs, supports explicit force & host profiles',
+    accYt.reason === 'excluded' && !accYt.allowed &&
+    accYtForce.allowed &&
+    !accChrome.allowed && accChrome.reason === 'unsupported_url' &&
+    accOk.allowed &&
+    resProf.isOwnProfile && resProf.eff.preset === 'voice' && resProf.eff.threshold === -42 && resProf.eff.enabled === true);
+
+  const sess = { tabId: 7, origin: 'https://media.example', forced: false };
+  check('Chromium MV3 navigation guard keeps same-origin and stops on cross-origin or activeTab revocation',
+    !cr.crShouldStopOnNav(sess, { mutedInfo: { muted: true } }, { url: 'https://media.example/1' }, null).stop &&
+    !cr.crShouldStopOnNav(sess, { status: 'loading', url: 'https://media.example/next' }, { url: 'https://media.example/next' }, null).stop &&
+    cr.crShouldStopOnNav(sess, { status: 'loading' }, { url: '' }, null).stop &&
+    cr.crShouldStopOnNav(sess, { status: 'loading', url: 'https://other.example/x' }, { url: 'https://other.example/x' }, null).reason === 'origin_changed' &&
+    cr.crShouldStopOnNav(sess, { status: 'loading', url: 'https://www.twitch.tv/live' }, { url: 'https://www.twitch.tv/live' }, ['twitch.tv']).reason === 'origin_changed');
+
+  const ffBackup = JSON.stringify({
+    aceBackupVersion: 1,
+    settings: {
+      preset: 'night',
+      threshold: -48,
+      isoAudio: true,
+      corsBridgeRules: [{ page: 'https://a.example', cdn: 'https://b.example', url: 'https://b.example/a.mp4' }],
+      userPresets: { Warm: { threshold: -40, ratio: 6 } },
+      profiles: { 'stream.example': { preset: 'dialogue', threshold: -36 } },
+      excludedSites: ['youtube.com', 'custom.example'],
+    },
+  });
+  const parsed = cr.crParseBackup(ffBackup);
+  const merged = cr.crApplyBackup(st0, parsed, 'merge');
+  const diag = cr.crSanitizeDiag({
+    version: '2.0.0', activeTabCaptured: true, url: 'https://secret.example/token=1', streamId: 'abc-123',
+    hostname: 'secret.example', preset: 'ffz', activeSessionsCount: 1,
+  });
+  check('Chromium MV3 backup imports compatible 2.5 presets/profiles cleanly and diagnostics strips sensitive fields',
+    parsed.ok && merged.userPresets.Late && merged.userPresets.Warm &&
+    merged.profiles['media.example'] && merged.profiles['stream.example'] &&
+    !('isoAudio' in merged) && !('corsBridgeRules' in merged) &&
+    !('url' in diag) && !('streamId' in diag) && !('hostname' in diag) && diag.variant === 'chromium-mv3');
+
+  const crDist = path.join(ROOT, 'dist', 'chromium');
+  const crVer = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'chromium', 'version.json'), 'utf8')).version;
+  if (fs.existsSync(path.join(crDist, 'manifest.json'))) {
+    const mf = JSON.parse(fs.readFileSync(path.join(crDist, 'manifest.json'), 'utf8'));
+    const offCode = fs.readFileSync(path.join(crDist, 'offscreen.js'), 'utf8');
+    const bgCode = fs.readFileSync(path.join(crDist, 'background.js'), 'utf8');
+    const popCode = fs.readFileSync(path.join(crDist, 'popup', 'popup.js'), 'utf8');
+    const sendTypes = [...offCode.matchAll(/sendMessage\s*\(\s*\{\s*type:\s*['"]([^'"]+)['"]/g)].map(m => m[1]);
+    check('Built Chromium MV3 bundle uses minimal tabCapture permissions and zero element-hook',
+      mf.manifest_version === 3 &&
+      mf.version === crVer &&
+      !('host_permissions' in mf) &&
+      !('content_scripts' in mf) &&
+      JSON.stringify([...mf.permissions].sort()) === JSON.stringify(['activeTab', 'offscreen', 'storage', 'tabCapture']) &&
+      offCode.includes("chromeMediaSource: 'tab'") &&
+      !offCode.includes('createMediaElementSource') &&
+      offCode.includes('chrome.runtime.onConnect') &&
+      sendTypes.length === 1 && sendTypes[0] === 'offscreen:ended' &&
+      bgCode.includes('pendingStarts') &&
+      bgCode.includes('enforceExclusionsOnActiveSessions') &&
+      bgCode.includes('emergencyResetOffscreen') &&
+      popCode.includes("chrome.runtime.connect({ name: 'cr-meter' })"));
+  } else {
+    check('chromium MV3 build exists (run python build.py --chromium first)', false);
+  }
+  const enI18n = fs.readFileSync(path.join(ROOT, 'src', 'core', 'i18n.js'), 'utf8');
+  check('Chromium MV3 P0 i18n keys exist in EN and RU',
+    enI18n.includes('crOffscreenReset:') && enI18n.includes('crExcludedStopped:'));
+})();
 console.log(failed ? `FAILED: ${failed}` : 'ALL PASS');
 process.exit(failed ? 1 : 0);

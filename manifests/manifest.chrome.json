@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Audio Compressor Everywhere",
-  "version": "1.0.0",
-  "description": "Динамический компрессор звука для видео и аудио на всех сайтах: приглушает громкое, поднимает тихое.",
+  "version": "2.0.0",
+  "description": "Dynamic audio compressor for active browser tabs using local Web Audio DSP (7 presets, soft limiter, no telemetry).",
+  "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -10,17 +11,17 @@
     "128": "icons/icon128.png"
   },
   "permissions": [
+    "tabCapture",
+    "activeTab",
+    "offscreen",
     "storage"
-  ],
-  "host_permissions": [
-    "<all_urls>"
   ],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
     "default_popup": "popup/popup.html",
-    "default_title": "Audio Compressor",
+    "default_title": "Audio Compressor Everywhere",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",
@@ -28,43 +29,28 @@
       "128": "icons/icon128.png"
     }
   },
-  "content_scripts": [
-    {
-      "matches": [
-        "<all_urls>"
-      ],
-      "js": [
-        "engine.js"
-      ],
-      "run_at": "document_start",
-      "all_frames": true,
-      "match_about_blank": true,
-      "world": "MAIN"
-    },
-    {
-      "matches": [
-        "<all_urls>"
-      ],
-      "js": [
-        "relay.js"
-      ],
-      "run_at": "document_start",
-      "all_frames": true,
-      "match_about_blank": true
-    }
-  ],
+  "options_ui": {
+    "page": "options/options.html",
+    "open_in_tab": true
+  },
   "commands": {
-    "toggle-enabled": {
+    "toggle-ab": {
       "suggested_key": {
-        "default": "Alt+Shift+C"
+        "default": "Alt+Shift+B"
       },
-      "description": "Включить/выключить компрессор"
+      "description": "Toggle A/B compressor bypass on the active captured tab"
     },
     "cycle-preset": {
       "suggested_key": {
         "default": "Alt+Shift+P"
       },
-      "description": "Следующий встроенный пресет"
+      "description": "Switch to next built-in preset"
+    },
+    "stop-capture": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Stop active tab capture and restore native audio"
     }
   }
 }

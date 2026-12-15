@@ -19,13 +19,13 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Build Firefox extension and release archive
-        run: python build.py --zip
+      - name: Build Firefox, Chromium MV3, and release archives
+        run: python build.py --zip --chromium
 
       - name: Syntax-check all built JS files
         run: |
           set -e
-          find dist/firefox -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+          find dist/firefox dist/chromium -type f -name '*.js' -print0 | xargs -0 -n1 node --check
 
       - name: Run unit test suite
         run: node tools/ace2_unit.mjs
@@ -46,7 +46,17 @@ jobs:
           with zipfile.ZipFile(zp) as z:
               names = z.namelist()
               assert 'manifest.json' in names, f'{zp}: manifest.json not at root'
-          print('verified build & archive consistency:', v, zp.name)
+
+          cv = json.loads(pathlib.Path('src/chromium/version.json').read_text(encoding='utf-8'))['version']
+          cmf = json.loads(pathlib.Path('dist/chromium/manifest.json').read_text(encoding='utf-8'))
+          assert cmf['version'] == cv, f'chromium manifest version mismatch: {cmf["version"]} != {cv}'
+          assert cmf['manifest_version'] == 3
+          czp = pathlib.Path(f'dist-release/audio-compressor-everywhere-{cv}-chromium-mv3.zip')
+          assert czp.exists(), f'missing archive: {czp}'
+          with zipfile.ZipFile(czp) as z:
+              names = z.namelist()
+              assert 'manifest.json' in names, f'{czp}: manifest.json not at root'
+          print('verified build & archive consistency:', v, zp.name, cv, czp.name)
           EOF
 
       - name: Verify repository tree cleanliness
