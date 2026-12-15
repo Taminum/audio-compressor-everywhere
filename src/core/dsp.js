@@ -37,6 +37,41 @@ function acApplyLimiter(dsp, e) {
   dsp.shaper.curve = on ? acLimiterCurve(ceiling) : AC_LINEAR_CURVE;
 }
 
+/* Плавная запись AudioParam без накопления старых automation-событий.
+ * При первом применении (immediate=true) выставляется мгновенно без разгона,
+ * при живых правках и смене пресета/A-B — сглаживается (15 ms time constant). */
+const AC_PARAM_SMOOTH_TAU = 0.015;
+
+function acSetAudioParam(param, value, ctx, immediate) {
+  if (!param) return;
+  if (!ctx || !Number.isFinite(ctx.currentTime) || typeof param.setTargetAtTime !== 'function') {
+    param.value = value;
+    return;
+  }
+  const now = ctx.currentTime;
+  if (immediate) {
+    try {
+      if (typeof param.cancelScheduledValues === 'function') param.cancelScheduledValues(now);
+      if (typeof param.setValueAtTime === 'function') param.setValueAtTime(value, now);
+      else param.value = value;
+    } catch {
+      param.value = value;
+    }
+    return;
+  }
+  try {
+    if (typeof param.cancelAndHoldAtTime === 'function') {
+      param.cancelAndHoldAtTime(now);
+    } else if (typeof param.cancelScheduledValues === 'function') {
+      param.cancelScheduledValues(now);
+      if (typeof param.setValueAtTime === 'function') param.setValueAtTime(param.value, now);
+    }
+    param.setTargetAtTime(value, now, AC_PARAM_SMOOTH_TAU);
+  } catch {
+    param.value = value;
+  }
+}
+
 /* Создать цепь в контексте ctx. */
 function acCreateDsp(ctx) {
   const comp = ctx.createDynamicsCompressor();
@@ -45,27 +80,30 @@ function acCreateDsp(ctx) {
   shaper.curve = AC_LINEAR_CURVE;
   comp.connect(gain);
   gain.connect(shaper);
-  return { input: comp, comp, gain, shaper, output: shaper, limiterKey: null };
+  return { ctx, input: comp, comp, gain, shaper, output: shaper, limiterKey: null, initialized: false };
 }
 
 /* Применить эффективные настройки e к цепи dsp. bypass = прозрачные
  * параметры: ничего не жмём, не усиливаем, не ограничиваем. */
-function acApplyDsp(dsp, e, bypass) {
+function acApplyDsp(dsp, e, bypass, opts) {
+  const immediate = !dsp.initialized || !!(opts && opts.immediate);
+  dsp.initialized = true;
+  const ctx = dsp.ctx;
   if (!bypass) {
-    dsp.comp.threshold.value = e.threshold;
-    dsp.comp.knee.value = e.knee;
-    dsp.comp.ratio.value = e.ratio;
-    dsp.comp.attack.value = e.attack;
-    dsp.comp.release.value = e.release;
-    dsp.gain.gain.value = acDbToGain(e.makeupGain || 0);
+    acSetAudioParam(dsp.comp.threshold, e.threshold, ctx, immediate);
+    acSetAudioParam(dsp.comp.knee, e.knee, ctx, immediate);
+    acSetAudioParam(dsp.comp.ratio, e.ratio, ctx, immediate);
+    acSetAudioParam(dsp.comp.attack, e.attack, ctx, immediate);
+    acSetAudioParam(dsp.comp.release, e.release, ctx, immediate);
+    acSetAudioParam(dsp.gain.gain, acDbToGain(e.makeupGain || 0), ctx, immediate);
     acApplyLimiter(dsp, e);
   } else {
-    dsp.comp.threshold.value = 0;
-    dsp.comp.knee.value = 0;
-    dsp.comp.ratio.value = 1;
-    dsp.comp.attack.value = 0.003;
-    dsp.comp.release.value = 0.25;
-    dsp.gain.gain.value = 1;
+    acSetAudioParam(dsp.comp.threshold, 0, ctx, immediate);
+    acSetAudioParam(dsp.comp.knee, 0, ctx, immediate);
+    acSetAudioParam(dsp.comp.ratio, 1, ctx, immediate);
+    acSetAudioParam(dsp.comp.attack, 0.003, ctx, immediate);
+    acSetAudioParam(dsp.comp.release, 0.25, ctx, immediate);
+    acSetAudioParam(dsp.gain.gain, 1, ctx, immediate);
     acApplyLimiter(dsp, null);
   }
 }

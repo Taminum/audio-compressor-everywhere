@@ -24,8 +24,8 @@ ROOT = pathlib.Path(__file__).parent
 VERSION = json.loads((ROOT / 'src' / 'version.json').read_text(encoding='utf-8'))['version']
 LEGACY_VERSION = '1.2.2'  # userscript: старый движок, старая версия
 
-CORE_FF = ['src/core/settings.js', 'src/core/dsp.js', 'src/core/capture.js']
-CORE_LEGACY = ['src/core/settings.js', 'src/core/i18n.js', 'src/core/dsp.js', 'src/core/engine.js']
+CORE_FF = ['src/core/presets.js', 'src/core/settings.js', 'src/core/dsp.js', 'src/core/capture.js']
+CORE_LEGACY = ['src/core/presets.js', 'src/core/settings.js', 'src/core/i18n.js', 'src/core/dsp.js', 'src/core/engine.js']
 
 OPEN = "(() => {\n'use strict';\n"
 CLOSE = "\n})();"
@@ -80,6 +80,7 @@ def build_firefox():
     shutil.copytree(ROOT / 'icons', d / 'icons')
     shutil.copy(ROOT / 'src' / 'relay.js', d / 'relay.js')
     shutil.copy(ROOT / 'src' / 'sites.js', d / 'sites.js')
+    shutil.copy(ROOT / 'src' / 'core' / 'presets.js', d / 'core_presets.js')
     shutil.copy(ROOT / 'src' / 'core' / 'settings.js', d / 'core_settings.js')
     shutil.copy(ROOT / 'src' / 'core' / 'dsp.js', d / 'core_dsp.js')
     shutil.copy(ROOT / 'src' / 'core' / 'mp4_audio_demux.js', d / 'mp4_audio_demux.js')

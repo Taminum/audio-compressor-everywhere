@@ -53,12 +53,7 @@ const AC_DEFAULTS = {
   corsBridgeRules: [],
 };
 
-// встроенные пресеты неизменяемы (ТЗ §3 P1)
-const AC_PRESETS = {
-  ffz: { threshold: -50, knee: 40, ratio: 12, attack: 0, release: 0.25 },
-  soft: { threshold: -35, knee: 30, ratio: 4, attack: 0.005, release: 0.3 },
-  hard: { threshold: -55, knee: 40, ratio: 16, attack: 0, release: 0.15 },
-};
+// встроенные пресеты и диапазоны определяются в src/core/presets.js (AC_PRESETS, AC_RANGES)
 
 // сайты с DRM/EME-плеерами: Web Audio на них молчит — не трогаем вообще.
 // Пользовательские исключения добавляются поверх этого списка (ТЗ §3 P2).
@@ -72,21 +67,6 @@ const AC_BLOCKLIST = [
   'hotstar.com',
   'crunchyroll.com',
 ];
-
-const AC_RANGES = {
-  threshold: [-60, 0],
-  knee: [0, 40],
-  ratio: [1, 20],
-  attack: [0, 1],
-  release: [0.05, 1],
-  makeupGain: [0, 24],
-};
-
-function acClamp(v, min, max) {
-  v = Number(v);
-  if (!Number.isFinite(v)) return min;
-  return Math.min(max, Math.max(min, v));
-}
 
 const acDbToGain = db => Math.pow(10, db / 20);
 
@@ -112,8 +92,16 @@ function acNormalizeSettings(raw) {
       .filter(x => typeof x === 'string' && x)
       .map(x => x.toLowerCase());
   }
-  if (typeof src.preset === 'string' && (src.preset in AC_PRESETS || src.preset === 'custom')) {
-    s.preset = src.preset;
+  if (src.userPresets && typeof src.userPresets === 'object' && !Array.isArray(src.userPresets)) {
+    s.userPresets = acNormalizeUserPresets(src.userPresets);
+  }
+  if (typeof src.preset === 'string') {
+    if (acIsValidPresetId(src.preset, s.userPresets)) {
+      s.preset = src.preset;
+    } else if (src.preset.startsWith('user:')) {
+      // пользовательский пресет удалён — сохраняем числовые значения как custom, не сбрасывая на ffz
+      s.preset = 'custom';
+    }
   }
   for (const [k, [min, max]] of Object.entries(AC_RANGES)) {
     if (src[k] !== undefined) s[k] = acClamp(src[k], min, max);
@@ -122,20 +110,11 @@ function acNormalizeSettings(raw) {
     s.uiPos = { left: src.uiPos.left, top: src.uiPos.top };
   }
   if (src.limiter && typeof src.limiter === 'object') {
-    s.limiter = {
-      enabled: src.limiter.enabled === true,
-      ceiling: typeof src.limiter.ceiling === 'number'
-        ? Math.min(-0.1, Math.max(-24, src.limiter.ceiling))
-        : AC_DEFAULTS.limiter.ceiling,
-    };
+    s.limiter = acNormalizeLimiter(src.limiter, AC_DEFAULTS.limiter);
   }
   if (src.profiles && typeof src.profiles === 'object' && !Array.isArray(src.profiles)) {
-    // профили валидируются при применении; миграция сохраняет их без сброса
+    // профили валидируются при применении; миграция сохраняет их без сброса (включая старые host:port)
     s.profiles = src.profiles;
-  }
-  if (src.userPresets && typeof src.userPresets === 'object' && !Array.isArray(src.userPresets)) {
-    // пользовательские пресеты валидируются при применении (acApplyProfileOver)
-    s.userPresets = src.userPresets;
   }
   if (Array.isArray(src.forceSites)) {
     s.forceSites = src.forceSites.filter(x => typeof x === 'string' && x).map(x => x.toLowerCase());
@@ -230,23 +209,22 @@ function acApplyProfileOver(base, profile) {
     if (profile[k] !== undefined) out[k] = acClamp(profile[k], AC_RANGES[k][0], AC_RANGES[k][1]);
   }
   if (profile.limiter && typeof profile.limiter === 'object') {
-    out.limiter = {
-      enabled: profile.limiter.enabled === true,
-      ceiling: typeof profile.limiter.ceiling === 'number'
-        ? Math.min(-0.1, Math.max(-24, profile.limiter.ceiling))
-        : out.limiter.ceiling,
-    };
+    out.limiter = acNormalizeLimiter(profile.limiter, out.limiter);
+  }
+  if (typeof profile.preset === 'string') {
+    out.preset = profile.preset;
   }
   return out;
 }
 
 /* Эффективные настройки для текущего фрейма: глобальные значения +
- * переопределение профиля hostname, если он заведён. Приоритет (ТЗ §3):
- * глобальное выключение > исключение сайта > профиль > глобальные значения. */
+ * переопределение профиля сайта, если он заведён. Приоритет (ТЗ §3):
+ * глобальное выключение > исключение сайта > профиль (host:port > hostname) > глобальные значения. */
 function acEffectiveSettings() {
   if (s && s.profiles) {
-    const p = s.profiles[AC_HOST];
-    if (p) return acApplyProfileOver(s, p);
+    const hostInput = (typeof location !== 'undefined' && location.host) ? location.host : AC_HOST;
+    const resolved = acResolveProfileEntry(s.profiles, hostInput);
+    if (resolved.profile) return acApplyProfileOver(s, resolved.profile);
   }
   return s;
 }

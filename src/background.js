@@ -1615,12 +1615,7 @@ api.permissions.onAdded.addListener(recheckAll);
 
 /* --- горячие клавиши (ТЗ §3 P2): toggle и цикл встроенных пресетов --- */
 
-const PRESET_ORDER = ['ffz', 'soft', 'hard'];
-const PRESET_VALUES = {
-  ffz: { threshold: -50, knee: 40, ratio: 12, attack: 0, release: 0.25 },
-  soft: { threshold: -35, knee: 30, ratio: 4, attack: 0.005, release: 0.3 },
-  hard: { threshold: -55, knee: 40, ratio: 16, attack: 0, release: 0.15 },
-};
+const PRESET_ORDER = typeof AC_PRESET_ORDER !== 'undefined' ? AC_PRESET_ORDER : ['ffz', 'soft', 'hard'];
 
 api.commands.onCommand.addListener(cmd => {
   load().then(s => {
@@ -1630,7 +1625,8 @@ api.commands.onCommand.addListener(cmd => {
     } else if (cmd === 'cycle-preset') {
       const i = PRESET_ORDER.indexOf(s.preset);
       const next = PRESET_ORDER[(i + 1 + PRESET_ORDER.length) % PRESET_ORDER.length];
-      api.storage.sync.set({ preset: next, ...PRESET_VALUES[next] });
+      const params = typeof acGetPresetParams === 'function' ? acGetPresetParams(next) : null;
+      if (params) api.storage.sync.set({ preset: next, ...params });
     }
   }).catch(() => {});
 });
