@@ -87,6 +87,14 @@ def build_firefox():
     shutil.copy(ROOT / 'src' / 'iso_audio_bg.js', d / 'iso_audio_bg.js')
     shutil.copy(ROOT / 'src' / 'iso_audio_worklet.js', d / 'iso_audio_worklet.js')
     shutil.copy(ROOT / 'src' / 'background.js', d / 'background.js')
+    wasm_src = ROOT / 'src' / 'wasm' / 'ace_rnnoise_wasm.wasm'
+    notices_src = ROOT / 'src' / 'wasm-rnnoise' / 'THIRD_PARTY_NOTICES.md'
+    if not wasm_src.exists():
+        raise FileNotFoundError(f'Missing {wasm_src}; run `python scripts/build_wasm.py` first')
+    (d / 'wasm').mkdir(parents=True, exist_ok=True)
+    shutil.copy(wasm_src, d / 'wasm' / 'ace_rnnoise_wasm.wasm')
+    shutil.copy(notices_src, d / 'wasm' / 'THIRD_PARTY_NOTICES.md')
+    shutil.copy(ROOT / 'LICENSE', d / 'LICENSE')
     (d / 'engine.js').write_text(firefox_bundle(), encoding='utf-8')
     write_manifest(d, 'manifest.firefox.json', VERSION)
     print('built', d, VERSION)
@@ -135,6 +143,9 @@ def main():
     assert 'MediaElementAudioSourceNode' not in eng, 'в Firefox-движке не должно быть element-hook'
     assert 'content_scripts' not in mf, 'статических content scripts быть не должно'
     assert '<all_urls>' not in json.loads((d / 'manifest.json').read_text(encoding='utf-8')).get('permissions', [])
+    assert (d / 'wasm' / 'ace_rnnoise_wasm.wasm').is_file(), 'отсутствует wasm/ace_rnnoise_wasm.wasm'
+    assert (d / 'wasm' / 'THIRD_PARTY_NOTICES.md').is_file(), 'отсутствует wasm/THIRD_PARTY_NOTICES.md'
+    assert (d / 'LICENSE').is_file(), 'отсутствует LICENSE'
     print('versions consistent:', VERSION)
 
 
