@@ -44,22 +44,9 @@
     uiPos: null,
   };
 
-  const PRESETS = {
-    ffz: { threshold: -50, knee: 40, ratio: 12, attack: 0, release: 0.25 },
-    soft: { threshold: -35, knee: 30, ratio: 4, attack: 0.005, release: 0.3 },
-    hard: { threshold: -55, knee: 40, ratio: 16, attack: 0, release: 0.15 },
-  };
-
-  const RANGES = {
-    threshold: [-60, 0],
-    knee: [0, 40],
-    ratio: [1, 20],
-    attack: [0, 1],
-    release: [0.05, 1],
-    makeupGain: [0, 24],
-  };
-
-  const clamp = (v, mn, mx) => Math.min(mx, Math.max(mn, Number(v)));
+  const PRESETS = AC_PRESETS;
+  const RANGES = AC_RANGES;
+  const clamp = acClamp;
 
   const $ = sel => document.querySelector(sel);
   const els = {
@@ -98,6 +85,13 @@
     autoCorsRow: $('#autoCorsRow'),
     autoCorsSw: $('#autoCorsSw'),
     preset: $('#preset'),
+    presetDesc: $('#presetDesc'),
+    presetSaveToggleBtn: $('#presetSaveToggleBtn'),
+    presetResetBtn: $('#presetResetBtn'),
+    presetSaveForm: $('#presetSaveForm'),
+    presetSaveInput: $('#presetSaveInput'),
+    presetSaveCancelBtn: $('#presetSaveCancelBtn'),
+    presetSaveErr: $('#presetSaveErr'),
     sliders: $('#sliders'),
     status: $('#status'),
     statusText: $('#statusText'),
@@ -157,6 +151,9 @@
     for (const el of document.querySelectorAll('[data-i18n-title]')) {
       el.title = acT(el.dataset.i18nTitle);
     }
+    for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
+      el.placeholder = acT(el.dataset.i18nPlaceholder);
+    }
   }
 
   const fmt = {
@@ -170,10 +167,14 @@
 
   const save = patch => api.storage.sync.set(patch);
 
-  /* --- слои настроек: глобальный или профиль сайта (ТЗ §3 P1) --- */
+  /* --- слои настроек: глобальный или профиль сайта (ТЗ §3 P1 / 2.5 hostname parity) --- */
 
-  const profActive = () => !!(settings.profiles && settings.profiles[host]);
-  const layer = () => (profActive() ? settings.profiles[host] : settings);
+  const profileEntry = () => (host ? acResolveProfileEntry(settings.profiles, host) : { key: null, profile: null });
+  const profActive = () => !!profileEntry().profile;
+  const layer = () => {
+    const pe = profileEntry();
+    return pe.profile ? pe.profile : settings;
+  };
 
   // возвращает объект для storage.set с учётом активного слоя
   function layerPatch(fields) {
@@ -191,10 +192,7 @@
       settings.profiles && typeof settings.profiles === 'object' && !Array.isArray(settings.profiles)
         ? settings.profiles
         : {};
-    settings.userPresets =
-      settings.userPresets && typeof settings.userPresets === 'object' && !Array.isArray(settings.userPresets)
-        ? settings.userPresets
-        : {};
+    settings.userPresets = acNormalizeUserPresets(settings.userPresets);
     settings.allowedSites = AceSites.clean(settings.allowedSites);
     settings.autoCorsGlobal = settings.autoCorsGlobal === true;
     settings.isoAudio = settings.isoAudio === true;
@@ -214,17 +212,18 @@
   }
 
   const effective = () => {
-    if (settings.profiles && settings.profiles[host]) {
-      const p = settings.profiles[host];
+    const pe = profileEntry();
+    if (pe.profile) {
+      const p = pe.profile;
       const out = { ...settings, limiter: { ...(settings.limiter || { enabled: false, ceiling: -1 }) } };
       for (const [k, [mn, mx]] of Object.entries(RANGES)) {
         if (p[k] !== undefined) out[k] = clamp(p[k], mn, mx);
       }
       if (p.limiter) {
-        out.limiter = {
-          enabled: p.limiter.enabled === true,
-          ceiling: typeof p.limiter.ceiling === 'number' ? p.limiter.ceiling : out.limiter.ceiling,
-        };
+        out.limiter = acNormalizeLimiter(p.limiter, out.limiter);
+      }
+      if (typeof p.preset === 'string') {
+        out.preset = acIsValidPresetId(p.preset, settings.userPresets) ? p.preset : 'custom';
       }
       return out;
     }
@@ -1102,12 +1101,14 @@
   /* профиль сайта: переопределение и возврат — отдельные явные действия */
   els.profBtn.addEventListener('click', () => {
     if (!host) return;
-    if (profActive()) {
-      delete settings.profiles[host];
-    } else {
+    const pe = profileEntry();
+    if (pe.profile && pe.key) {
+      delete settings.profiles[pe.key];
+    } else if (pe.hostname) {
       const e = effective();
       settings.profiles = settings.profiles || {};
-      settings.profiles[host] = {
+      settings.profiles[pe.hostname] = {
+        preset: e.preset || 'custom',
         threshold: e.threshold,
         knee: e.knee,
         ratio: e.ratio,
@@ -1141,8 +1142,10 @@
     const e = effective();
     const L = layer();
     L.limiter = { enabled: els.limSw.checked, ceiling: e.limiter ? e.limiter.ceiling : -1 };
-    save(layerPatch({ limiter: settings.limiter }));
+    L.preset = 'custom';
+    save(layerPatch({ limiter: settings.limiter, preset: 'custom' }));
     renderLimiter();
+    refreshPresetSelect();
   });
 
   els.limCeilInput.addEventListener('input', () => {
@@ -1150,20 +1153,49 @@
     els.limCeilOut.textContent = `${value.toFixed(1)} ${acT('uDb')}`;
     const L = layer();
     L.limiter = { enabled: els.limSw.checked, ceiling: value };
-    save(layerPatch({ limiter: settings.limiter }));
+    L.preset = 'custom';
+    save(layerPatch({ limiter: settings.limiter, preset: 'custom' }));
+    refreshPresetSelect();
   });
 
-  const refreshPresetSelect = () => {
-    const cur = els.preset.value;
-    // четыре встроенных — без innerHTML: те же константы, но через DOM API
-    els.preset.textContent = '';
-    for (const [v, key] of [['ffz', 'presetStandard'], ['soft', 'presetSoft'], ['hard', 'presetFirm'], ['custom', 'presetCustom']]) {
-      const o = document.createElement('option');
-      o.value = v;
-      o.textContent = acT(key);
-      els.preset.appendChild(o);
+  const renderPresetDesc = activeId => {
+    if (!els.presetDesc) return;
+    const b = acGetBuiltinPreset(activeId);
+    if (b) {
+      els.presetDesc.textContent = acT(b.descKey);
+    } else if (typeof activeId === 'string' && activeId.startsWith('user:')) {
+      els.presetDesc.textContent = acT('presetDescUser');
+    } else {
+      els.presetDesc.textContent = acT('presetDescCustom');
     }
-    const names = settings.userPresets ? Object.keys(settings.userPresets) : [];
+  };
+
+  const refreshPresetSelect = () => {
+    const e = effective();
+    let activePreset = typeof e.preset === 'string' && acIsValidPresetId(e.preset, settings.userPresets) ? e.preset : 'custom';
+    // Если фактические значения (например после миграции 2.4.2) отличаются от эталона — показываем Custom, не меняя звук
+    if (activePreset !== 'custom') {
+      const refParams = acGetPresetParams(activePreset, settings.userPresets);
+      if (!refParams || !acParamsMatchPreset(e, refParams)) activePreset = 'custom';
+    }
+    els.preset.textContent = '';
+
+    const gBuiltin = document.createElement('optgroup');
+    gBuiltin.label = acT('presetGroupBuiltin');
+    for (const p of AC_PRESET_CATALOG) {
+      const o = document.createElement('option');
+      o.value = p.id;
+      o.textContent = acT(p.nameKey);
+      gBuiltin.appendChild(o);
+    }
+    els.preset.appendChild(gBuiltin);
+
+    const oCustom = document.createElement('option');
+    oCustom.value = 'custom';
+    oCustom.textContent = acT('presetCustom');
+    els.preset.appendChild(oCustom);
+
+    const names = settings.userPresets ? Object.keys(settings.userPresets).sort() : [];
     if (names.length) {
       const g = document.createElement('optgroup');
       g.label = acT('presetGroupMine');
@@ -1175,36 +1207,94 @@
       }
       els.preset.appendChild(g);
     }
-    els.preset.value = settings.preset;
-    if (els.preset.value !== settings.preset) els.preset.value = cur;
+    els.preset.value = [...els.preset.options].some(o => o.value === activePreset) ? activePreset : 'custom';
+    renderPresetDesc(els.preset.value);
   };
 
-  els.preset.addEventListener('change', () => {
-    const v = els.preset.value;
-    if (v.startsWith('user:')) {
-      const name = v.slice(5);
-      const p = settings.userPresets && settings.userPresets[name];
-      if (p) {
-        for (const k of Object.keys(RANGES)) {
-          if (p[k] !== undefined) settings[k] = clamp(p[k], RANGES[k][0], RANGES[k][1]);
-        }
-        settings.preset = v;
-        save({ preset: v, threshold: settings.threshold, knee: settings.knee, ratio: settings.ratio, attack: settings.attack, release: settings.release, makeupGain: settings.makeupGain });
-      } else {
-        settings.preset = 'custom';
-        save({ preset: 'custom' });
-      }
+  function applyPresetToActiveLayer(presetId) {
+    const L = layer();
+    if (presetId === 'custom') {
+      L.preset = 'custom';
+      save(layerPatch({ preset: 'custom' }));
+      renderPresetDesc('custom');
+      return;
+    }
+    const params = acGetPresetParams(presetId, settings.userPresets);
+    if (!params) {
+      L.preset = 'custom';
+      save(layerPatch({ preset: 'custom' }));
       renderControls();
       return;
     }
-    if (v === 'custom') {
-      save({ preset: 'custom' });
-      return;
-    }
-    settings = { ...settings, preset: v, ...PRESETS[v] };
-    save({ preset: v, ...PRESETS[v] });
+    L.preset = presetId;
+    for (const k of Object.keys(RANGES)) L[k] = params[k];
+    L.limiter = { ...params.limiter };
+    save(layerPatch({ preset: presetId, ...params }));
     renderControls();
+  }
+
+  els.preset.addEventListener('change', () => {
+    applyPresetToActiveLayer(els.preset.value);
   });
+
+  const showPresetSaveErr = msg => {
+    if (!els.presetSaveErr) return;
+    els.presetSaveErr.textContent = msg || '';
+    els.presetSaveErr.hidden = !msg;
+  };
+
+  if (els.presetSaveToggleBtn) {
+    els.presetSaveToggleBtn.addEventListener('click', () => {
+      const show = els.presetSaveForm.hidden;
+      els.presetSaveForm.hidden = !show;
+      showPresetSaveErr('');
+      if (show) {
+        els.presetSaveInput.value = '';
+        els.presetSaveInput.focus();
+      }
+    });
+  }
+  if (els.presetSaveCancelBtn) {
+    els.presetSaveCancelBtn.addEventListener('click', () => {
+      els.presetSaveForm.hidden = true;
+      showPresetSaveErr('');
+    });
+  }
+  if (els.presetSaveInput) {
+    els.presetSaveInput.addEventListener('input', () => showPresetSaveErr(''));
+  }
+  if (els.presetSaveForm) {
+    els.presetSaveForm.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const check = acValidateUserPresetName(els.presetSaveInput.value, settings.userPresets);
+      if (!check.ok) {
+        showPresetSaveErr(acT(check.reason));
+        els.presetSaveInput.focus();
+        return;
+      }
+      const name = check.name;
+      const e = effective();
+      const params = acNormalizePresetParams(e, AC_PRESETS.ffz);
+      settings.userPresets = { ...(settings.userPresets || {}), [name]: params };
+      const pid = 'user:' + name;
+      const L = layer();
+      L.preset = pid;
+      await save(profActive()
+        ? { userPresets: settings.userPresets, profiles: settings.profiles }
+        : { userPresets: settings.userPresets, preset: pid });
+      els.presetSaveForm.hidden = true;
+      els.presetSaveInput.value = '';
+      showPresetSaveErr('');
+      renderControls();
+    });
+  }
+  if (els.presetResetBtn) {
+    els.presetResetBtn.addEventListener('click', () => {
+      const cur = els.preset.value;
+      const target = acGetBuiltinPreset(cur) ? cur : 'ffz';
+      applyPresetToActiveLayer(target);
+    });
+  }
 
   /* язык и тема */
   els.langSel.addEventListener('change', () => {
@@ -1226,12 +1316,15 @@
       const key = input.dataset.key;
       const value = clamp(parseFloat(input.value), RANGES[key][0], RANGES[key][1]);
       $(`#o-${key}`).textContent = fmt[key](value);
-      if (els.preset.value !== 'custom') els.preset.value = 'custom';
+      if (els.preset.value !== 'custom') {
+        els.preset.value = 'custom';
+        renderPresetDesc('custom');
+      }
       const L = layer();
       L[key] = value;
-      if (!profActive()) settings.preset = 'custom';
+      L.preset = 'custom';
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => save(layerPatch({ [key]: value, preset: settings.preset })), 120);
+      saveTimer = setTimeout(() => save(layerPatch({ [key]: value, preset: 'custom' })), 120);
     });
     input.addEventListener('change', () => {
       // финальное значение при отпускании — сразу, без дебаунса
@@ -1240,8 +1333,8 @@
       const value = clamp(parseFloat(input.value), RANGES[key][0], RANGES[key][1]);
       const L = layer();
       L[key] = value;
-      if (!profActive()) settings.preset = 'custom';
-      save(layerPatch({ [key]: value, preset: settings.preset }));
+      L.preset = 'custom';
+      save(layerPatch({ [key]: value, preset: 'custom' }));
     });
   }
 

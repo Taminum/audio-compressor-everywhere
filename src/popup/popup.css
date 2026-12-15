@@ -144,6 +144,45 @@ select {
 }
 select:focus { border-color: var(--accent); }
 
+.preset-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.preset-head .lbl { margin: 0 0 0 2px; }
+.preset-actions { display: flex; gap: 4px; }
+.preset-desc {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  margin: 4px 2px 0;
+  min-height: 15px;
+}
+.preset-save-row {
+  display: flex;
+  gap: 5px;
+  margin-top: 6px;
+}
+.preset-save-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.preset-save-row input:focus { outline: none; border-color: var(--accent); }
+.preset-err {
+  font-size: 11px;
+  color: var(--bad);
+  margin: 4px 2px 0;
+}
+
 /* --- слайдеры --- */
 .param {
   display: grid;

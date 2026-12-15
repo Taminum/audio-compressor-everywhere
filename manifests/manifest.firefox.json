@@ -31,6 +31,7 @@
   "background": {
     "scripts": [
       "sites.js",
+      "core_presets.js",
       "core_settings.js",
       "core_dsp.js",
       "mp4_audio_demux.js",
@@ -64,7 +65,7 @@
       "suggested_key": {
         "default": "Alt+Shift+P"
       },
-      "description": "Следующий встроенный пресет"
+      "description": "Следующий глобальный встроенный пресет"
     }
   }
 }

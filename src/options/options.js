@@ -11,19 +11,8 @@
   const api = globalThis.browser || globalThis.chrome;
   const $ = s => document.querySelector(s);
 
-  const PRESETS = {
-    ffz: { threshold: -50, knee: 40, ratio: 12, attack: 0, release: 0.25 },
-    soft: { threshold: -35, knee: 30, ratio: 4, attack: 0.005, release: 0.3 },
-    hard: { threshold: -55, knee: 40, ratio: 16, attack: 0, release: 0.15 },
-  };
-  const RANGES = {
-    threshold: [-60, 0],
-    knee: [0, 40],
-    ratio: [1, 20],
-    attack: [0, 1],
-    release: [0.05, 1],
-    makeupGain: [0, 24],
-  };
+  const PRESETS = AC_PRESETS;
+  const RANGES = AC_RANGES;
   const SYNC_DEFAULTS = {
     enabled: true,
     allowedSites: [],
@@ -51,7 +40,7 @@
   let activeNav = 'all';
   let pendingImport = null;
 
-  const clamp = (v, mn, mx) => Math.min(mx, Math.max(mn, Number(v)));
+  const clamp = acClamp;
 
   function fmtParam(key, val) {
     const uDb = acT('uDb');
@@ -79,7 +68,7 @@
         ? [...AceSites.DEFAULT_EXCLUSIONS]
         : AceSites.cleanHosts(v.excludedSites);
     v.profiles = v.profiles && typeof v.profiles === 'object' && !Array.isArray(v.profiles) ? v.profiles : {};
-    v.userPresets = v.userPresets && typeof v.userPresets === 'object' && !Array.isArray(v.userPresets) ? v.userPresets : {};
+    v.userPresets = acNormalizeUserPresets(v.userPresets);
     v.limiter = v.limiter && typeof v.limiter === 'object'
       ? { enabled: v.limiter.enabled === true, ceiling: typeof v.limiter.ceiling === 'number' ? Math.min(-0.1, Math.max(-24, v.limiter.ceiling)) : -1 }
       : { enabled: false, ceiling: -1 };
@@ -330,18 +319,20 @@
 
     const sel = $('#optPresetSel');
     sel.textContent = '';
-    const builtins = [
-      ['ffz', acT('presetStandard')],
-      ['soft', acT('presetSoft')],
-      ['hard', acT('presetFirm')],
-      ['custom', acT('presetCustom')],
-    ];
-    for (const [val, text] of builtins) {
+    const gBuiltin = document.createElement('optgroup');
+    gBuiltin.label = acT('presetGroupBuiltin');
+    for (const p of AC_PRESET_CATALOG) {
       const o = document.createElement('option');
-      o.value = val;
-      o.textContent = text;
-      sel.appendChild(o);
+      o.value = p.id;
+      o.textContent = acT(p.nameKey);
+      gBuiltin.appendChild(o);
     }
+    sel.appendChild(gBuiltin);
+    const oCustom = document.createElement('option');
+    oCustom.value = 'custom';
+    oCustom.textContent = acT('presetCustom');
+    sel.appendChild(oCustom);
+
     const uNames = Object.keys(v.userPresets || {}).sort();
     if (uNames.length) {
       const grp = document.createElement('optgroup');
@@ -354,7 +345,58 @@
       }
       sel.appendChild(grp);
     }
-    sel.value = [...sel.options].some(o => o.value === v.preset) ? v.preset : 'custom';
+    let activePreset = typeof v.preset === 'string' && acIsValidPresetId(v.preset, v.userPresets) ? v.preset : 'custom';
+    if (activePreset !== 'custom') {
+      const refParams = acGetPresetParams(activePreset, v.userPresets);
+      if (!refParams || !acParamsMatchPreset(v, refParams)) activePreset = 'custom';
+    }
+    sel.value = [...sel.options].some(o => o.value === activePreset) ? activePreset : 'custom';
+
+    const descEl = $('#optPresetDesc');
+    if (descEl) {
+      const bp = acGetBuiltinPreset(sel.value);
+      descEl.textContent = bp ? acT(bp.descKey) : sel.value.startsWith('user:') ? acT('presetDescUser') : acT('presetDescCustom');
+    }
+
+    const biList = $('#builtinPresetList');
+    if (biList) {
+      biList.textContent = '';
+      for (const p of AC_PRESET_CATALOG) {
+        const row = document.createElement('div');
+        row.className = 'site';
+        const lbl = document.createElement('span');
+        lbl.className = 'host';
+        const limTxt = p.params.limiter.enabled ? `, lim ${p.params.limiter.ceiling} dB` : '';
+        lbl.textContent = `${acT(p.nameKey)} — ${acT(p.descKey)}`;
+        lbl.title = `${p.params.threshold} dB / ${p.params.ratio}:1 / +${p.params.makeupGain} dB${limTxt}`;
+        const applyBtn = document.createElement('button');
+        applyBtn.type = 'button';
+        applyBtn.className = 'mini';
+        applyBtn.textContent = acT('presetApplyBtn');
+        applyBtn.addEventListener('click', async () => {
+          const params = acGetPresetParams(p.id);
+          await api.storage.sync.set({ preset: p.id, ...params });
+          render();
+        });
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'mini';
+        copyBtn.textContent = acT('presetCopyBtn');
+        copyBtn.addEventListener('click', async () => {
+          const baseName = acT(p.nameKey).split('·')[0].trim();
+          let name = `${baseName} Copy`;
+          let idx = 2;
+          while (state.userPresets && Object.prototype.hasOwnProperty.call(state.userPresets, name)) {
+            name = `${baseName} Copy ${idx++}`;
+          }
+          const next = { ...(state.userPresets || {}), [name]: acGetPresetParams(p.id) };
+          await api.storage.sync.set({ userPresets: next, preset: `user:${name}`, ...acGetPresetParams(p.id) });
+          render();
+        });
+        row.append(lbl, applyBtn, copyBtn);
+        biList.appendChild(row);
+      }
+    }
 
     const upList = $('#userPresetList');
     upList.textContent = '';
@@ -363,19 +405,103 @@
       row.className = 'site';
       const lbl = document.createElement('span');
       lbl.className = 'host';
+      const up = v.userPresets[n];
+      const limTag = up && up.limiter && up.limiter.enabled ? `, lim ${up.limiter.ceiling} dB` : '';
       lbl.textContent = n;
+      lbl.title = up ? `${up.threshold} dB / ${up.ratio}:1 / +${up.makeupGain} dB${limTag}` : n;
+
+      const applyBtn = document.createElement('button');
+      applyBtn.type = 'button';
+      applyBtn.className = 'mini';
+      applyBtn.textContent = acT('presetApplyBtn');
+      applyBtn.addEventListener('click', async () => {
+        const params = acGetPresetParams(`user:${n}`, state.userPresets);
+        if (params) await api.storage.sync.set({ preset: `user:${n}`, ...params });
+        render();
+      });
+
+      const renBtn = document.createElement('button');
+      renBtn.type = 'button';
+      renBtn.className = 'mini';
+      renBtn.textContent = acT('presetRenameBtn');
+      renBtn.addEventListener('click', () => {
+        row.textContent = '';
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.maxLength = 40;
+        inp.value = n;
+        inp.style.flex = '1';
+        const okBtn = document.createElement('button');
+        okBtn.type = 'button';
+        okBtn.className = 'mini';
+        okBtn.textContent = acT('upSave');
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'mini';
+        cancelBtn.textContent = acT('presetCancelBtn');
+        const doRename = async () => {
+          const rawNext = inp.value;
+          if (rawNext.trim() === n) { showErr('#upError', ''); render(); return; }
+          const check = acValidateUserPresetName(rawNext, state.userPresets, n);
+          if (!check.ok) {
+            showErr('#upError', acT(check.reason));
+            inp.focus();
+            return;
+          }
+          showErr('#upError', '');
+          const nextName = check.name;
+          const next = { ...(state.userPresets || {}) };
+          next[nextName] = next[n];
+          delete next[n];
+          const patch = { userPresets: next };
+          if (state.preset === `user:${n}`) patch.preset = `user:${nextName}`;
+          const nextProfs = { ...(state.profiles || {}) };
+          let profChanged = false;
+          for (const [h, pr] of Object.entries(nextProfs)) {
+            if (pr && pr.preset === `user:${n}`) {
+              nextProfs[h] = { ...pr, preset: `user:${nextName}` };
+              profChanged = true;
+            }
+          }
+          if (profChanged) patch.profiles = nextProfs;
+          await api.storage.sync.set(patch);
+          render();
+        };
+        okBtn.addEventListener('click', doRename);
+        cancelBtn.addEventListener('click', () => { showErr('#upError', ''); render(); });
+        inp.addEventListener('keydown', ev => {
+          if (ev.key === 'Enter') { ev.preventDefault(); doRename(); }
+          if (ev.key === 'Escape') { ev.preventDefault(); showErr('#upError', ''); render(); }
+        });
+        row.append(inp, okBtn, cancelBtn);
+        inp.focus();
+        inp.select();
+      });
+
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'mini';
       btn.textContent = acT('optRemove');
       btn.addEventListener('click', async () => {
+        showErr('#upError', '');
         const next = { ...(state.userPresets || {}) };
         delete next[n];
         const nextPreset = state.preset === `user:${n}` ? 'custom' : state.preset;
-        await api.storage.sync.set({ userPresets: next, preset: nextPreset });
+        const patch = { userPresets: next, preset: nextPreset };
+        const nextProfs = { ...(state.profiles || {}) };
+        let profChanged = false;
+        for (const [h, pr] of Object.entries(nextProfs)) {
+          if (pr && pr.preset === `user:${n}`) {
+            // Переводим затронутый профиль в custom, сохраняя все его фактические DSP-параметры и limiter
+            nextProfs[h] = { ...pr, preset: 'custom' };
+            profChanged = true;
+          }
+        }
+        if (profChanged) patch.profiles = nextProfs;
+        await api.storage.sync.set(patch);
         render();
       });
-      row.append(lbl, btn);
+      row.append(lbl, applyBtn, renBtn, btn);
       upList.appendChild(row);
     }
 
@@ -387,7 +513,13 @@
       const lbl = document.createElement('span');
       lbl.className = 'host';
       const p = v.profiles[host] || {};
-      lbl.textContent = `${host} (${p.threshold ?? v.threshold} dB, ${p.ratio ?? v.ratio}:1)`;
+      const validProfPreset = p.preset && acIsValidPresetId(p.preset, v.userPresets) ? p.preset : (p.preset ? 'custom' : null);
+      const bp = validProfPreset ? acGetBuiltinPreset(validProfPreset) : null;
+      const pName = bp
+        ? acT(bp.nameKey).split('·')[0].trim()
+        : (validProfPreset && validProfPreset.startsWith('user:') ? validProfPreset.slice(5) : (validProfPreset === 'custom' ? acT('presetCustom') : null));
+      const tag = pName ? `${pName} · ` : '';
+      lbl.textContent = `${host} (${tag}${p.threshold ?? v.threshold} dB, ${p.ratio ?? v.ratio}:1)`;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'mini';
@@ -608,7 +740,7 @@
 
   $('#optLimSw').addEventListener('change', async () => {
     const nextLim = { ...(state.limiter || { ceiling: -1 }), enabled: $('#optLimSw').checked };
-    await api.storage.sync.set({ limiter: nextLim });
+    await api.storage.sync.set({ limiter: nextLim, preset: 'custom' });
     render();
   });
   $('#opt-ceiling').addEventListener('input', () => {
@@ -617,27 +749,39 @@
   $('#opt-ceiling').addEventListener('change', async () => {
     const ceiling = clamp($('#opt-ceiling').value, -24, -0.1);
     const nextLim = { ...(state.limiter || { enabled: false }), ceiling };
-    await api.storage.sync.set({ limiter: nextLim });
+    await api.storage.sync.set({ limiter: nextLim, preset: 'custom' });
     render();
   });
 
   $('#optPresetSel').addEventListener('change', async () => {
     const val = $('#optPresetSel').value;
-    if (PRESETS[val]) {
-      await api.storage.sync.set({ preset: val, ...PRESETS[val] });
-    } else if (val.startsWith('user:')) {
-      const p = state.userPresets && state.userPresets[val.slice(5)];
-      if (p) await api.storage.sync.set({ preset: val, ...p });
+    if (val === 'custom') {
+      await api.storage.sync.set({ preset: 'custom' });
+    } else {
+      const params = acGetPresetParams(val, state.userPresets);
+      if (params) await api.storage.sync.set({ preset: val, ...params });
     }
     render();
   });
 
+  $('#optRestoreBuiltinBtn').addEventListener('click', async () => {
+    const params = acGetPresetParams('ffz');
+    await api.storage.sync.set({ preset: 'ffz', ...params });
+    render();
+  });
+
+  $('#upNameInput').addEventListener('input', () => showErr('#upError', ''));
   $('#upForm').addEventListener('submit', async e => {
     e.preventDefault();
-    const name = $('#upNameInput').value.trim();
-    if (!name) return;
-    const p = {};
-    for (const k of Object.keys(RANGES)) p[k] = state[k];
+    const check = acValidateUserPresetName($('#upNameInput').value, state.userPresets);
+    if (!check.ok) {
+      showErr('#upError', acT(check.reason));
+      $('#upNameInput').focus();
+      return;
+    }
+    showErr('#upError', '');
+    const name = check.name;
+    const p = acNormalizePresetParams(state, AC_PRESETS.ffz);
     const next = { ...(state.userPresets || {}), [name]: p };
     await api.storage.sync.set({ userPresets: next, preset: `user:${name}` });
     $('#upNameInput').value = '';
@@ -894,7 +1038,7 @@
     try { raw = JSON.parse(String(text || '')); } catch { return { error: acT('ieBadFormat') }; }
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: acT('ieBadFormat') };
     const sv = raw.schemaVersion;
-    if (sv !== 2 && sv !== 3) return { error: acT('ieBadFormat') };
+    if (sv !== 2 && sv !== 3 && sv !== 4) return { error: acT('ieBadFormat') };
 
     const isRulesFile = raw.kind === 'rules' || (expectRulesOnly && Array.isArray(raw.corsPersistentRules) && raw.threshold === undefined);
     const excl = Array.isArray(raw.excludedSites)
@@ -915,6 +1059,19 @@
 
     if (expectRulesOnly) return { error: acT('ieBadFormat') };
     const safeMode = raw.mode === 'global' || raw.mode === 'disabled' ? raw.mode : 'allowlist';
+    const normUserPresets = acNormalizeUserPresets(raw.userPresets);
+    const rawProfiles = raw.profiles && typeof raw.profiles === 'object' && !Array.isArray(raw.profiles) ? raw.profiles : {};
+    const normProfiles = {};
+    for (const [h, pr] of Object.entries(rawProfiles)) {
+      if (!pr || typeof pr !== 'object' || Array.isArray(pr)) continue;
+      const copy = { ...pr };
+      if (typeof copy.preset === 'string' && !acIsValidPresetId(copy.preset, normUserPresets)) {
+        copy.preset = 'custom';
+      }
+      normProfiles[h] = copy;
+    }
+    const rawPreset = typeof raw.preset === 'string' ? raw.preset : 'ffz';
+    const safePreset = acIsValidPresetId(rawPreset, normUserPresets) ? rawPreset : 'custom';
     const settings = {
       mode: safeMode,
       lastMode: raw.lastMode === 'global' ? 'global' : 'allowlist',
@@ -922,12 +1079,12 @@
       autoCorsGlobal: raw.autoCorsGlobal === true,
       lang: raw.lang === 'ru' || raw.lang === 'en' ? raw.lang : 'auto',
       theme: raw.theme === 'light' || raw.theme === 'system' ? raw.theme : 'dark',
-      preset: typeof raw.preset === 'string' ? raw.preset : 'ffz',
+      preset: safePreset,
       limiter: raw.limiter && typeof raw.limiter === 'object'
         ? { enabled: raw.limiter.enabled === true, ceiling: clamp(raw.limiter.ceiling ?? -1, -24, -0.1) }
         : { enabled: false, ceiling: -1 },
-      profiles: raw.profiles && typeof raw.profiles === 'object' && !Array.isArray(raw.profiles) ? raw.profiles : {},
-      userPresets: raw.userPresets && typeof raw.userPresets === 'object' && !Array.isArray(raw.userPresets) ? raw.userPresets : {},
+      profiles: normProfiles,
+      userPresets: normUserPresets,
       allowedSites: AceSites.clean(raw.allowedSites),
       excludedSites: excl,
       autoCorsSites: AceSites.clean(raw.autoCorsSites),

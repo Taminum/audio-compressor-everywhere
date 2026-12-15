@@ -70,13 +70,8 @@ const AceIsoAudio = (() => {
   function effectiveDspSettings(settings, pageOrigin) {
     const base = acNormalizeSettings(settings || {});
     if (!pageOrigin) return base;
-    try {
-      const host = new URL(pageOrigin).host.toLowerCase();
-      const prof = base.profiles && base.profiles[host];
-      return prof ? acApplyProfileOver(base, prof) : base;
-    } catch {
-      return base;
-    }
+    const resolved = acResolveProfileEntry(base.profiles, pageOrigin);
+    return resolved.profile ? acApplyProfileOver(base, resolved.profile) : base;
   }
 
   class IsoSession {

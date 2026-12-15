@@ -134,12 +134,21 @@
     <h2 class="lbl" data-i18n="optPresetsTitle"></h2>
     <p class="sub" data-i18n="optPresetsSub"></p>
     <label class="lbl" for="optPresetSel" data-i18n="presetLbl"></label>
-    <select id="optPresetSel" class="half"></select>
+    <div class="row">
+      <select id="optPresetSel" class="half" aria-describedby="optPresetDesc"></select>
+      <button class="mini" id="optRestoreBuiltinBtn" type="button" data-i18n="presetRestoreBuiltinsBtn" data-i18n-title="presetRestoreBuiltinsTip"></button>
+    </div>
+    <p class="sub" id="optPresetDesc" aria-live="polite"></p>
+    <p class="sub" data-i18n="presetApplyNote"></p>
+
+    <h3 class="sublbl" data-i18n="presetBuiltinTitle"></h3>
+    <div id="builtinPresetList"></div>
 
     <form class="row add" id="upForm">
       <input id="upNameInput" type="text" maxlength="40" autocomplete="off" data-i18n-placeholder="upPlaceholder">
       <button class="mini" id="upSaveBtn" type="submit" data-i18n="upSave"></button>
     </form>
+    <p class="err" id="upError" role="alert" hidden></p>
     <h3 class="sublbl" data-i18n="upTitle"></h3>
     <div id="userPresetList"></div>
     <h3 class="sublbl" data-i18n="profListTitle"></h3>
@@ -280,6 +289,7 @@
   </section>
 
   <script src="../sites.js"></script>
+  <script src="../core_presets.js"></script>
   <script src="i18n.js"></script>
   <script src="options.js"></script>
 </body>
