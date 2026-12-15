@@ -3,9 +3,14 @@
 
   const sessions = new Map();
   const stoppingNow = new Set();
+  const startGenByTab = new Map();
+  const canceledGenByTab = new Map();
+  let localStartSeq = 0;
   const peakBuf = new Float32Array(1024);
   let meterTargetTabId = null;
   let meterTimer = 0;
+  let meterPort = null;
+  let meterTicksSent = 0;
 
   function peakOf(an) {
     if (!an) return 0;
@@ -33,8 +38,15 @@
     }
   }
 
+  function clearSuspendTimer(sess) {
+    if (sess && sess.suspendTimer) {
+      clearTimeout(sess.suspendTimer);
+      sess.suspendTimer = 0;
+    }
+  }
+
   function stopMeterIfIdle() {
-    if (meterTargetTabId !== null && sessions.has(meterTargetTabId)) return;
+    if (meterPort && meterTargetTabId !== null && sessions.has(meterTargetTabId)) return;
     meterTargetTabId = null;
     if (meterTimer) {
       clearInterval(meterTimer);
@@ -43,7 +55,10 @@
   }
 
   function emitMeterTick() {
-    if (meterTargetTabId === null) return;
+    if (meterTargetTabId === null || !meterPort) {
+      stopMeterIfIdle();
+      return;
+    }
     const sess = sessions.get(meterTargetTabId);
     if (!sess || sess.closed) {
       stopMeterIfIdle();
@@ -53,8 +68,8 @@
     const outLin = peakOf(sess.outAn);
     const outVal = acToDb(outLin);
     const reduction = sess.dsp && sess.dsp.comp ? Number(sess.dsp.comp.reduction || 0) : 0;
-    chrome.runtime
-      .sendMessage({
+    try {
+      meterPort.postMessage({
         type: 'cr:meterTick',
         tabId: sess.tabId,
         in: inVal,
@@ -62,16 +77,20 @@
         reduction: sess.abBypass ? 0 : reduction,
         clip: outLin >= 0.985,
         ctxState: sess.ac ? sess.ac.state : 'closed',
-      })
-      .catch(() => {
-        // Попап закрыт — прекращаем опрос метра во избежание лишнего CPU
-        meterTargetTabId = null;
-        stopMeterIfIdle();
       });
+      meterTicksSent++;
+    } catch {
+      meterPort = null;
+      meterTargetTabId = null;
+      if (meterTimer) {
+        clearInterval(meterTimer);
+        meterTimer = 0;
+      }
+    }
   }
 
   function setMeterTarget(tabId) {
-    if (tabId === null || tabId === undefined) {
+    if (tabId === null || tabId === undefined || !meterPort) {
       meterTargetTabId = null;
       if (meterTimer) {
         clearInterval(meterTimer);
@@ -86,11 +105,30 @@
     emitMeterTick();
   }
 
+  chrome.runtime.onConnect.addListener(port => {
+    if (!port || port.name !== 'cr-meter') return;
+    if (meterPort && meterPort !== port) {
+      try { meterPort.disconnect(); } catch {}
+    }
+    meterPort = port;
+    port.onMessage.addListener(msg => {
+      if (!msg || msg.type !== 'watch') return;
+      setMeterTarget(msg.tabId ?? null);
+    });
+    port.onDisconnect.addListener(() => {
+      if (meterPort === port) {
+        meterPort = null;
+        setMeterTarget(null);
+      }
+    });
+  });
+
   async function releaseSession(tabId, reason, notifySw) {
     const sess = sessions.get(tabId);
     if (!sess || sess.closed) return false;
     stoppingNow.add(tabId);
     sess.closed = true;
+    clearSuspendTimer(sess);
     sessions.delete(tabId);
     if (meterTargetTabId === tabId) setMeterTarget(null);
 
@@ -111,6 +149,10 @@
       try { if (n) n.disconnect(); } catch {}
     }
 
+    if (notifySw) {
+      chrome.runtime.sendMessage({ type: 'offscreen:ended', tabId, reason: reason || 'track_ended' }).catch(() => {});
+    }
+
     for (const t of sess.tracks) {
       try { t.onended = null; } catch {}
       try { t.stop(); } catch {}
@@ -124,17 +166,19 @@
     }
 
     stoppingNow.delete(tabId);
-    if (notifySw) {
-      chrome.runtime.sendMessage({ type: 'offscreen:ended', tabId, reason: reason || 'track_ended' }).catch(() => {});
-    }
     return true;
   }
 
   async function startSession(msg) {
     const { tabId, streamId, effective, abBypass, tabMuted } = msg;
+    const myGen = Number.isInteger(msg.startGen) ? msg.startGen : ++localStartSeq;
+    startGenByTab.set(tabId, myGen);
+    const isCanceled = () => startGenByTab.get(tabId) !== myGen || (canceledGenByTab.get(tabId) || 0) >= myGen;
+
     if (sessions.has(tabId)) {
       await releaseSession(tabId, 'restart', false);
     }
+    if (isCanceled()) return { ok: false, reason: 'start_aborted' };
 
     let stream = null;
     try {
@@ -151,6 +195,11 @@
       return { ok: false, reason: 'capture_failed', err: String(err && err.message ? err.message : err) };
     }
 
+    if (isCanceled()) {
+      for (const t of stream.getTracks()) { try { t.stop(); } catch {} }
+      return { ok: false, reason: 'start_aborted' };
+    }
+
     const vTracks = stream.getVideoTracks();
     for (const vt of vTracks) {
       try { vt.stop(); } catch {}
@@ -165,12 +214,21 @@
     try {
       ac = new AudioContext();
       if (ac.state === 'suspended') {
-        await ac.resume().catch(() => {});
+        await Promise.race([
+          ac.resume().catch(() => {}),
+          new Promise(r => setTimeout(r, 1500)),
+        ]);
+      }
+      if (isCanceled()) {
+        for (const t of stream.getTracks()) { try { t.stop(); } catch {} }
+        if (ac.state !== 'closed') { try { await ac.close(); } catch {} }
+        return { ok: false, reason: 'start_aborted' };
       }
       if (ac.state !== 'running') {
+        const failReason = 'ctx_' + ac.state;
         for (const t of stream.getTracks()) { try { t.stop(); } catch {} }
         try { await ac.close(); } catch {}
-        return { ok: false, reason: 'ctx_' + ac.state };
+        return { ok: false, reason: failReason };
       }
 
       const src = ac.createMediaStreamSource(stream);
@@ -205,6 +263,7 @@
         effective: effNorm,
         abBypass: !!abBypass,
         tabMuted: !!tabMuted,
+        suspendTimer: 0,
         closed: false,
       };
       sessions.set(tabId, sess);
@@ -215,8 +274,25 @@
         }
       };
       ac.onstatechange = () => {
-        if (ac.state === 'closed' && !sess.closed && !stoppingNow.has(tabId)) {
+        if (sess.closed || stoppingNow.has(tabId)) return;
+        if (ac.state === 'running') {
+          clearSuspendTimer(sess);
+          return;
+        }
+        if (ac.state === 'closed') {
           releaseSession(tabId, 'ctx_closed', true);
+          return;
+        }
+        if (ac.state === 'suspended' || ac.state === 'interrupted') {
+          ac.resume().catch(() => {});
+          if (!sess.suspendTimer) {
+            sess.suspendTimer = setTimeout(() => {
+              sess.suspendTimer = 0;
+              if (!sess.closed && !stoppingNow.has(tabId) && sess.ac && sess.ac.state !== 'running') {
+                releaseSession(tabId, 'ctx_' + sess.ac.state, true);
+              }
+            }, 2500);
+          }
         }
       };
 
@@ -267,8 +343,20 @@
         return;
       }
       if (msg.type === 'offscreen:stop') {
+        const curGen = startGenByTab.get(msg.tabId) || localStartSeq;
+        canceledGenByTab.set(msg.tabId, Math.max(canceledGenByTab.get(msg.tabId) || 0, Number(msg.stopGen || curGen)));
         const stopped = await releaseSession(msg.tabId, msg.reason || 'user_stop', false);
-        sendResponse({ ok: true, stopped, activeCount: sessions.size });
+        sendResponse({ ok: true, stopped, activeCount: sessions.size, activeTabs: [...sessions.keys()] });
+        return;
+      }
+      if (msg.type === 'offscreen:list') {
+        sendResponse({
+          ok: true,
+          activeCount: sessions.size,
+          activeTabs: [...sessions.keys()],
+          meterActive: !!(meterTimer && meterPort),
+          meterTicksSent,
+        });
         return;
       }
       if (msg.type === 'offscreen:tabMute') {
@@ -315,6 +403,10 @@
   });
 
   const stopAllOnUnload = () => {
+    if (meterPort) {
+      try { meterPort.disconnect(); } catch {}
+      meterPort = null;
+    }
     setMeterTarget(null);
     for (const tabId of [...sessions.keys()]) {
       releaseSession(tabId, 'offscreen_unload', false);

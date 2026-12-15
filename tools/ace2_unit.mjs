@@ -465,6 +465,9 @@ function buildSynthMp4({ moovAtEnd = false, drmBox = null, sampleCount = 4, samp
   if (fs.existsSync(path.join(crDist, 'manifest.json'))) {
     const mf = JSON.parse(fs.readFileSync(path.join(crDist, 'manifest.json'), 'utf8'));
     const offCode = fs.readFileSync(path.join(crDist, 'offscreen.js'), 'utf8');
+    const bgCode = fs.readFileSync(path.join(crDist, 'background.js'), 'utf8');
+    const popCode = fs.readFileSync(path.join(crDist, 'popup', 'popup.js'), 'utf8');
+    const sendTypes = [...offCode.matchAll(/sendMessage\s*\(\s*\{\s*type:\s*['"]([^'"]+)['"]/g)].map(m => m[1]);
     check('Built Chromium MV3 bundle uses minimal tabCapture permissions and zero element-hook',
       mf.manifest_version === 3 &&
       mf.version === crVer &&
@@ -472,10 +475,19 @@ function buildSynthMp4({ moovAtEnd = false, drmBox = null, sampleCount = 4, samp
       !('content_scripts' in mf) &&
       JSON.stringify([...mf.permissions].sort()) === JSON.stringify(['activeTab', 'offscreen', 'storage', 'tabCapture']) &&
       offCode.includes("chromeMediaSource: 'tab'") &&
-      !offCode.includes('createMediaElementSource'));
+      !offCode.includes('createMediaElementSource') &&
+      offCode.includes('chrome.runtime.onConnect') &&
+      sendTypes.length === 1 && sendTypes[0] === 'offscreen:ended' &&
+      bgCode.includes('pendingStarts') &&
+      bgCode.includes('enforceExclusionsOnActiveSessions') &&
+      bgCode.includes('emergencyResetOffscreen') &&
+      popCode.includes("chrome.runtime.connect({ name: 'cr-meter' })"));
   } else {
     check('chromium MV3 build exists (run python build.py --chromium first)', false);
   }
+  const enI18n = fs.readFileSync(path.join(ROOT, 'src', 'core', 'i18n.js'), 'utf8');
+  check('Chromium MV3 P0 i18n keys exist in EN and RU',
+    enI18n.includes('crOffscreenReset:') && enI18n.includes('crExcludedStopped:'));
 })();
 console.log(failed ? `FAILED: ${failed}` : 'ALL PASS');
 process.exit(failed ? 1 : 0);

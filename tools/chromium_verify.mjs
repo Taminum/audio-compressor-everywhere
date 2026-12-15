@@ -113,6 +113,60 @@ public class WCheck {
   return { ok: /MATCH=0$/.test(out), detail: out };
 }
 
+async function measureBrowserResources(rootPid, windowMs = 1500) {
+  const sampleTree = () => {
+    const ps = `
+$root = ${rootPid}
+$edges = @{}
+Get-CimInstance Win32_Process | ForEach-Object {
+  $p = [int]$_.ParentProcessId
+  if (-not $edges.ContainsKey($p)) { $edges[$p] = New-Object System.Collections.Generic.List[int] }
+  $edges[$p].Add([int]$_.ProcessId)
+}
+$tree = New-Object System.Collections.Generic.HashSet[int]
+[void]$tree.Add($root)
+$q = New-Object System.Collections.Generic.Queue[int]
+$q.Enqueue($root)
+while ($q.Count -gt 0) {
+  $cur = $q.Dequeue()
+  if ($edges.ContainsKey($cur)) {
+    foreach ($ch in $edges[$cur]) { if ($tree.Add($ch)) { $q.Enqueue($ch) } }
+  }
+}
+$cpuMs = 0.0; $ws = 0L; $priv = 0L; $cnt = 0
+foreach ($procId in $tree) {
+  try {
+    $pr = [System.Diagnostics.Process]::GetProcessById($procId)
+    $cpuMs += $pr.TotalProcessorTime.TotalMilliseconds
+    $ws += $pr.WorkingSet64
+    $priv += $pr.PrivateMemorySize64
+    $cnt++
+  } catch {}
+}
+"$cnt|$cpuMs|$ws|$priv|$([Environment]::ProcessorCount)"
+`;
+    const line = execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { encoding: 'utf8', timeout: 10000 }).trim().split(/\r?\n/).pop() || '';
+    const [cnt, cpuMs, ws, priv, cores] = line.split('|').map(Number);
+    return { cnt: cnt || 0, cpuMs: cpuMs || 0, ws: ws || 0, priv: priv || 0, cores: cores || 1 };
+  };
+  const s0 = sampleTree();
+  const t0 = Date.now();
+  await sleep(windowMs);
+  const dtWall = Math.max(100, Date.now() - t0);
+  const s1 = sampleTree();
+  const dCpu = Math.max(0, s1.cpuMs - s0.cpuMs);
+  const cpuCorePct = +((dCpu / dtWall) * 100).toFixed(1);
+  const cpuSystemPct = +((dCpu / (dtWall * s1.cores)) * 100).toFixed(2);
+  return {
+    pids: s1.cnt,
+    workingSetMB: +(s1.ws / (1024 * 1024)).toFixed(1),
+    privateMB: +(s1.priv / (1024 * 1024)).toFixed(1),
+    cpuCorePct,
+    cpuSystemPct,
+    windowMs: dtWall,
+  };
+}
+
 function startServers() {
   const reqCounts = { wav1: 0, wav2: 0, nocorsWav: 0 };
   return new Promise(async resolve => {
@@ -372,11 +426,12 @@ async function runBrowserSuite(suiteName, binPath, port, srv, fullSilenceCheck) 
     await sleep(700);
     await evalPage(c0, `document.querySelector('#a').play().catch(()=>{})`);
     await sleep(300);
+    const resIdleOff = await measureBrowserResources(proc.pid, 1500);
     const stIdle = await evalSw(`(async()=>{ const [t] = await chrome.tabs.query({ active: true, currentWindow: true }); const off = await hasOffscreenDocument(); return { tabId: t?.id, off, activeCount: sessionsMap.size }; })()`);
     check(suiteName, 'clean-idle-no-capture-until-start', stIdle.off === false && stIdle.activeCount === 0, stIdle);
     const tabId1 = stIdle.tabId;
 
-    // 3. Запуск через реальный Popup (Extensions.triggerAction -> Start), проверка прав/UI/7 пресетов
+    // 3. Запуск через реальный Popup (Extensions.triggerAction -> Start), проверка прав/UI/7 пресетов + повторное открытие + live-метр без будильника SW
     const reqBefore = srv.reqCounts.wav1;
     const t1Target = await activeTabForUrl('/player.html');
     const popPre = await triggerPopupAndRun(
@@ -391,15 +446,33 @@ async function runBrowserSuite(suiteName, binPath, port, srv, fullSilenceCheck) 
       `(async()=>{ const s = sessionsMap.get(${tabId1}); if(!s) return false; const o = await chrome.runtime.sendMessage({ type: 'offscreen:state', tabId: ${tabId1} }).catch(()=>null); return !!(o && o.active && o.ctxState === 'running'); })()`
     );
     await sleep(250);
-    // Считываем состояние активного Popup отдельно (offscreen уже запущен, Edge больше не закрывает popup)
+    // Считываем состояние повторно открытого Popup (в т.ч. в Edge после авто-закрытия при createDocument) и проверяем live-метр при открытом окне
     const popUiActive = await triggerPopupAndRun(
       t1Target.targetId,
-      `(() => ({
-        btnText: document.getElementById('captureBtn').textContent,
-        statusText: document.getElementById('statusText').textContent,
-        grVal: document.getElementById('grVal').textContent,
-      }))()`
+      `(async () => {
+        await new Promise(r => setTimeout(r, 420));
+        return {
+          btnText: document.getElementById('captureBtn').textContent,
+          btnActiveClass: document.getElementById('captureBtn').classList.contains('active'),
+          statusText: document.getElementById('statusText').textContent,
+          grVal: document.getElementById('grVal').textContent,
+          abVisible: !document.getElementById('abRow').hidden,
+        };
+      })()`
     );
+    const meterAtOpen = await evalSw(`chrome.runtime.sendMessage({ type: 'offscreen:list' })`);
+    await sleep(300);
+    const meterAfterClose0 = await evalSw(`chrome.runtime.sendMessage({ type: 'offscreen:list' })`);
+    const resOneTabOn = await measureBrowserResources(proc.pid, 1500);
+    const meterAfterClose1 = await evalSw(`chrome.runtime.sendMessage({ type: 'offscreen:list' })`);
+    check(suiteName, 'meter-stops-on-popup-close-and-edge-reopen-ui-unambiguous',
+      popUiActive.btnActiveClass === true && popUiActive.abVisible === true &&
+      /Active \(Tab Capture\)/i.test(popUiActive.statusText) &&
+      meterAtOpen.meterTicksSent > 0 &&
+      meterAfterClose1.meterActive === false &&
+      meterAfterClose1.meterTicksSent === meterAfterClose0.meterTicksSent,
+      { popUiActive, ticksOpen: meterAtOpen.meterTicksSent, ticks0: meterAfterClose0.meterTicksSent, ticks1: meterAfterClose1.meterTicksSent, activeAfterClose: meterAfterClose1.meterActive });
+
     const stAfterStart = await evalSw(`(async()=>{
       const badge = await chrome.action.getBadgeText({ tabId: ${tabId1} });
       const off = await chrome.runtime.sendMessage({ type: 'offscreen:state', tabId: ${tabId1} });
@@ -425,6 +498,7 @@ async function runBrowserSuite(suiteName, binPath, port, srv, fullSilenceCheck) 
       offscreenBaseLatencyMs: stAfterStart.off?.baseLatency != null ? +(stAfterStart.off.baseLatency * 1000).toFixed(2) : null,
       offscreenOutputLatencyMs: stAfterStart.off?.outputLatency != null ? +(stAfterStart.off.outputLatency * 1000).toFixed(2) : null,
       offscreenHeapMB: offHeapMB,
+      resources: { idleOff: resIdleOff, oneTabOn: resOneTabOn, twoTabsOn: null },
       audioIsolationMode: 'headless-disable-audio-output-fake',
     };
     const popStart = { ...popPre, ...popUiActive };
@@ -542,7 +616,22 @@ async function runBrowserSuite(suiteName, binPath, port, srv, fullSilenceCheck) 
       !diagStr.includes('127.0.0.1') && !diagStr.includes('http://') && !('streamId' in optInfo.diag) && optInfo.diag.variant === 'chromium-mv3',
       { profRes, optInfo });
 
-    // 9. No-CORS cross-origin media inside page + Multi-tab independent capture + Close tab cleanup
+    // 9. No-CORS cross-origin media inside page + Multi-tab independent capture + Resources + Watchdog suspend fail-open + Close tab cleanup
+    const lOffPre2 = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    const offPre2T = lOffPre2.find(t => t.url === `chrome-extension://${extId}/offscreen.html`);
+    if (offPre2T) {
+      const ocHook = await cdp(offPre2T.webSocketDebuggerUrl);
+      await ocHook.send('Runtime.evaluate', {
+        expression: `(() => {
+          window.__origTestAc = window.AudioContext;
+          window.AudioContext = class extends window.__origTestAc {
+            constructor(...a) { super(...a); window.__lastTestAc = this; }
+          };
+        })()`,
+      });
+      ocHook.ws.close();
+    }
+
     const tab2Res = await evalSw(`chrome.tabs.create({ url: '${srv.A}/nocors.html', active: true })`);
     const tabId2 = tab2Res.id;
     await sleep(800);
@@ -559,14 +648,75 @@ async function runBrowserSuite(suiteName, binPath, port, srv, fullSilenceCheck) 
     );
     await sleep(300);
     const multiSt = await evalSw(`(async()=>{ return { count: sessionsMap.size, s1: await chrome.runtime.sendMessage({ type: 'offscreen:state', tabId: ${tabId1} }), s2: await chrome.runtime.sendMessage({ type: 'offscreen:state', tabId: ${tabId2} }) }; })()`);
+    if (suiteMetrics[suiteName]) {
+      suiteMetrics[suiteName].resources.twoTabsOn = await measureBrowserResources(proc.pid, 1500);
+    }
+
+    // Проверка P0.2 watchdog fail-open при невосстановимом suspended AudioContext на tabId2 (tabId1 остаётся активной!)
+    if (offPre2T) {
+      const lOffSusp = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+      const offT = lOffSusp.find(t => t.url === `chrome-extension://${extId}/offscreen.html`);
+      if (offT) {
+        const ocSusp = await cdp(offT.webSocketDebuggerUrl);
+        await ocSusp.send('Runtime.evaluate', {
+          expression: `(() => {
+            if (window.__origTestAc) window.AudioContext = window.__origTestAc;
+            const ac = window.__lastTestAc;
+            if (ac) { ac.resume = () => Promise.resolve(); ac.suspend().catch(() => {}); }
+            return !!ac;
+          })()`,
+        });
+        ocSusp.ws.close();
+      }
+      await sleep(2900);
+    }
+    const afterSusp2 = await evalSw(`(async()=>{ return { count: sessionsMap.size, has1: sessionsMap.has(${tabId1}), has2: sessionsMap.has(${tabId2}), reason2: lastStopByTab.get(${tabId2}) || '', s1: await chrome.runtime.sendMessage({ type: 'offscreen:state', tabId: ${tabId1} }) }; })()`);
+    const tab2Audio = await evalPage(c2, `(() => { const a = document.querySelector('#a'); return a ? { paused: a.paused, muted: a.muted } : null; })()`);
     await evalSw(`chrome.tabs.remove(${tabId2})`);
     c2.ws.close();
     await sleep(400);
     const afterClose2 = await evalSw(`(async()=>{ return { count: sessionsMap.size, s1: await chrome.runtime.sendMessage({ type: 'offscreen:state', tabId: ${tabId1} }) }; })()`);
-    check(suiteName, 'multi-tab-nocors-and-tab-close-isolation',
+    check(suiteName, 'multi-tab-nocors-watchdog-suspend-and-tab-close-isolation',
       multiSt.count === 2 && multiSt.s1.active === true && multiSt.s2.active === true && multiSt.s2.reduction <= -5 &&
+      afterSusp2.count === 1 && afterSusp2.has1 === true && afterSusp2.has2 === false &&
+      (afterSusp2.reason2 === 'ctx_suspended' || afterSusp2.reason2 === 'ctx_interrupted') &&
+      afterSusp2.s1.active === true && afterSusp2.s1.reduction <= -5 &&
+      tab2Audio && tab2Audio.paused === false &&
       afterClose2.count === 1 && afterClose2.s1.active === true,
-      { multiSt, afterClose2 });
+      { multiSt, afterSusp2, tab2Audio, afterClose2 });
+
+    // 9b. P0.3: Добавление активного домена в исключения через настройки немедленно останавливает non-forced захват
+    const optExclTab = await fetch(`http://127.0.0.1:${port}/json/new?chrome-extension://${extId}/options/options.html`, { method: 'PUT' }).then(r => r.json());
+    const ocExcl = await cdp(optExclTab.webSocketDebuggerUrl);
+    await ocExcl.send('Runtime.enable');
+    await sleep(450);
+    await evalPage(ocExcl, `(() => {
+      document.getElementById('exclInput').value = '127.0.0.1';
+      document.getElementById('exclAddBtn').click();
+      return true;
+    })()`);
+    await sleep(450);
+    ocExcl.ws.close();
+    await fetch(`http://127.0.0.1:${port}/json/close/${optExclTab.id}`).catch(() => {});
+    const afterExclAdd = await evalSw(`(async()=>{ return { count: sessionsMap.size, offOpen: await hasOffscreenDocument(), badge: await chrome.action.getBadgeText({ tabId: ${tabId1} }), reason: lastStopByTab.get(${tabId1}) || '' }; })()`);
+    const audioAfterExcl = await evalPage(c0, `(() => { const a = document.querySelector('#a'); return a ? { paused: a.paused, muted: a.muted } : null; })()`);
+    await evalSw(`(async()=>{ const st = await loadSettings(); st.excludedSites = crDefaultExclusions(); await persistSettings(st); })()`);
+    check(suiteName, 'adding-active-host-to-exclusions-stops-nonforced-capture',
+      afterExclAdd.count === 0 && afterExclAdd.offOpen === false && afterExclAdd.badge === '' &&
+      afterExclAdd.reason === 'excluded' && audioAfterExcl && audioAfterExcl.paused === false,
+      { afterExclAdd, audioAfterExcl });
+
+    // Перезапуск захвата на tabId1 для теста 10 (same-origin / cross-origin)
+    await c0.send('Page.bringToFront');
+    await evalPage(c0, `document.querySelector('#a').play().catch(()=>{})`);
+    await sleep(250);
+    const t1ReTarget = await activeTabForUrl('/player.html');
+    await triggerPopupAndRun(
+      t1ReTarget.targetId,
+      `(() => { document.getElementById('captureBtn').click(); return true; })()`,
+      `(async()=>{ const s = sessionsMap.get(${tabId1}); if(!s) return false; const o = await chrome.runtime.sendMessage({ type: 'offscreen:state', tabId: ${tabId1} }).catch(()=>null); return !!(o && o.active); })()`
+    );
+    await sleep(300);
 
     // 10. Same-origin navigation preserves capture; Cross-origin navigation stops capture automatically
     await c0.send('Page.bringToFront');
@@ -586,19 +736,76 @@ async function runBrowserSuite(suiteName, binPath, port, srv, fullSilenceCheck) 
       crossAudioSnap && crossAudioSnap.muted === false,
       { stSameNav, stCrossNav, crossAudioSnap });
 
-    // 11. Stop restores native audio without reload + SW reconcile after offscreen failure + EME neutral check
+    // 11. Stop restores native audio without reload + SW reconcile after offscreen failure + P0.1 start-race + P0.2 emergency reset
     await c0.send('Page.navigate', { url: srv.A + '/player.html' });
     await sleep(600);
     await evalPage(c0, `document.querySelector('#a').play().catch(()=>{})`);
     await sleep(300);
     const t3Target = await activeTabForUrl('/player.html');
-    await triggerPopupAndRun(
+
+    // 11a. P0.1: Смена origin в момент async startTabSession + конкурентный start/stop не оставляют orphan capture
+    const raceSid1 = await triggerPopupAndRun(
       t3Target.targetId,
+      `(async () => new Promise(r => chrome.tabCapture.getMediaStreamId({ targetTabId: ${tabId1} }, r)))()`
+    );
+    const raceNavRes = await evalSw(`(async()=>{
+      const origEnsure = ensureOffscreenDocument;
+      let sawPending = false;
+      ensureOffscreenDocument = async () => {
+        sawPending = pendingStarts.has(${tabId1}) && hasActiveOrPending();
+        await new Promise(r => setTimeout(r, 220));
+        return origEnsure();
+      };
+      try {
+        const pStart = startTabSession({ tabId: ${tabId1}, streamId: ${JSON.stringify(raceSid1)}, url: '${srv.A}/player.html', force: false });
+        setTimeout(() => { chrome.tabs.update(${tabId1}, { url: '${srv.B}/' }).catch(()=>{}); }, 40);
+        const res = await pStart;
+        await new Promise(r => setTimeout(r, 350));
+        const capTabs = await new Promise(r => chrome.tabCapture.getCapturedTabs(r));
+        return { res, sawPending, activeCount: sessionsMap.size, pendingCount: pendingStarts.size, offOpen: await hasOffscreenDocument(), capActive: capTabs.filter(t => t.status === 'active').length };
+      } finally {
+        ensureOffscreenDocument = origEnsure;
+      }
+    })()`);
+    await c0.send('Page.navigate', { url: srv.A + '/player.html' });
+    await sleep(600);
+    await evalPage(c0, `document.querySelector('#a').play().catch(()=>{})`);
+    await sleep(250);
+    const t3Target2 = await activeTabForUrl('/player.html');
+    const raceSid2 = await triggerPopupAndRun(
+      t3Target2.targetId,
+      `(async () => new Promise(r => chrome.tabCapture.getMediaStreamId({ targetTabId: ${tabId1} }, r)))()`
+    );
+    const raceStopRes = await evalSw(`(async()=>{
+      const origEnsure = ensureOffscreenDocument;
+      ensureOffscreenDocument = async () => {
+        await new Promise(r => setTimeout(r, 220));
+        return origEnsure();
+      };
+      try {
+        const pStart = startTabSession({ tabId: ${tabId1}, streamId: ${JSON.stringify(raceSid2)}, url: '${srv.A}/player.html', force: false });
+        const [rStart, rStop] = await Promise.all([pStart, new Promise(r => setTimeout(() => stopTabSession(${tabId1}, 'user_stop').then(r), 40))]);
+        await new Promise(r => setTimeout(r, 200));
+        const capTabs = await new Promise(r => chrome.tabCapture.getCapturedTabs(r));
+        return { rStart, rStop, activeCount: sessionsMap.size, pendingCount: pendingStarts.size, offOpen: await hasOffscreenDocument(), capActive: capTabs.filter(t => t.status === 'active').length };
+      } finally {
+        ensureOffscreenDocument = origEnsure;
+      }
+    })()`);
+    check(suiteName, 'p0-1-start-race-origin-change-and-concurrent-stop-no-orphan',
+      raceNavRes.sawPending === true && raceNavRes.res.ok === false && raceNavRes.activeCount === 0 &&
+      raceNavRes.pendingCount === 0 && raceNavRes.offOpen === false && raceNavRes.capActive === 0 &&
+      raceStopRes.rStart.ok === false && raceStopRes.activeCount === 0 && raceStopRes.pendingCount === 0 &&
+      raceStopRes.offOpen === false && raceStopRes.capActive === 0,
+      { raceNavRes, raceStopRes });
+
+    // 11b. Неожиданная гибель offscreen -> reconcileState() fail-open + 2-вкладочный аварийный сброс при отказе offscreen:stop
+    await triggerPopupAndRun(
+      t3Target2.targetId,
       `(() => { document.getElementById('captureBtn').click(); return true; })()`,
       `(async()=>{ const s = sessionsMap.get(${tabId1}); if(!s) return false; const o = await chrome.runtime.sendMessage({ type: 'offscreen:state', tabId: ${tabId1} }).catch(()=>null); return !!(o && o.active); })()`
     );
     await sleep(200);
-    // Simulate unexpected offscreen death -> reconcileState() fail-open cleanup
     await evalSw(`(async()=>{ await chrome.offscreen.closeDocument(); initPromise = null; await ensureInit(); })()`);
     await sleep(300);
     const afterOffCrash = await evalSw(`(async()=>{ return { count: sessionsMap.size, badge: await chrome.action.getBadgeText({ tabId: ${tabId1} }), off: await hasOffscreenDocument() }; })()`);
@@ -607,10 +814,10 @@ async function runBrowserSuite(suiteName, binPath, port, srv, fullSilenceCheck) 
       afterOffCrash.count === 0 && afterOffCrash.badge === '' && afterOffCrash.off === false && pagePlayingAfterCrash.paused === false,
       { afterOffCrash, pagePlayingAfterCrash });
 
-    // Clean Start -> Stop roundtrip without reload + neutral EME encrypted check + SW memory-reset reconcile
+    // Clean Start -> Stop roundtrip without reload + SW reconcile (valid + cross-origin/orphan) + Emergency Reset on 2 tabs
     console.log(`[${suiteName}] step 12a: re-start capture after offscreen crash...`);
     await triggerPopupAndRun(
-      t3Target.targetId,
+      t3Target2.targetId,
       `(() => { document.getElementById('captureBtn').click(); return true; })()`,
       `(async()=>{ const s = sessionsMap.get(${tabId1}); if(!s) return false; const o = await chrome.runtime.sendMessage({ type: 'offscreen:state', tabId: ${tabId1} }).catch(()=>null); return !!(o && o.active); })()`
     );
@@ -627,7 +834,7 @@ async function runBrowserSuite(suiteName, binPath, port, srv, fullSilenceCheck) 
     await evalPage(c0, `document.querySelector('#a').dispatchEvent(new Event('encrypted'))`);
     await sleep(200);
     await triggerPopupAndRun(
-      t3Target.targetId,
+      t3Target2.targetId,
       `(() => { document.getElementById('captureBtn').click(); return true; })()`,
       `(async()=>{ return sessionsMap.size === 0 && !(await hasOffscreenDocument()); })()`
     );
@@ -641,6 +848,76 @@ async function runBrowserSuite(suiteName, binPath, port, srv, fullSilenceCheck) 
       finalOff.capTabs.filter(t => t.status === 'active').length === 0 &&
       finalEl.paused === false && finalEl.muted === false,
       { reSwSt, swRevived, finalOff, finalEl });
+
+    // 12d. P0.2: SW restart с cross-origin/orphan capture + Аварийный сброс при отказе offscreen:stop на 2 вкладках
+    await triggerPopupAndRun(
+      t3Target2.targetId,
+      `(() => { document.getElementById('captureBtn').click(); return true; })()`,
+      `(async()=>{ const s = sessionsMap.get(${tabId1}); if(!s) return false; const o = await chrome.runtime.sendMessage({ type: 'offscreen:state', tabId: ${tabId1} }).catch(()=>null); return !!(o && o.active); })()`
+    );
+    const swOrphanCleaned = await evalSw(`(async()=>{
+      await chrome.storage.session.set({ [AC_CR_SESSION_KEY]: {} });
+      sessionsMap = new Map();
+      initPromise = null;
+      await ensureInit();
+      const capTabs = await new Promise(r => chrome.tabCapture.getCapturedTabs(r));
+      return { count: sessionsMap.size, offOpen: await hasOffscreenDocument(), capActive: capTabs.filter(t => t.status === 'active').length };
+    })()`);
+    // Тест 2 вкладок + отказ индивидуального offscreen:stop -> emergencyResetOffscreen сбрасывает обе
+    await triggerPopupAndRun(
+      t3Target2.targetId,
+      `(() => { document.getElementById('captureBtn').click(); return true; })()`,
+      `(async()=>{ const s = sessionsMap.get(${tabId1}); if(!s) return false; const o = await chrome.runtime.sendMessage({ type: 'offscreen:state', tabId: ${tabId1} }).catch(()=>null); return !!(o && o.active); })()`
+    );
+    const tab3Res = await evalSw(`chrome.tabs.create({ url: '${srv.A}/nocors.html', active: true })`);
+    const tabId3 = tab3Res.id;
+    await sleep(700);
+    const list3 = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    const p3Info = list3.find(t => t.url === srv.A + '/nocors.html');
+    const c3 = await cdp(p3Info.webSocketDebuggerUrl);
+    await evalPage(c3, `document.querySelector('#a').play().catch(()=>{})`);
+    await sleep(250);
+    const t3New = await activeTabForUrl('/nocors.html');
+    await triggerPopupAndRun(
+      t3New.targetId,
+      `(() => { document.getElementById('captureBtn').click(); return true; })()`,
+      `(async()=>{ const s = sessionsMap.get(${tabId3}); if(!s) return false; const o = await chrome.runtime.sendMessage({ type: 'offscreen:state', tabId: ${tabId3} }).catch(()=>null); return !!(o && o.active); })()`
+    );
+    const emergRes = await evalSw(`(async()=>{
+      const origSend = chrome.runtime.sendMessage.bind(chrome.runtime);
+      let injected = false;
+      chrome.runtime.sendMessage = (m, ...rest) => {
+        if (m && m.type === 'offscreen:stop' && !injected) {
+          injected = true;
+          return Promise.resolve({ ok: false, reason: 'sim_stop_fail' });
+        }
+        return origSend(m, ...rest);
+      };
+      try {
+        await stopTabSession(${tabId1}, 'user_stop');
+      } finally {
+        chrome.runtime.sendMessage = origSend;
+      }
+      const capTabs = await new Promise(r => chrome.tabCapture.getCapturedTabs(r));
+      return {
+        injected,
+        count: sessionsMap.size,
+        offOpen: await hasOffscreenDocument(),
+        reason3: lastStopByTab.get(${tabId3}) || '',
+        badge3: await chrome.action.getBadgeText({ tabId: ${tabId3} }),
+        capActive: capTabs.filter(t => t.status === 'active').length,
+      };
+    })()`);
+    const t3Native = await evalPage(c3, `(() => { const a = document.querySelector('#a'); return a ? { paused: a.paused, muted: a.muted } : null; })()`);
+    await evalSw(`chrome.tabs.remove(${tabId3})`);
+    c3.ws.close();
+    await sleep(300);
+    check(suiteName, 'p0-2-sw-orphan-cleanup-and-emergency-reset-on-stop-failure',
+      swOrphanCleaned.count === 0 && swOrphanCleaned.offOpen === false && swOrphanCleaned.capActive === 0 &&
+      emergRes.injected === true && emergRes.count === 0 && emergRes.offOpen === false &&
+      emergRes.reason3 === 'offscreen_reset' && emergRes.badge3 === '' && emergRes.capActive === 0 &&
+      t3Native && t3Native.paused === false,
+      { swOrphanCleaned, emergRes, t3Native });
 
     // 13. Exclusions default (added custom host or built-in) blocks Start until explicit Force click
     await evalSw(`(async()=>{

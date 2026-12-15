@@ -49,6 +49,7 @@
   let presetFormOpen = false;
   let presetFormErr = '';
   let diagCopied = false;
+  let meterPort = null;
   let mediaDarkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
   function resolveThemeName() {
@@ -122,9 +123,10 @@
     if (!reason) return '';
     if (reason === 'need_gesture') return acT('crNeedGesture');
     if (reason === 'origin_revoked' || reason === 'origin_changed') return acT('crOriginStopped');
-    if (reason === 'track_ended' || reason === 'ctx_closed') return acT('crTrackEnded');
+    if (reason === 'offscreen_reset') return acT('crOffscreenReset');
+    if (reason === 'track_ended' || reason === 'ctx_closed' || reason === 'ctx_suspended' || reason === 'ctx_interrupted') return acT('crTrackEnded');
     if (reason === 'unsupported_url') return acT('crUnsupportedPage');
-    if (reason === 'excluded') return acT('excludedStatus');
+    if (reason === 'excluded') return acT('crExcludedStopped');
     return acT('crCaptureFailed');
   }
 
@@ -319,8 +321,41 @@
     return tab || null;
   }
 
+  function syncMeterPort() {
+    const need = !!(swState.session && swState.offOpen && curTab && Number.isInteger(curTab.id));
+    if (!need) {
+      if (meterPort) {
+        try { meterPort.disconnect(); } catch {}
+        meterPort = null;
+      }
+      return;
+    }
+    if (!meterPort) {
+      try {
+        meterPort = chrome.runtime.connect({ name: 'cr-meter' });
+        meterPort.onMessage.addListener(msg => {
+          if (!msg || msg.type !== 'cr:meterTick') return;
+          if (!swState.session || msg.tabId !== swState.session.tabId) return;
+          updateMeters(msg);
+        });
+        meterPort.onDisconnect.addListener(() => {
+          meterPort = null;
+        });
+      } catch {
+        meterPort = null;
+        return;
+      }
+    }
+    try {
+      meterPort.postMessage({ type: 'watch', tabId: swState.session.tabId });
+    } catch {
+      meterPort = null;
+    }
+  }
+
   async function refreshState() {
-    if (!curTab) curTab = await queryTargetTab();
+    const liveTab = await queryTargetTab();
+    if (liveTab) curTab = liveTab;
     const tabId = curTab && Number.isInteger(curTab.id) ? curTab.id : null;
     const resp = await chrome.runtime.sendMessage({ type: 'cr:getState', tabId }).catch(() => null);
     if (resp && resp.ok) {
@@ -333,7 +368,7 @@
         lastStopReason: resp.lastStopReason || '',
       };
     }
-    chrome.runtime.sendMessage({ type: 'cr:setMeter', tabId: swState.session && tabId !== null ? tabId : null }).catch(() => {});
+    syncMeterPort();
     render();
     document.body.dataset.aceReady = '1';
   }
@@ -572,15 +607,14 @@
     chrome.runtime.openOptionsPage();
   });
 
-  chrome.runtime.onMessage.addListener(msg => {
-    if (!msg || msg.type !== 'cr:meterTick') return;
-    if (!swState.session || msg.tabId !== swState.session.tabId) return;
-    updateMeters(msg);
-  });
-
-  window.addEventListener('pagehide', () => {
-    chrome.runtime.sendMessage({ type: 'cr:setMeter', tabId: null }).catch(() => {});
-  });
+  const closeMeterOnLeave = () => {
+    if (meterPort) {
+      try { meterPort.disconnect(); } catch {}
+      meterPort = null;
+    }
+  };
+  window.addEventListener('pagehide', closeMeterOnLeave);
+  window.addEventListener('unload', closeMeterOnLeave);
   window.addEventListener('keydown', ev => {
     if (ev.key === 'Escape' && presetFormOpen) {
       presetFormOpen = false;
