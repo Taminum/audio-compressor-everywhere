@@ -27,6 +27,7 @@
     autoCorsGlobal: false,
     autoCorsSites: [],
     isoAudio: false,
+    voiceDenoise: false,
     corsBridgeRules: [],
     preset: 'ffz',
     threshold: -50,
@@ -70,6 +71,10 @@
     profRow: $('#profRow'),
     profLabel: $('#profLabel'),
     profBtn: $('#profBtn'),
+    denoiseRow: $('#denoiseRow'),
+    denoiseSw: $('#denoiseSw'),
+    denoiseNote: $('#denoiseNote'),
+    denoiseState: $('#denoiseState'),
     abRow: $('#abRow'),
     abBtn: $('#abBtn'),
     forceBtn: $('#forceBtn'),
@@ -196,6 +201,7 @@
     settings.allowedSites = AceSites.clean(settings.allowedSites);
     settings.autoCorsGlobal = settings.autoCorsGlobal === true;
     settings.isoAudio = settings.isoAudio === true;
+    settings.voiceDenoise = settings.voiceDenoise === true;
     settings.autoCorsSites = AceSites.clean(settings.autoCorsSites);
     settings.excludedSites =
       settings.excludedSites === null || !Array.isArray(settings.excludedSites)
@@ -224,6 +230,9 @@
       }
       if (typeof p.preset === 'string') {
         out.preset = acIsValidPresetId(p.preset, settings.userPresets) ? p.preset : 'custom';
+      }
+      if (typeof p.voiceDenoise === 'boolean') {
+        out.voiceDenoise = p.voiceDenoise;
       }
       return out;
     }
@@ -425,6 +434,7 @@
       els.siteRow.hidden = true;
     }
     els.profRow.hidden = !ok;
+    els.denoiseRow.hidden = !ok;
     els.abRow.hidden = !ok;
     els.autoCorsRow.hidden = !ok;
     if (ok && origin) {
@@ -432,6 +442,7 @@
     }
 
     renderProf();
+    renderDenoise();
     renderLimiter();
 
     const e = effective();
@@ -443,6 +454,7 @@
 
     const off = !settings.enabled;
     els.profRow.classList.toggle('disabled', off);
+    els.denoiseRow.classList.toggle('disabled', off);
     els.abRow.classList.toggle('disabled', off);
     els.preset.closest('.section').classList.toggle('disabled', off);
     els.sliders.classList.toggle('disabled', off);
@@ -729,6 +741,8 @@
   function buildAnonymizedDiag(isoDiagRaw = null) {
     const st = bestFrame();
     const d = (st && st.diag) || {};
+    const eff = effective();
+    const pe = profileEntry();
     const activeBackend = st && st.reason === 'active'
       ? (st.detailReason === 'isolated_mp4_active' ? 'isolated_mp4' : 'capture_stream')
       : 'none';
@@ -792,6 +806,18 @@
       autoCompat,
       isoAudio: !!(settings && settings.isoAudio && bridgePermissions && bridgePermissions.hasWebReq && bridgePermissions.hasAllUrls),
       isoActive: Number(d.isoActive) || 0,
+      voiceDenoise: {
+        setting: !!(eff && eff.voiceDenoise),
+        globalDefault: !!(settings && settings.voiceDenoise),
+        profileOverride: pe && pe.profile && typeof pe.profile.voiceDenoise === 'boolean' ? pe.profile.voiceDenoise : null,
+        availableForBackend: activeBackend === 'isolated_mp4',
+        active: !!(isoSess && isoSess.denoiseActive),
+        ready: !!(isoSess && isoSess.denoiseReady),
+        failed: !!(isoSess && isoSess.denoiseFailed),
+        failReason: (isoSess && isoSess.denoiseFailReason) || null,
+        mono: !!(isoSess && isoSess.denoiseMono),
+        wasmHeapBytes: (isoSess && isoSess.denoiseWasmBytes) || 0,
+      },
       isolatedAudio,
       frameType: d.frameType || (frames.size ? 'top' : 'unknown'),
       sourceKind: d.sourceKind || 'none',
@@ -999,6 +1025,7 @@
       els.bridgeEditBtn.hidden = !!errForCand || isRedir || isHexPub || !stable || !origin || AceSites.isExcluded(origin, settings.excludedSites) || AceSites.isExcluded(bridgeCandidate.cdn, settings.excludedSites);
     }
     renderNetDiag(st, redirectBlockedReason);
+    renderDenoise(st);
     // обходить нечего: на странице ни один плеер не обрабатывается
     const noDsp =
       !!st &&
@@ -1116,6 +1143,7 @@
         release: e.release,
         makeupGain: e.makeupGain,
         limiter: { enabled: !!(e.limiter && e.limiter.enabled), ceiling: e.limiter ? e.limiter.ceiling : -1 },
+        voiceDenoise: e.voiceDenoise === true,
       };
     }
     save({ profiles: settings.profiles });
@@ -1128,6 +1156,56 @@
     els.profBtn.textContent = on ? acT('profReset') : acT('profMake');
     els.profRow.classList.toggle('disabled', !settings.enabled);
   };
+
+  function renderDenoise(stOverride) {
+    if (!els.denoiseRow || !settings) return;
+    const e = effective();
+    const on = e.voiceDenoise === true;
+    els.denoiseSw.checked = on;
+    const st = stOverride !== undefined ? stOverride : bestFrame();
+    const d = (st && st.diag) || {};
+    let msg = '';
+    let cls = 'denoise-state';
+
+    if (abBypass || (st && st.reason === 'ab')) {
+      msg = acT('denoiseStatusAb');
+      cls = 'denoise-state warn';
+    } else if (st && st.reason === 'active') {
+      if (st.detailReason === 'isolated_mp4_active') {
+        if (d.isoDenoiseFailed) {
+          msg = acT('denoiseStatusFailed');
+          cls = 'denoise-state warn';
+        } else if (on && d.isoDenoiseActive) {
+          msg = acT('denoiseStatusActive', {
+            mode: acT(d.isoDenoiseMono ? 'denoiseStatusActiveMono' : 'denoiseStatusActiveStereo'),
+          });
+          cls = 'denoise-state ok';
+        } else if (on) {
+          msg = acT('denoiseStatusWarming');
+          cls = 'denoise-state ok';
+        }
+      } else {
+        // Обычный captureStream backend: честно сообщаем о недоступности без авто-переключения на isolated
+        msg = acT('denoiseStatusCaptureStream');
+        cls = on ? 'denoise-state warn' : 'denoise-state';
+      }
+    } else if (on && !(settings.isoAudio && bridgePermissions && bridgePermissions.hasWebReq && bridgePermissions.hasAllUrls)) {
+      msg = acT('denoiseStatusNeedIso');
+      cls = 'denoise-state warn';
+    }
+
+    els.denoiseState.textContent = msg;
+    els.denoiseState.className = cls;
+    els.denoiseState.hidden = !msg;
+  }
+
+  els.denoiseSw.addEventListener('change', () => {
+    const val = !!els.denoiseSw.checked;
+    const L = layer();
+    L.voiceDenoise = val;
+    save(layerPatch({ voiceDenoise: val }));
+    renderDenoise();
+  });
 
   const renderLimiter = () => {
     const e = effective();

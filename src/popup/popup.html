@@ -68,6 +68,21 @@
     <button class="mini" id="profBtn" data-i18n-title="profMakeTip"></button>
   </div>
 
+  <div class="bridge-box denoise-box" id="denoiseRow" hidden>
+    <div class="bridge-head">
+      <span class="prof-label">
+        <span data-i18n="denoiseLabel"></span>
+        <span class="badge-pill" data-i18n="denoiseBeta"></span>
+      </span>
+      <label class="switch" data-i18n-title="denoiseHint">
+        <input type="checkbox" id="denoiseSw">
+        <span></span>
+      </label>
+    </div>
+    <div class="denoise-note" id="denoiseNote" data-i18n="denoiseHint"></div>
+    <div class="denoise-state" id="denoiseState" hidden></div>
+  </div>
+
   <div class="section">
     <div class="preset-head">
       <label class="lbl" for="preset" data-i18n="presetLbl"></label>

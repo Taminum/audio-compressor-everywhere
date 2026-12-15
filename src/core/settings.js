@@ -49,6 +49,8 @@ const AC_DEFAULTS = {
   autoCorsSites: [],
   // 2.4: изолированная обработка progressive MP4 аудио в контексте расширения (без модификации ACAO)
   isoAudio: false,
+  // 2.6: локальное шумоподавление речи RNNoise WASM внутри Isolated MP4 (OFF по умолчанию)
+  voiceDenoise: false,
   // 2.2: экспериментальный CORS-мост (только явно согласованные точные ресурсы { page, cdn, url })
   corsBridgeRules: [],
 };
@@ -145,6 +147,7 @@ function acNormalizeSettings(raw) {
   }
   s.autoCorsGlobal = src.autoCorsGlobal === true;
   s.isoAudio = src.isoAudio === true;
+  s.voiceDenoise = src.voiceDenoise === true;
   if (Array.isArray(src.autoCorsSites)) {
     const seenCors = new Set();
     for (const x of src.autoCorsSites) {
@@ -213,6 +216,9 @@ function acApplyProfileOver(base, profile) {
   }
   if (typeof profile.preset === 'string') {
     out.preset = acIsValidPresetId(profile.preset, base.userPresets) ? profile.preset : 'custom';
+  }
+  if (typeof profile.voiceDenoise === 'boolean') {
+    out.voiceDenoise = profile.voiceDenoise;
   }
   return out;
 }

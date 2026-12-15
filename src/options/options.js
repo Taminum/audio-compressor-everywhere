@@ -22,6 +22,7 @@
     autoCorsGlobal: false,
     autoCorsSites: [],
     isoAudio: false,
+    voiceDenoise: false,
     preset: 'ffz',
     threshold: -50,
     knee: 40,
@@ -62,6 +63,7 @@
     v.allowedSites = AceSites.clean(v.allowedSites);
     v.autoCorsGlobal = v.autoCorsGlobal === true;
     v.isoAudio = v.isoAudio === true;
+    v.voiceDenoise = v.voiceDenoise === true;
     v.autoCorsSites = AceSites.clean(v.autoCorsSites);
     v.excludedSites =
       v.excludedSites === null || !Array.isArray(v.excludedSites)
@@ -316,6 +318,8 @@
     $('#opt-ceiling').value = String(ceil);
     $('#opt-o-ceiling').value = fmtParam('ceiling', ceil);
     $('#optLimCeilRow').classList.toggle('disabled', !$('#optLimSw').checked);
+    const denSw = $('#optDenoiseSw');
+    if (denSw) denSw.checked = v.voiceDenoise === true;
 
     const sel = $('#optPresetSel');
     sel.textContent = '';
@@ -519,7 +523,10 @@
         ? acT(bp.nameKey).split('·')[0].trim()
         : (validProfPreset && validProfPreset.startsWith('user:') ? validProfPreset.slice(5) : (validProfPreset === 'custom' ? acT('presetCustom') : null));
       const tag = pName ? `${pName} · ` : '';
-      lbl.textContent = `${host} (${tag}${p.threshold ?? v.threshold} dB, ${p.ratio ?? v.ratio}:1)`;
+      const dnTag = typeof p.voiceDenoise === 'boolean'
+        ? ` · ${acT(p.voiceDenoise ? 'denoiseProfileOn' : 'denoiseProfileOff')}`
+        : '';
+      lbl.textContent = `${host} (${tag}${p.threshold ?? v.threshold} dB, ${p.ratio ?? v.ratio}:1${dnTag})`;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'mini';
@@ -561,7 +568,7 @@
     const perm = v.permissions || { hasAllUrls: false, hasWebReq: false, origins: [] };
     const lines = [
       `Version: ${api.runtime.getManifest().version}`,
-      `Mode: ${v.mode} (last: ${v.lastMode}, enabled: ${v.enabled}, autoCompatGlobal: ${!!v.autoCorsGlobal}, isoAudio: ${!!v.isoAudio})`,
+      `Mode: ${v.mode} (last: ${v.lastMode}, enabled: ${v.enabled}, autoCompatGlobal: ${!!v.autoCorsGlobal}, isoAudio: ${!!v.isoAudio}, voiceDenoise: ${!!v.voiceDenoise})`,
       `Firefox permissions: allUrls=${!!perm.hasAllUrls}, webRequestBlocking=${!!perm.hasWebReq}, origins=${(perm.origins || []).length}`,
       `Rules: local=${v.corsBridgeRules.filter(r => r.persistence === 'local').length}, session=${v.corsBridgeRules.filter(r => r.persistence === 'session').length}, missingPerms=${v.corsBridgeRules.filter(r => r.action === 'allow' && r.hasPerms === false).length}`,
       `Lists: allowed=${v.allowedSites.length}, excluded=${v.excludedSites.length}, autoCors=${v.autoCorsSites.length}, profiles=${Object.keys(v.profiles).length}`,
@@ -752,6 +759,13 @@
     await api.storage.sync.set({ limiter: nextLim, preset: 'custom' });
     render();
   });
+
+  if ($('#optDenoiseSw')) {
+    $('#optDenoiseSw').addEventListener('change', async () => {
+      await api.storage.sync.set({ voiceDenoise: $('#optDenoiseSw').checked });
+      render();
+    });
+  }
 
   $('#optPresetSel').addEventListener('change', async () => {
     const val = $('#optPresetSel').value;
@@ -955,6 +969,8 @@
         mode: v.mode,
         enabled: !!v.enabled,
         autoCompatGlobal: !!v.autoCorsGlobal,
+        isoAudio: !!v.isoAudio,
+        voiceDenoise: !!v.voiceDenoise,
         permissions: {
           allUrls: !!perm.hasAllUrls,
           webRequest: !!perm.hasWebReq,
@@ -1023,6 +1039,7 @@
       release: v.release,
       makeupGain: v.makeupGain,
       limiter: v.limiter,
+      voiceDenoise: !!v.voiceDenoise,
       profiles: v.profiles,
       userPresets: v.userPresets,
       allowedSites: v.allowedSites,
@@ -1068,6 +1085,9 @@
       if (typeof copy.preset === 'string' && !acIsValidPresetId(copy.preset, normUserPresets)) {
         copy.preset = 'custom';
       }
+      if ('voiceDenoise' in copy && typeof copy.voiceDenoise !== 'boolean') {
+        delete copy.voiceDenoise;
+      }
       normProfiles[h] = copy;
     }
     const rawPreset = typeof raw.preset === 'string' ? raw.preset : 'ffz';
@@ -1077,6 +1097,7 @@
       lastMode: raw.lastMode === 'global' ? 'global' : 'allowlist',
       enabled: safeMode !== 'disabled',
       autoCorsGlobal: raw.autoCorsGlobal === true,
+      voiceDenoise: raw.voiceDenoise === true,
       lang: raw.lang === 'ru' || raw.lang === 'en' ? raw.lang : 'auto',
       theme: raw.theme === 'light' || raw.theme === 'system' ? raw.theme : 'dark',
       preset: safePreset,
@@ -1102,7 +1123,7 @@
       settings,
       rules: safeRules,
       rejectedRules,
-      summary: `${settings.mode} · ${settings.preset} · ${counts} · ${rSum}`,
+      summary: `${settings.mode} · ${settings.preset}${settings.voiceDenoise ? ' · denoise' : ''} · ${counts} · ${rSum}`,
     };
   }
 
