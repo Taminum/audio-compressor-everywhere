@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.6.0] — 2026-12-15 (Firefox)
+
+### Added — Voice Denoise (Beta) for Isolated MP4
+- **Local WebAssembly speech denoiser (`src/wasm-rnnoise/`, `src/wasm/ace_rnnoise_wasm.wasm`):**
+  - Wraps `nnnoiseless` `0.5.2` (`default-features = false`), using the historical `xiph/rnnoise` `v0.1.1` built-in weight set (`BSD-3-Clause`, `weights.rnn`), bundled transparently with `THIRD_PARTY_NOTICES.md` and `LICENSE`.
+  - Deterministic, zero-network offline rebuilds verified via `scripts/build_wasm.py` and `scripts/make_amo_source.py` (`cargo vendor --locked` + normalized `--remap-path-prefix`).
+  - NaN/Inf frame guards in `ace_process_frame()` so malformed decoder frames cannot corrupt GRU recurrent state.
+- **Zero-latency lookahead pipeline inside `Isolated MP4` (`src/iso_audio_worklet.js`, `src/iso_audio_bg.js`):**
+  - Signal path: decoded `PCM → Voice Denoise (48 kHz WASM) → core DSP compressor/limiter → AudioContext.destination`.
+  - Strictly **OFF by default** with zero WASM allocations, zero added latency, and zero CPU overhead when disabled; `AudioContext` preserves native device sample rate (`44.1 / 48 / 96 kHz` supported via internal Hermite resampling).
+  - Separate `L`/`R` `DenoiseState` processing for stereo channels (`> 200 dB` channel isolation) and single-channel `1×` DSP compute (`ptrL` processed, `ptrR` idle) for `mono` tracks (`channels === 1`), while pre-allocating both handles for glitch-free dynamic stereo changes.
+  - Phase-aligned `2`-frame lookahead warm-up from the existing ring buffer plus `10 ms` dry/wet crossfade (`0` extra A/V latency, zero comb-filtering or click glitches on live `OFF ↔ ON`), GRU/FIFO reset on seek/flush, active WASM instance & heap release (`denoiseWasmBytes: 0` in diagnostics; browser module cache may remain until session teardown) when turned off or disposed, and automatic fail-open to normal compression on WASM error.
+- **UI, site profiles & diagnostics (`src/popup/`, `src/options/`, `src/core/settings.js`, `src/core/i18n.js`, `manifests/manifest.firefox.json`):**
+  - Separate `Voice Denoise (Beta)` toggle (`voiceDenoise`, OFF by default) in Popup and Options (**Audio**), independent from compression presets and preserved across per-site profiles and backup/import (migrating pre-2.6 settings safely as `false`).
+  - Clear `Speech only — may distort music` notice and honest backend status (`Unavailable for standard audio engine (captureStream)` while keeping normal compression active).
+  - Scoped `"content_security_policy": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"` strictly to the extension context (no `'unsafe-eval'`, no page CSP weakening, no extra broad host/model permissions).
+  - Extended anonymized diagnostics (`voiceDenoise` status/metrics without URLs or hostnames).
+
 ## [2.5.0] — 2026-12-15 (Firefox)
 
 ### Added — Preset Library & Audio Controls

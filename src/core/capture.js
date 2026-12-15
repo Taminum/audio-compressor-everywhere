@@ -1444,6 +1444,10 @@ function acPushStatus() {
   let active = 0;
   let isoActive = 0;
   let isoNativeMuted = false;
+  let isoDenoiseActive = false;
+  let isoDenoiseReady = false;
+  let isoDenoiseFailed = false;
+  let isoDenoiseMono = false;
   let probing = 0;
   let noSignal = 0;
   let corsAvailable = 0;
@@ -1459,6 +1463,10 @@ function acPushStatus() {
     if (iso.active && !iso.dead) {
       isoActive++;
       active++;
+      if (iso.denoiseActive) isoDenoiseActive = true;
+      if (iso.denoiseReady) isoDenoiseReady = true;
+      if (iso.denoiseFailed) isoDenoiseFailed = true;
+      if (iso.denoiseMono) isoDenoiseMono = true;
       try { if (AC_MUTED_DESC.get.call(iso.el) === true) isoNativeMuted = true; } catch {}
     }
   }
@@ -1630,8 +1638,13 @@ function acPushStatus() {
     frameType: window === window.top ? 'top' : 'iframe',
     autoCompat: !s ? 'off' : s.autoCorsGlobal ? 'global' : acAutoCorsHere() ? 'site' : 'off',
     isoAudio: !!(s && s.isoAudio),
+    voiceDenoise: !!(acEffectiveSettings() && acEffectiveSettings().voiceDenoise),
     isoActive,
     isoNativeMuted,
+    isoDenoiseActive,
+    isoDenoiseReady,
+    isoDenoiseFailed,
+    isoDenoiseMono,
     captureStreamReady: typeof HTMLMediaElement !== 'undefined' && typeof HTMLMediaElement.prototype.captureStream === 'function',
     sourceKind,
     originRelation,
@@ -1982,6 +1995,10 @@ function acIsoTrackEl(el) {
     active: false,
     virtual: false,
     nativeMuted: null,
+    denoiseActive: false,
+    denoiseReady: false,
+    denoiseFailed: false,
+    denoiseMono: false,
     lastHb: 0,
     syncTimer: 0,
     offs: [],
@@ -2061,8 +2078,18 @@ function acIsoOnState(d) {
     if (d.active) acPost({ type: 'iso-drop', mediaId: d.mediaId });
     return;
   }
-  if (d.active) acIsoActivate(iso);
-  else acIsoDeactivate(iso);
+  const prevF = iso.denoiseFailed;
+  const prevA = iso.denoiseActive;
+  if (typeof d.denoiseActive === 'boolean') iso.denoiseActive = d.denoiseActive;
+  if (typeof d.denoiseReady === 'boolean') iso.denoiseReady = d.denoiseReady;
+  if (typeof d.denoiseFailed === 'boolean') iso.denoiseFailed = d.denoiseFailed;
+  if (typeof d.denoiseMono === 'boolean') iso.denoiseMono = d.denoiseMono;
+  if (d.active) {
+    acIsoActivate(iso);
+    if (prevF !== iso.denoiseFailed || prevA !== iso.denoiseActive) acPushStatus();
+  } else {
+    acIsoDeactivate(iso);
+  }
 }
 
 function acIsoOnHb(d) {
@@ -2070,6 +2097,13 @@ function acIsoOnHb(d) {
   const iso = acIsoById.get(d.mediaId);
   if (!iso || iso.dead || !iso.active) return;
   iso.lastHb = Date.now();
+  const prevF = iso.denoiseFailed;
+  const prevA = iso.denoiseActive;
+  if (typeof d.denoiseActive === 'boolean') iso.denoiseActive = d.denoiseActive;
+  if (typeof d.denoiseReady === 'boolean') iso.denoiseReady = d.denoiseReady;
+  if (typeof d.denoiseFailed === 'boolean') iso.denoiseFailed = d.denoiseFailed;
+  if (typeof d.denoiseMono === 'boolean') iso.denoiseMono = d.denoiseMono;
+  if (prevF !== iso.denoiseFailed || prevA !== iso.denoiseActive) acPushStatus();
   if (d.meter) {
     acIsoLastMeter = d.meter;
     acIsoLastMeterAt = iso.lastHb;

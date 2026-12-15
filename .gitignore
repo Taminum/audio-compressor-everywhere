@@ -15,3 +15,8 @@ test/ace2/media/
 
 # ACE 2.0: скриншоты приёмки лежат на диске, в git не входят
 reports/shots-ace2/
+
+# ACE 2.6: локальный кэш сборки и vendored crates (генерируются для AMO source archive)
+src/wasm-rnnoise/target/
+src/wasm-rnnoise/vendor/
+src/wasm-rnnoise/.cargo/

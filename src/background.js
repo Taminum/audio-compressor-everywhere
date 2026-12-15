@@ -24,6 +24,7 @@ const DEFAULTS = {
   autoCorsGlobal: false,
   autoCorsSites: [],
   isoAudio: false,
+  voiceDenoise: false,
   preset: 'ffz',
   threshold: -50,
   knee: 40,
@@ -128,6 +129,7 @@ function ruleHasPerms(r, permSnap) {
 async function load() {
   const v = await api.storage.sync.get(DEFAULTS);
   v.isoAudio = v.isoAudio === true;
+  v.voiceDenoise = v.voiceDenoise === true;
   v.allowedSites = cleanSites(v.allowedSites);
   v.autoCorsSites = cleanSites(v.autoCorsSites);
   v.excludedSites =
@@ -1588,7 +1590,7 @@ api.storage.onChanged.addListener((ch, area) => {
   } else if (
     typeof AceIsoAudio !== 'undefined' &&
     AceIsoAudio.active &&
-    (ch.threshold || ch.knee || ch.ratio || ch.attack || ch.release || ch.makeupGain || ch.limiter || ch.profiles || ch.preset || ch.userPresets)
+    (ch.threshold || ch.knee || ch.ratio || ch.attack || ch.release || ch.makeupGain || ch.limiter || ch.profiles || ch.preset || ch.userPresets || ch.voiceDenoise)
   ) {
     load().then(s => AceIsoAudio.sync(s)).catch(() => {});
   }

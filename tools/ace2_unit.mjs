@@ -136,7 +136,16 @@ if (fs.existsSync(path.join(dist, 'manifest.json'))) {
   // стандартный captureStream() включён по умолчанию с Firefox 149 (баг 2017708)
   check('manifest: min Firefox 149+ (standard captureStream)', Number(String(mf.browser_specific_settings.gecko.strict_min_version).split('.')[0]) >= 149);
   const settJs = fs.readFileSync(path.join(ROOT, 'src', 'core', 'settings.js'), 'utf8');
-  check('autoCorsGlobal and isoAudio default to false', /autoCorsGlobal:\s*false/.test(settJs) && /isoAudio:\s*false/.test(settJs));
+  check('autoCorsGlobal, isoAudio and voiceDenoise default to false', /autoCorsGlobal:\s*false/.test(settJs) && /isoAudio:\s*false/.test(settJs) && /voiceDenoise:\s*false/.test(settJs));
+  check('manifest CSP enables wasm-unsafe-eval in extension context without unsafe-eval',
+    typeof mf.content_security_policy === 'string' &&
+    mf.content_security_policy.includes("'wasm-unsafe-eval'") &&
+    mf.content_security_policy.includes("'self'") &&
+    !mf.content_security_policy.includes("'unsafe-eval'"));
+  check('dist includes WASM binary, THIRD_PARTY_NOTICES.md and LICENSE',
+    fs.existsSync(path.join(dist, 'wasm', 'ace_rnnoise_wasm.wasm')) &&
+    fs.existsSync(path.join(dist, 'wasm', 'THIRD_PARTY_NOTICES.md')) &&
+    fs.existsSync(path.join(dist, 'LICENSE')));
   const i18nSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'i18n.js'), 'utf8');
   const i18nMod = new Function(i18nSrc + '; return { AC_I18N, acT, acSetLang, acHasKey };')();
   i18nMod.acSetLang('en');
@@ -154,6 +163,12 @@ if (fs.existsSync(path.join(dist, 'manifest.json'))) {
     'presetErrEmpty', 'presetErrReserved', 'presetErrExists',
   ];
   check('2.5 preset i18n keys localized in EN and RU', presetKeys.every(k => i18nMod.acHasKey(k) && typeof i18nMod.AC_I18N.en[k] === 'string' && !/[а-яё]/i.test(i18nMod.AC_I18N.en[k]) && typeof i18nMod.AC_I18N.ru[k] === 'string'));
+  const dnKeys = [
+    'denoiseLabel', 'denoiseBeta', 'denoiseGlobalSub', 'denoiseHint', 'denoiseOptionsHint',
+    'denoiseStatusActive', 'denoiseStatusWarming', 'denoiseStatusCaptureStream',
+    'denoiseStatusNeedIso', 'denoiseStatusFailed', 'denoiseStatusAb', 'denoiseProfileOn', 'denoiseProfileOff',
+  ];
+  check('2.6 voiceDenoise i18n keys localized in EN and RU', dnKeys.every(k => i18nMod.acHasKey(k) && typeof i18nMod.AC_I18N.en[k] === 'string' && !/[а-яё]/i.test(i18nMod.AC_I18N.en[k]) && typeof i18nMod.AC_I18N.ru[k] === 'string' && i18nMod.AC_I18N.ru[k].length > 0));
   check('EN unexcludeBtn unified and detail keys present', i18nMod.AC_I18N.en.unexcludeBtn === 'Remove exclusion' && typeof i18nMod.AC_I18N.en.detailAutoFailed === 'string' && typeof i18nMod.AC_I18N.en.detailRedirectCorsUnconfirmed === 'string' && /Redirect detected — CORS unconfirmed/.test(i18nMod.AC_I18N.en.detailRedirectCorsUnconfirmed) && typeof i18nMod.AC_I18N.en.copyDiagBtn === 'string' && typeof i18nMod.AC_I18N.en.inspectNetBtn === 'string' && fs.existsSync(dist));
 } else {
   check('build exists (run python build.py first)', false);
@@ -405,6 +420,22 @@ function buildSynthMp4({ moovAtEnd = false, drmBox = null, sampleCount = 4, samp
     vOk.ok && vOk.name === 'Clean New' &&
     !AcePresets.acParamsMatchPreset(migrated, AcePresets.AC_PRESETS.ffz) &&
     AcePresets.acParamsMatchPreset(AcePresets.AC_PRESETS.night, AcePresets.AC_PRESETS.night));
+
+  // ACE 2.6: voiceDenoise defaults OFF, independent from presets, inherits/overrides cleanly in profiles
+  const mig25to26Off = coreMod.acNormalizeSettings({ schemaVersion: 2, preset: 'dialogue', threshold: -36 });
+  const mig26On = coreMod.acNormalizeSettings({ schemaVersion: 2, preset: 'dialogue', threshold: -36, voiceDenoise: true });
+  const profLegacy = coreMod.acApplyProfileOver(mig26On, { threshold: -40 });
+  const profForceOff = coreMod.acApplyProfileOver(mig26On, { threshold: -40, voiceDenoise: false });
+  const profForceOn = coreMod.acApplyProfileOver(mig25to26Off, { threshold: -40, voiceDenoise: true });
+  const noPresetDrift = AcePresets.AC_PRESET_CATALOG.every(p => !('voiceDenoise' in p.params)) &&
+    AcePresets.acParamsMatchPreset({ ...AcePresets.AC_PRESETS.dialogue, voiceDenoise: true }, AcePresets.AC_PRESETS.dialogue);
+  check('ACE 2.6 voiceDenoise migration (2.5->2.6 OFF), profile override/inheritance, and preset independence',
+    mig25to26Off.voiceDenoise === false &&
+    mig26On.voiceDenoise === true &&
+    profLegacy.voiceDenoise === true &&
+    profForceOff.voiceDenoise === false &&
+    profForceOn.voiceDenoise === true &&
+    noPresetDrift);
 })();
 console.log(failed ? `FAILED: ${failed}` : 'ALL PASS');
 process.exit(failed ? 1 : 0);

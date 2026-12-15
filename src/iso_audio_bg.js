@@ -125,6 +125,19 @@ const AceIsoAudio = (() => {
       this.userMuted = false;
       this.abBypass = false;
 
+      // Состояние локального шумоподавления речи (ACE 2.6)
+      this.voiceDenoiseWanted = false;
+      this.denoiseAppliedEnabled = null;
+      this.denoiseSentModule = false;
+      this.denoiseReady = false;
+      this.denoiseActive = false;
+      this.denoiseFailed = false;
+      this.denoiseFailReason = null;
+      this.denoiseMono = false;
+      this.denoiseWasmBytes = 0;
+      this.denoiseFrames = 0;
+      this.denoiseCrossfades = 0;
+
       // Состояние жизненного цикла и восстановления
       this.recoveryState = 'init';
       this.permanentFail = false;
@@ -280,7 +293,11 @@ const AceIsoAudio = (() => {
           this.inAn = inAn;
           this.outAn = outAn;
           this.outGain = outGain;
+          this.voiceDenoiseWanted = eff.voiceDenoise === true;
+          this.denoiseAppliedEnabled = null;
+          this.denoiseSentModule = false;
           this.worklet.port.postMessage({ type: 'flush', seq: this.streamSeq });
+          this.syncDenoiseConfig();
           return true;
         } catch (e) {
           if (ac) try { ac.close(); } catch {}
@@ -309,6 +326,25 @@ const AceIsoAudio = (() => {
       this.clippedSamples = msg.clippedSamples || 0;
       this.framesRendered = msg.framesRendered || 0;
 
+      const prevDnActive = this.denoiseActive;
+      const prevDnFailed = this.denoiseFailed;
+      this.denoiseReady = !!msg.denoiseReady;
+      this.denoiseActive = !!msg.denoiseActive;
+      this.denoiseMono = !!msg.denoiseMono;
+      this.denoiseWasmBytes = msg.denoiseWasmBytes || 0;
+      this.denoiseFrames = msg.denoiseFrames || 0;
+      this.denoiseCrossfades = msg.denoiseCrossfades || 0;
+      if (msg.denoiseFailed) {
+        this.denoiseFailed = true;
+        this.denoiseFailReason = msg.denoiseFailReason || 'worklet_wasm_error';
+      } else if (this.denoiseActive || !this.voiceDenoiseWanted) {
+        this.denoiseFailed = false;
+        this.denoiseFailReason = null;
+      }
+      if (this.activeAudio && (prevDnActive !== this.denoiseActive || prevDnFailed !== this.denoiseFailed)) {
+        this.postIsoState(true);
+      }
+
       if (this.activeAudio && !this.mediaPaused && !this.mediaWaiting && !this.mediaSeeking) {
         if (this.workletBufferedMs === 0 || msg.starvedMs > 0) {
           if (!this.emptySince) this.emptySince = Date.now();
@@ -329,9 +365,64 @@ const AceIsoAudio = (() => {
     }
 
     applySettings(settings) {
-      if (!this.dsp) return;
       const eff = effectiveDspSettings(settings, this.pageOrigin);
-      acApplyDsp(this.dsp, eff, false);
+      if (this.dsp) acApplyDsp(this.dsp, eff, false);
+      const wantDn = eff.voiceDenoise === true;
+      if (wantDn !== this.voiceDenoiseWanted) {
+        this.voiceDenoiseWanted = wantDn;
+        this.syncDenoiseConfig();
+      }
+    }
+
+    postIsoState(active, reason = null) {
+      const msg = {
+        type: 'iso-state',
+        mediaId: this.mediaId,
+        active: !!active,
+        denoiseActive: !!this.denoiseActive,
+        denoiseReady: !!this.denoiseReady,
+        denoiseFailed: !!this.denoiseFailed,
+        denoiseMono: !!this.denoiseMono,
+      };
+      if (active && this.demux && this.demux.track) msg.codec = this.demux.track.codec;
+      if (reason) msg.reason = reason;
+      this.mgr.postToFrame(this.tabId, this.frameId, msg);
+    }
+
+    syncDenoiseConfig() {
+      if (this.disposed || !this.worklet) return;
+      if (!this.voiceDenoiseWanted) {
+        if (this.denoiseAppliedEnabled !== false) {
+          this.denoiseAppliedEnabled = false;
+          this.denoiseActive = false;
+          this.denoiseFailed = false;
+          this.denoiseFailReason = null;
+          try { this.worklet.port.postMessage({ type: 'denoise-config', enabled: false }); } catch {}
+          if (this.activeAudio) this.postIsoState(true);
+        }
+        this.mgr.maybeReleaseWasmCache();
+        return;
+      }
+
+      if (this.denoiseSentModule && this.denoiseAppliedEnabled === true) {
+        return;
+      }
+
+      this.denoiseAppliedEnabled = true;
+      this.mgr.ensureWasmModule().then(mod => {
+        if (this.disposed || !this.worklet || !this.voiceDenoiseWanted) return;
+        this.denoiseSentModule = true;
+        this.denoiseFailed = false;
+        this.denoiseFailReason = null;
+        this.worklet.port.postMessage({ type: 'denoise-config', enabled: true, module: mod });
+      }).catch(e => {
+        if (this.disposed) return;
+        this.denoiseFailed = true;
+        this.denoiseFailReason = String((e && e.message) || e);
+        this.denoiseActive = false;
+        this.denoiseAppliedEnabled = false;
+        if (this.activeAudio) this.postIsoState(true);
+      });
     }
 
     initDecoder() {
@@ -514,12 +605,7 @@ const AceIsoAudio = (() => {
       this.hbTimer = 0;
       this.flushWorkletOnly();
       if (wasActive || reason) {
-        this.mgr.postToFrame(this.tabId, this.frameId, {
-          type: 'iso-state',
-          mediaId: this.mediaId,
-          active: false,
-          reason: reason || 'waiting_data',
-        });
+        this.postIsoState(false, reason || 'waiting_data');
       }
     }
 
@@ -768,13 +854,9 @@ const AceIsoAudio = (() => {
         this.outGain.gain.setTargetAtTime(targetGain, this.ac.currentTime, 0.012);
       }
       this.postWorkletSync(true, this.mediaTime + latency * this.playbackRate);
+      this.syncDenoiseConfig();
 
-      this.mgr.postToFrame(this.tabId, this.frameId, {
-        type: 'iso-state',
-        mediaId: this.mediaId,
-        active: true,
-        codec: this.demux.track.codec,
-      });
+      this.postIsoState(true);
       if (!this.pumpTimer) {
         this.pumpTimer = setInterval(() => this.pumpDecode(), 80);
       }
@@ -810,6 +892,10 @@ const AceIsoAudio = (() => {
         type: 'iso-hb',
         mediaId: this.mediaId,
         meter: this.sampleMeter(),
+        denoiseActive: !!this.denoiseActive,
+        denoiseReady: !!this.denoiseReady,
+        denoiseFailed: !!this.denoiseFailed,
+        denoiseMono: !!this.denoiseMono,
       });
     }
 
@@ -875,12 +961,7 @@ const AceIsoAudio = (() => {
       this.hbTimer = 0;
       this.pauseSuspendTimer = 0;
       if (wasActive || reason) {
-        this.mgr.postToFrame(this.tabId, this.frameId, {
-          type: 'iso-state',
-          mediaId: this.mediaId,
-          active: false,
-          reason: reason || 'released',
-        });
+        this.postIsoState(false, reason || 'released');
       }
       this.flushWorkletOnly();
     }
@@ -905,6 +986,10 @@ const AceIsoAudio = (() => {
       this.inAn = null;
       this.outAn = null;
       this.outGain = null;
+      this.denoiseSentModule = false;
+      this.denoiseActive = false;
+      this.denoiseReady = false;
+      this.mgr.maybeReleaseWasmCache();
       if (this.demux) {
         this.demux.dispose();
         this.demux = null;
@@ -955,6 +1040,15 @@ const AceIsoAudio = (() => {
         p95DriftMs,
         rateAdjust: +this.rateAdjust.toFixed(5),
         failReason: this.metrics.failReason,
+        voiceDenoiseSetting: this.voiceDenoiseWanted,
+        denoiseReady: this.denoiseReady,
+        denoiseActive: this.denoiseActive,
+        denoiseFailed: this.denoiseFailed,
+        denoiseFailReason: this.denoiseFailReason,
+        denoiseMono: this.denoiseMono,
+        denoiseWasmBytes: this.denoiseWasmBytes,
+        denoiseFrames: this.denoiseFrames,
+        denoiseCrossfades: this.denoiseCrossfades,
         mem: dm,
       };
     }
@@ -972,6 +1066,7 @@ const AceIsoAudio = (() => {
       this.reqMeta = new Map(); // requestId -> { tabId, frameId, initialUrl }
       this.activeFilters = new Set();
       this.hooked = false;
+      this.wasmModPromise = null;
       this.stats = { beforeReq: 0, hdrRecv: 0, skipAllow: 0, skipSameOrig: 0, skipCors: 0, skipCt: 0, filtered: 0 };
 
       this.onBeforeRequest = this.onBeforeRequest.bind(this);
@@ -982,6 +1077,30 @@ const AceIsoAudio = (() => {
 
       if (api.runtime && api.runtime.onConnect) api.runtime.onConnect.addListener(this.onConnect);
       if (api.tabs && api.tabs.onRemoved) api.tabs.onRemoved.addListener(this.onTabRemoved);
+    }
+
+    ensureWasmModule() {
+      if (this.wasmModPromise) return this.wasmModPromise;
+      const url = api.runtime.getURL('wasm/ace_rnnoise_wasm.wasm');
+      this.wasmModPromise = fetch(url)
+        .then(r => {
+          if (!r.ok) throw new Error('wasm_http_' + r.status);
+          return r.arrayBuffer();
+        })
+        .then(buf => WebAssembly.compile(buf))
+        .catch(e => {
+          this.wasmModPromise = null;
+          throw e;
+        });
+      return this.wasmModPromise;
+    }
+
+    maybeReleaseWasmCache() {
+      const anyNeed = [...this.sessions.values()].some(s => !s.disposed && s.voiceDenoiseWanted);
+      const globalWant = !!(this.settings && this.settings.voiceDenoise);
+      if (!anyNeed && !globalWant) {
+        this.wasmModPromise = null;
+      }
     }
 
     frameKey(tabId, frameId) {
@@ -1079,6 +1198,7 @@ const AceIsoAudio = (() => {
       for (const s of [...this.sessions.values()]) this.disposeSession(s);
       for (const p of this.pendingDemux.values()) p.demux.dispose();
       this.pendingDemux.clear();
+      this.wasmModPromise = null;
     }
 
     disposeSession(sess) {
