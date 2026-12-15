@@ -59,7 +59,7 @@ def build_readme(ver: str) -> str:
 ## Overview
 - Add-on ID: `audio-compressor-everywhere@taminum.addons` (Manifest V2, Firefox 149+)
 - `Voice Denoise (Beta)` uses `ace_rnnoise_wasm.wasm` built strictly from `src/wasm-rnnoise/`
-  (`nnnoiseless` v0.5.2, `BSD-3-Clause` built-in weights matching Firefox WebRTC `third_party/rnnoise`).
+  (`nnnoiseless` v0.5.2, `BSD-3-Clause` built-in weights from historical `xiph/rnnoise` `v0.1.1`, see `THIRD_PARTY_NOTICES.md`).
 - Zero remote code, zero remote models, zero telemetry; `voiceDenoise` is OFF by default and runs only
   within the existing `Isolated MP4` extension context (`content_security_policy`: `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`).
 
