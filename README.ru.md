@@ -8,6 +8,8 @@ Audio Compressor Everywhere (ACE) — ориентированное на Firefo
 
 ACE обрабатывает звук локально в вашем браузере. Внешние аудиодрайверы, виртуальные звуковые устройства или отдельные настольные программы не требуются.
 
+- **Самостоятельная Userscript-версия (`ACE Lite`):** лёгкая обратимая сборка (`2.0.0`) для Violentmonkey и Tampermonkey с общим DSP-движком и 7 пресетами через стандартный `captureStream()`. Подробнее — [docs/USERSCRIPT.ru.md](docs/USERSCRIPT.ru.md).
+
 <p align="center">
   <img src="docs/screenshots/popup.png" width="310" alt="Попап ACE во время сжатия через стандартный движок">
   &nbsp;&nbsp;
@@ -29,6 +31,8 @@ ACE обрабатывает звук локально в вашем брауз�
 - **Режимы белого списка и глобальный:** **Только разрешённые сайты (по умолчанию)**, **Глобальный (все сайты, кроме исключений)** (YouTube, Twitch и известные DRM-сервисы исключены по умолчанию) и **Отключён везде**.
 - **Резервное копирование и сброс:** экспорт и импорт настроек, профилей и безопасных CORS-правил (**Backup & Restore**).
 - **Встроенная диагностика:** копирование обезличенной сводки совместимости и работы аудиодвижка (**Ещё → Скопировать диагностику** или **Diagnostics → Копировать обезличенный JSON**).
+
+- **Самостоятельная Userscript-версия (`ACE Lite`):** лёгкая обратимая сборка (`2.0.0`) для Violentmonkey и Tampermonkey с общим DSP-движком и 7 пресетами через стандартный `captureStream()`. Подробнее — [docs/USERSCRIPT.ru.md](docs/USERSCRIPT.ru.md).
 
 <p align="center">
   <img src="docs/screenshots/options.png" width="680" alt="Страница настроек ACE с выбором режима и опциональными параметрами совместимости">
@@ -91,22 +95,27 @@ YouTube (`youtube.com`, `youtu.be`, `youtube-nocookie.com`), Twitch (`twitch.tv`
 - DRM и зашифрованные аудиодорожки не обрабатываются.
 - Диапазоны видео, которые Firefox полностью отдаёт из собственного локального кэша без сетевого `Range 206` и которые вышли за пределы буфера демуксера, могут временно воспроизводиться без компрессии до следующего сетевого диапазона или нового запуска видео.
 - Отдельные плееры или форматы могут оставаться несовместимыми — ACE спроектирован так, чтобы в этом случае сохранять оригинальный звук.
-- Совместимость актуального движка Firefox `2.4.x` не переносится на старые сборки для Chromium и устаревший userscript (`1.2.2` оставалась последней версией для них).
+- Специфичные функции расширения Firefox `2.5.x` (**Изолированное MP4-аудио**, опциональные правила CORS-моста) не входят в состав лёгкого userscript (**ACE Lite**), который использует только стандартный `captureStream()`. Устаревшие сборки `1.2.2` остаются архивными.
+
+## Userscript-версия (ACE Lite)
+
+Если вам нужен лёгкий автономный скрипт для Violentmonkey или Tampermonkey (в Firefox или Chromium/Edge с включённым `Allow User Scripts` в MV3) без сетевых прав и обхода CORS — см. руководство [docs/USERSCRIPT.ru.md](docs/USERSCRIPT.ru.md) (English: [docs/USERSCRIPT.md](docs/USERSCRIPT.md)).
 
 ## Сборка из исходников
 
 При установленном Python 3 выполните:
 
 ```sh
-python build.py --zip
+python build.py --zip --userscript
 ```
 
-Сборка для Firefox появится в `dist/firefox` (а неподписанный ZIP-архив и SHA-256 — в `dist-release/`). Для локальной отладки откройте `about:debugging#/runtime/this-firefox`, выберите **Загрузить временное дополнение** и укажите `dist/firefox/manifest.json`.
+Сборка Firefox появится в `dist/firefox`, userscript — в `dist/userscript/audio-compressor-lite.user.js`, а пакеты и файлы `.sha256` — в `dist-release/`. Для локальной отладки Firefox откройте `about:debugging#/runtime/this-firefox`, выберите **Загрузить временное дополнение** и укажите `dist/firefox/manifest.json`.
 
-Проверка unit-тестов и линтера на собранном расширении:
+Проверка unit-тестов, синтаксиса и линтера на собранном расширении:
 
 ```sh
 node tools/ace2_unit.mjs
+node --check dist/userscript/audio-compressor-lite.user.js
 npx web-ext lint --source-dir dist/firefox
 ```
 

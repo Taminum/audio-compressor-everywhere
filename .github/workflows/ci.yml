@@ -19,13 +19,13 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Build Firefox extension and release archive
-        run: python build.py --zip
+      - name: Build Firefox extension, userscript, and release archive
+        run: python build.py --zip --userscript
 
       - name: Syntax-check all built JS files
         run: |
           set -e
-          find dist/firefox -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+          find dist/firefox dist/userscript -type f -name '*.js' -print0 | xargs -0 -n1 node --check
 
       - name: Run unit test suite
         run: node tools/ace2_unit.mjs
@@ -46,7 +46,10 @@ jobs:
           with zipfile.ZipFile(zp) as z:
               names = z.namelist()
               assert 'manifest.json' in names, f'{zp}: manifest.json not at root'
-          print('verified build & archive consistency:', v, zp.name)
+          us_v = json.loads(pathlib.Path('src/userscript/version.json').read_text(encoding='utf-8'))['version']
+          us_rel = pathlib.Path(f'dist-release/audio-compressor-lite-{us_v}.user.js')
+          assert us_rel.exists(), f'missing userscript: {us_rel}'
+          print('verified build & archive consistency:', v, zp.name, us_rel.name)
           EOF
 
       - name: Verify repository tree cleanliness

@@ -8,6 +8,8 @@ Audio Compressor Everywhere (ACE) is a Firefox-first browser extension that redu
 
 ACE processes audio locally in your browser. No external audio drivers, virtual sound devices or separate desktop applications are required.
 
+- **Companion Userscript edition (`ACE Lite`):** lightweight reversible build (`2.0.0`) for Violentmonkey and Tampermonkey sharing the 7-preset DSP engine via standard `captureStream()`. See [docs/USERSCRIPT.md](docs/USERSCRIPT.md).
+
 <p align="center">
   <img src="docs/screenshots/popup.png" width="310" alt="ACE popup processing audio via the standard engine">
   &nbsp;&nbsp;
@@ -29,6 +31,8 @@ Quiet dialogue followed by an unexpectedly loud soundtrack is a common problem. 
 - **Allowlist and Global modes:** **Allowlist only (default)** or **Global (except exclusions)**, with per-site exclusions (YouTube, Twitch and known DRM sites are excluded by default) or **Disabled everywhere**.
 - **Backup and restore:** export and import settings, profiles and safe CORS rules (**Backup & Restore**).
 - **Built-in diagnostics:** copy anonymized compatibility and audio-engine details (**More → Copy diagnostics** or **Diagnostics → Copy anonymized JSON**) when troubleshooting.
+
+- **Companion Userscript edition (`ACE Lite`):** lightweight reversible build (`2.0.0`) for Violentmonkey and Tampermonkey sharing the 7-preset DSP engine via standard `captureStream()`. See [docs/USERSCRIPT.md](docs/USERSCRIPT.md).
 
 <p align="center">
   <img src="docs/screenshots/options.png" width="680" alt="ACE settings dashboard showing modes and optional compatibility toggles">
@@ -91,22 +95,27 @@ Diagnostic exports are user-initiated and designed to omit media contents, compl
 - DRM and encrypted tracks are not processed.
 - Cached segments that Firefox serves purely from its local cache without a network `Range 206` request and that are outside the active demuxer buffer window may temporarily play without compression until the next network range or playback start.
 - Some players or formats may remain incompatible. ACE is designed to preserve original playback when processing is unavailable.
-- The current `2.4.x` Firefox engine's compatibility does not apply to older Chromium or legacy userscript builds (`1.2.2` was the last legacy build for Chromium/userscript).
+- Current Firefox `2.5.x` extension features (**Isolated MP4 audio**, optional CORS bridge rules) do not apply to the standalone userscript edition (**ACE Lite**), which relies strictly on standard `captureStream()`. Legacy `1.2.2` extension builds remain archived.
+
+## Userscript edition (ACE Lite)
+
+For Chromium/Edge browsers with a userscript manager (`Allow User Scripts` enabled on MV3) or Firefox setups preferring a lightweight standalone script with no CORS or `webRequest` permissions, see [docs/USERSCRIPT.md](docs/USERSCRIPT.md) (Russian: [docs/USERSCRIPT.ru.md](docs/USERSCRIPT.ru.md)).
 
 ## Build from source
 
 With Python 3 installed, run:
 
 ```sh
-python build.py --zip
+python build.py --zip --userscript
 ```
 
-The Firefox build is generated in `dist/firefox` (and the unsigned package + SHA-256 in `dist-release/`). For local development, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `dist/firefox/manifest.json`.
+The Firefox build is generated in `dist/firefox`, the userscript in `dist/userscript/audio-compressor-lite.user.js`, and release packages + `.sha256` files in `dist-release/`. For local Firefox development, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `dist/firefox/manifest.json`.
 
-To run unit tests and lint the built extension:
+To run unit tests, syntax checks, and lint the built Firefox extension:
 
 ```sh
 node tools/ace2_unit.mjs
+node --check dist/userscript/audio-compressor-lite.user.js
 npx web-ext lint --source-dir dist/firefox
 ```
 

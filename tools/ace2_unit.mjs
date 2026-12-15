@@ -406,5 +406,162 @@ function buildSynthMp4({ moovAtEnd = false, drmBox = null, sampleCount = 4, samp
     !AcePresets.acParamsMatchPreset(migrated, AcePresets.AC_PRESETS.ffz) &&
     AcePresets.acParamsMatchPreset(AcePresets.AC_PRESETS.night, AcePresets.AC_PRESETS.night));
 })();
+
+/* --- ACE Lite Userscript: site gating, separated storage, legacy 1.2.2 migration, backup & bundle audit --- */
+(() => {
+  const AceCaptureLite = require(path.join(ROOT, 'src', 'core', 'capture_lite.js'));
+  const sitesSrc = fs.readFileSync(path.join(ROOT, 'src', 'sites.js'), 'utf8');
+  const presetsSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'presets.js'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'settings.js'), 'utf8');
+  const storageSrc = fs.readFileSync(path.join(ROOT, 'src', 'userscript', 'storage.js'), 'utf8');
+  const usMod = new Function(sitesSrc + '\n' + presetsSrc + '\n' + settingsSrc + '\n' + storageSrc + '\nreturn { AceSites, AC_US_STORAGE_KEY, AC_US_LEGACY_KEY, AC_US_LEGACY_LS_KEY, acUsCreateStorage, acUsReadLegacyPageDsp, acUsExportBackup, acUsParseBackup, acUsApplyBackup, AC_PRESETS };')();
+
+  // Origin gating (allowlist by default, exclusions priority, opaque sandboxed frames & ancestor exclusions)
+  const baseAllow = { enabled: true, mode: 'allowlist', allowedSites: ['https://allowed.example'], excludedSites: null };
+  check('Userscript origin evaluation enforces allowlist default, excludes defaults, and blocks opaque frames',
+    AceCaptureLite.acLiteEvaluateOrigin('https://allowed.example/watch', baseAllow).allowed === true &&
+    AceCaptureLite.acLiteEvaluateOrigin('https://other.example/watch', baseAllow).reason === 'not_allowed' &&
+    AceCaptureLite.acLiteEvaluateOrigin('https://www.youtube.com/watch', { enabled: true, mode: 'global', allowedSites: ['https://www.youtube.com'], excludedSites: null }).reason === 'excluded' &&
+    AceCaptureLite.acLiteEvaluateOrigin('about:blank', { enabled: true, mode: 'global', allowedSites: [], excludedSites: [] }).reason === 'opaque_frame' &&
+    AceCaptureLite.acLiteEvaluateOrigin('null', { enabled: true, mode: 'global', allowedSites: [], excludedSites: [] }).reason === 'opaque_frame');
+
+  // Actual origin='null' beats HTTP(S) href; ancestor exclusions block nested iframes even in allowlist/global
+  const globalMode = { enabled: true, mode: 'global', allowedSites: ['https://embed.example'], excludedSites: null };
+  check('Userscript blocks opaque frames with HTTP(S) URL and prevents ancestor exclusion bypass',
+    AceCaptureLite.acLiteResolveOrigin('https://allowed.example/p.html', 'null') === null &&
+    AceCaptureLite.acLiteEvaluateFramePermission({ href: 'https://allowed.example/p.html', actualOrigin: 'null', isTop: false }, globalMode).reason === 'opaque_frame' &&
+    AceCaptureLite.acLiteEvaluateFramePermission({ href: 'https://embed.example/p.html', actualOrigin: 'https://embed.example', isTop: false, ancestorOrigins: ['https://www.youtube.com'] }, globalMode).reason === 'excluded' &&
+    AceCaptureLite.acLiteEvaluateFramePermission({ href: 'https://embed.example/p.html', actualOrigin: 'https://embed.example', isTop: false, referrer: 'https://www.twitch.tv/live' }, { enabled: true, mode: 'allowlist', allowedSites: ['https://embed.example'], excludedSites: null }).reason === 'excluded' &&
+    AceCaptureLite.acLiteEvaluateFramePermission({ href: 'https://embed.example/p.html', actualOrigin: 'https://embed.example', isTop: false, parentExcluded: true }, globalMode).reason === 'excluded');
+
+  // Separated GM storage key & non-destructive legacy 1.2.2 migration
+  const gmMap = new Map();
+  const legacyPayload = JSON.stringify({
+    schemaVersion: 2,
+    enabled: true,
+    preset: 'user:Warm',
+    threshold: -44,
+    knee: 28,
+    ratio: 8,
+    attack: 0.008,
+    release: 0.3,
+    makeupGain: 4,
+    limiter: { enabled: true, ceiling: -2 },
+    userPresets: { Warm: { threshold: -44, knee: 28, ratio: 8, attack: 0.008, release: 0.3, makeupGain: 4, limiter: { enabled: true, ceiling: -2 } } },
+    profiles: { 'example.org': { preset: 'night', threshold: -48 } },
+    disabledSites: ['muted.example'],
+    uiPos: { left: 120, top: 40 },
+    lang: 'ru',
+    theme: 'light',
+  });
+  gmMap.set(usMod.AC_US_LEGACY_KEY, legacyPayload);
+
+  const st1 = usMod.acUsCreateStorage({ gmGet: (k, fb) => (gmMap.has(k) ? gmMap.get(k) : fb), gmSet: (k, v) => gmMap.set(k, v), hasGm: true });
+  const loaded = st1.load();
+  check('Userscript storage migrates 1.2.2 read-only from GM, preserves legacy key untouched, enforces allowlist default, merges disabledSites into excludedSites',
+    loaded.migratedFromLegacy === true &&
+    loaded.legacyCorrupt === false &&
+    gmMap.get(usMod.AC_US_LEGACY_KEY) === legacyPayload &&
+    !gmMap.has(usMod.AC_US_STORAGE_KEY) &&
+    loaded.settings.mode === 'allowlist' &&
+    loaded.settings.allowedSites.length === 0 &&
+    loaded.settings.preset === 'user:Warm' &&
+    loaded.settings.makeupGain === 4 &&
+    loaded.settings.limiter.ceiling === -2 &&
+    loaded.settings.profiles['example.org'].preset === 'night' &&
+    loaded.settings.excludedSites.includes('youtube.com') &&
+    loaded.settings.excludedSites.includes('muted.example') &&
+    loaded.settings.uiPos.left === 120 && loaded.settings.lang === 'ru');
+
+  // Trust boundary: forged localStorage global/allowlist MUST be ignored, missing/failing GM MUST fail closed
+  const fakeLsMap = new Map([
+    ['__aceUserscriptV1', JSON.stringify({ usSchema: 1, mode: 'global', enabled: true, allowedSites: ['https://evil.example'] })],
+    [usMod.AC_US_LEGACY_LS_KEY, JSON.stringify({ mode: 'global', enabled: true, allowedSites: ['https://evil.example'], threshold: -36, uiPos: { left: 55, top: 66 }, preset: 'soft', disabledSites: ['trusted.example'] })],
+  ]);
+  const fakeLs = { getItem: k => (fakeLsMap.has(k) ? fakeLsMap.get(k) : null), setItem: (k, v) => fakeLsMap.set(k, v) };
+  const stNoGm = usMod.acUsCreateStorage({ hasGm: false, localStorage: fakeLs });
+  const noGmLoaded = stNoGm.load();
+  const noGmSaved = stNoGm.save({ ...noGmLoaded.settings, mode: 'global', allowedSites: ['https://evil.example'] });
+  check('Missing GM API fails closed (disabled) and never trusts or writes page localStorage',
+    noGmLoaded.gmUnavailable === true &&
+    noGmLoaded.settings.mode === 'disabled' &&
+    noGmLoaded.settings.enabled === false &&
+    noGmLoaded.settings.allowedSites.length === 0 &&
+    noGmSaved === false &&
+    JSON.parse(fakeLsMap.get('__aceUserscriptV1')).mode === 'global');
+
+  const stReadErr = usMod.acUsCreateStorage({ gmGet: () => { throw new Error('gm read fail'); }, gmSet: () => { throw new Error('gm write fail'); }, hasGm: true });
+  const errLoaded = stReadErr.load();
+  check('GM read/write failure fails closed and reports write failure',
+    errLoaded.gmReadFailed === true && errLoaded.settings.mode === 'disabled' && errLoaded.settings.enabled === false && stReadErr.save(errLoaded.settings) === false);
+
+  const explicitLs = usMod.acUsReadLegacyPageDsp(fakeLs);
+  check('Explicit page localStorage import extracts DSP/position only and discards site permissions/mode',
+    explicitLs.found === true && !explicitLs.corrupt &&
+    explicitLs.dsp.threshold === -36 && explicitLs.dsp.uiPos.left === 55 &&
+    !('mode' in explicitLs.dsp) && !('allowedSites' in explicitLs.dsp) && !('excludedSites' in explicitLs.dsp));
+
+  // Save goes strictly to ace_userscript_v1 without extension fields & without touching legacy 'settings'
+  st1.save(loaded.settings);
+  const savedObj = JSON.parse(gmMap.get(usMod.AC_US_STORAGE_KEY));
+  check('Userscript saves to separated schema v1 without extension fields or clobbering legacy key',
+    savedObj.usSchema === 1 &&
+    gmMap.get(usMod.AC_US_LEGACY_KEY) === legacyPayload &&
+    !('isoAudio' in savedObj) && !('corsBridgeRules' in savedObj) && !('autoCorsGlobal' in savedObj));
+
+  // Corrupt legacy data must not be silently cleared
+  const gmCorrupt = new Map([[usMod.AC_US_LEGACY_KEY, '{not-json']]);
+  const stCorrupt = usMod.acUsCreateStorage({ gmGet: (k, fb) => (gmCorrupt.has(k) ? gmCorrupt.get(k) : fb), gmSet: (k, v) => gmCorrupt.set(k, v), hasGm: true });
+  const loadedCorrupt = stCorrupt.load();
+  check('Corrupt legacy storage flags error without overwriting raw data',
+    loadedCorrupt.legacyCorrupt === true && gmCorrupt.get(usMod.AC_US_LEGACY_KEY) === '{not-json' && loadedCorrupt.settings.mode === 'allowlist');
+
+  // Backup export/parse/apply (rejects invalid JSON, requires explicit confirmation for global mode, merge keeps user presets)
+  const expJson = usMod.acUsExportBackup({ ...loaded.settings, mode: 'global', allowedSites: ['https://a.example'] }, true);
+  const pOk = usMod.acUsParseBackup(expJson);
+  const pBad = usMod.acUsParseBackup('{"random":1}');
+  const appliedNoGlobal = usMod.acUsApplyBackup(loaded.settings, pOk, { strategy: 'replace', confirmGlobal: false });
+  const appliedWithGlobal = usMod.acUsApplyBackup(loaded.settings, pOk, { strategy: 'replace', confirmGlobal: true });
+  check('Userscript backup rejects bad payload and gates incoming global mode on explicit confirmation',
+    pOk.ok && pOk.needsGlobalConfirm === true && !pBad.ok &&
+    appliedNoGlobal.mode === 'allowlist' && appliedWithGlobal.mode === 'global' &&
+    appliedNoGlobal.allowedSites.includes('https://a.example'));
+
+  // Userscript i18n keys in EN/RU + built .user.js bundle audit
+  const i18nSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'i18n.js'), 'utf8');
+  const i18nMod = new Function(i18nSrc + '; return { AC_I18N, acHasKey };')();
+  const usKeys = [
+    'usTitle', 'usModeGlobalWarn', 'usConflictExt', 'usNoCors', 'usNoCapture',
+    'usOpaqueFrame', 'usMigratedNote', 'usLegacyCorrupt', 'usConfirmGlobalImport',
+    'usClickGesture', 'usGmUnavailable', 'usReadFailed', 'usSaveFailed', 'usDrmDetected',
+  ];
+  check('Userscript i18n keys localized in EN and RU cleanly',
+    usKeys.every(k => i18nMod.acHasKey(k) && typeof i18nMod.AC_I18N.en[k] === 'string' && !/[а-яё]/i.test(i18nMod.AC_I18N.en[k]) && typeof i18nMod.AC_I18N.ru[k] === 'string'));
+
+  const usDist = path.join(ROOT, 'dist', 'userscript', 'audio-compressor-lite.user.js');
+  const usVer = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'userscript', 'version.json'), 'utf8')).version;
+  if (fs.existsSync(usDist)) {
+    const usCode = fs.readFileSync(usDist, 'utf8');
+    const shaTxt = fs.readFileSync(usDist + '.sha256', 'utf8');
+    check('Built userscript bundle uses captureStream only, minimal grants, adoptedStyleSheets, EME/trust boundaries, and exact version',
+      usCode.includes(`@version      ${usVer}`) &&
+      usCode.includes('@inject-into  auto') &&
+      usCode.includes('@match        *://*/*') &&
+      usCode.includes('adoptedStyleSheets') &&
+      usCode.includes('acLiteResolveOrigin') &&
+      usCode.includes('acLiteIsDrmEl') &&
+      usCode.includes('pageshow') &&
+      usCode.includes('acLiteInstalledPlayFn') &&
+      !usCode.includes('AC_US_LS_KEY') &&
+      !usCode.includes('createMediaElementSource') &&
+      !usCode.includes('MediaElementAudioSourceNode') &&
+      !usCode.includes('mozCaptureStream') &&
+      !usCode.includes('GM_xmlhttpRequest') &&
+      !usCode.includes('@require') &&
+      /^[0-9a-f]{64}\s+audio-compressor-lite\.user\.js/.test(shaTxt.trim()));
+  } else {
+    check('userscript build exists (run python build.py --userscript first)', false);
+  }
+})();
 console.log(failed ? `FAILED: ${failed}` : 'ALL PASS');
 process.exit(failed ? 1 : 0);
